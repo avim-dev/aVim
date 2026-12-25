@@ -1,0 +1,19 @@
+#!/usr/bin/env sh
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+AVIM_REPO=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+AVIM_PARENT=$(dirname -- "$AVIM_REPO")
+AVIM_DIRNAME=$(basename -- "$AVIM_REPO")
+
+export NVIM_APPNAME="${NVIM_APPNAME:-$AVIM_DIRNAME}"
+
+if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+  if [ ! -f "$XDG_CONFIG_HOME/$NVIM_APPNAME/init.lua" ]; then
+    export XDG_CONFIG_HOME="$AVIM_PARENT"
+  fi
+elif [ ! -f "$HOME/.config/$NVIM_APPNAME/init.lua" ]; then
+  export XDG_CONFIG_HOME="$AVIM_PARENT"
+fi
+
+exec nvim "$@"

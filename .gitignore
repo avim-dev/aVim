@@ -1,0 +1,17 @@
+# Local user overrides (never committed)
+lua/user/
+lazy-lock.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Markdown: ignore local plans/notes/drafts by default; allow public READMEs, docs & runtime skills
+*.md
+!README.md
+!README.zh-CN.md
+!skills/*/SKILL.md
+!docs/**/*.md

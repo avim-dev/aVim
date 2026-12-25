@@ -1,0 +1,406 @@
+-- Headless integration test for Review, Diagnostics/LSP, Agent routing, CLI Agent Config, and Plan.
+-- Run: nvim --headless -u NONE -l aVim/tests/review_and_config.lua
+
+local function assert_eq(actual, expected, label)
+  if actual ~= expected then
+    error(("FAIL [%s]: expected %s, got %s"):format(label, vim.inspect(expected), vim.inspect(actual)))
+  end
+end
+
+local function assert_true(cond, label)
+  if not cond then
+    error("FAIL [" .. label .. "]: expected truthy value")
+  end
+end
+
+local function git(dir, args)
+  local cmd = { "git", "-C", dir, "-c", "core.quotepath=false" }
+  for _, a in ipairs(args) do
+    cmd[#cmd + 1] = a
+  end
+  local res = vim.system(cmd, { text = true }):wait()
+  assert_eq(res.code, 0, "git " .. table.concat(args, " ") .. ": " .. (res.stderr or ""))
+  return res.stdout or ""
+end
+
+local script = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p"):gsub("\\", "/")
+local avim_root = script:match("^(.*)/tests/review_and_config%.lua$")
+assert_true(avim_root ~= nil, "resolve aVim root")
+
+local tmp_state = vim.fn.tempname()
+vim.g.avim_state_dir = tmp_state
+vim.go.loadplugins = true
+vim.g.avim_no_bootstrap = true
+vim.opt.rtp:prepend(avim_root)
+
+require("avim").setup()
+
+local tmp = vim.fn.tempname()
+vim.fn.mkdir(tmp, "p")
+
+local ok_test, test_err = pcall(function()
+  git(tmp, { "init" })
+  git(tmp, { "config", "user.email", "test@example.com" })
+  git(tmp, { "config", "user.name", "aVim Test" })
+
+  vim.fn.writefile({ "local x = 1", "return x" }, tmp .. "/app.lua")
+  vim.fn.writefile({ "旧内容" }, tmp .. "/中文.txt")
+  vim.fn.writefile({ "rename me" }, tmp .. "/old_name.lua")
+  git(tmp, { "add", "app.lua", "中文.txt", "old_name.lua" })
+  git(tmp, { "commit", "-m", "initial" })
+
+  -- Modify tracked ASCII + Chinese file, rename a file, add spaced untracked file
+  vim.fn.writefile({ "local x = 2", "local y = 3", "return x + y" }, tmp .. "/app.lua")
+  vim.fn.writefile({ "新内容" }, tmp .. "/中文.txt")
+  git(tmp, { "mv", "old_name.lua", "new_name.lua" })
+  vim.fn.writefile({ "print('hello')" }, tmp .. "/my file.lua")
+
+  -- 1. Workspace git branch detection (sync + cached)
+  local ws = require("avim.workspace")
+  local branch = ws.git_branch(tmp)
+  assert_true(type(branch) == "string" and #branch > 0, "git branch detected")
+
+  -- 2. Review: UTF-8/Chinese, spaces, and renames parsed cleanly via -z
+  local review = require("avim.review")
+  local changed = review.changed_files(tmp)
+  assert_eq(#changed, 4, "4 changed files detected (app.lua, 中文.txt, new_name.lua, my file.lua)")
+
+  local by_path = {}
+  for _, e in ipairs(changed) do
+    by_path[e.path] = e
+  end
+  assert_true(by_path["app.lua"] ~= nil, "app.lua detected")
+  assert_true(by_path["中文.txt"] ~= nil, "Chinese filename 中文.txt parsed without octal corruption")
+  assert_true(by_path["new_name.lua"] ~= nil, "renamed file resolves to new_name.lua")
+  assert_true(by_path["my file.lua"] ~= nil, "spaced filename parsed cleanly")
+
+  -- 3. Review multi-tab open & HEAD scratch buffer path resolution
+  local opened = review.open(tmp)
+  assert_true(opened, "review tab opened")
+  assert_eq(#vim.api.nvim_list_tabpages(), 2, "review opened in dedicated tab")
+  local wins = vim.api.nvim_tabpage_list_wins(0)
+  assert_eq(#wins, 3, "review tab has 3 panes (files, HEAD, working tree)")
+
+  local cur_win = vim.api.nvim_get_current_win()
+  local cur_buf = vim.api.nvim_win_get_buf(cur_win)
+  assert_eq(vim.bo[cur_buf].buftype, "", "working-tree pane is a real file buffer for autoread")
+  assert_eq(vim.wo[cur_win].diff, true, "working-tree pane is in diff mode")
+
+  -- Verify HEAD scratch buffer carries real relative path metadata
+  local head_buf = nil
+  for _, w in ipairs(wins) do
+    local b = vim.api.nvim_win_get_buf(w)
+    if vim.b[b].avim_review_head then
+      head_buf = b
+      break
+    end
+  end
+  assert_true(head_buf ~= nil, "HEAD scratch buffer marked with avim_review_head")
+  assert_true(type(vim.b[head_buf].avim_review_relpath) == "string", "HEAD buffer carries real relpath")
+
+  review.close()
+  assert_eq(#vim.api.nvim_list_tabpages(), 1, "multi-tab review closed cleanly")
+
+  -- 4. Single-tab close tears down all review panes cleanly
+  assert_true(review.open(tmp), "re-open review for single-tab test")
+  -- Close the first tab so review_tab becomes the ONLY tab
+  vim.cmd("tabfirst | tabclose")
+  assert_eq(#vim.api.nvim_list_tabpages(), 1, "review is now the sole tab")
+  assert_eq(#vim.api.nvim_tabpage_list_wins(0), 3, "sole tab still has 3 review panes")
+  review.close()
+  assert_eq(#vim.api.nvim_tabpage_list_wins(0), 1, "single-tab close leaves exactly 1 normal window")
+  assert_eq(vim.wo[0].diff, false, "single-tab close turns off diff mode")
+
+  -- 5. Multi-agent target selection picks MOST RECENTLY FOCUSED (not oldest)
+  local agent_mod = require("avim.agent")
+  local ab = require("agent-buffer")
+  local orig_list = ab.list
+  local orig_send = ab.send
+  local b1 = vim.api.nvim_create_buf(false, true)
+  local b2 = vim.api.nvim_create_buf(false, true)
+  vim.b[b1].agent_buffer = { profile = "claude", status = "running" }
+  vim.b[b2].agent_buffer = { profile = "codex", status = "running" }
+  ab.list = function()
+    -- Mimic agent-buffer.list() ascending started_at order (b1 oldest, b2 newer)
+    return {
+      { bufnr = b1, profile = "claude", status = "running", started_at = 100 },
+      { bufnr = b2, profile = "codex", status = "running", started_at = 200 },
+    }
+  end
+  local last_sent_buf = nil
+  local last_sent_text = nil
+  ab.send = function(text, opts)
+    last_sent_text = text
+    last_sent_buf = opts and opts.bufnr
+    return true
+  end
+
+  agent_mod._reset_for_test()
+  -- Without explicit focus, should pick most recently started (b2), NOT oldest (b1)
+  assert_eq(agent_mod.running()[1].bufnr, b2, "default target is newest running agent, not oldest")
+  -- After focusing b1, should pick b1
+  agent_mod.mark_focused(b1)
+  assert_eq(agent_mod.running()[1].bufnr, b1, "focused agent b1 takes priority")
+  -- After focusing b2, review.send_selection should deliver to b2 and map HEAD buffer to real relpath
+  agent_mod.mark_focused(b2)
+  local head_test_buf = vim.api.nvim_create_buf(false, true)
+  vim.b[head_test_buf].avim_review_head = true
+  vim.b[head_test_buf].avim_review_relpath = "中文.txt"
+  local sent = review.send_selection({
+    bufnr = head_test_buf,
+    line1 = 1,
+    line2 = 1,
+    lines = { "旧内容" },
+    comment = "check HEAD version",
+  })
+  assert_eq(sent, true, "review.send_selection succeeded")
+  assert_eq(last_sent_buf, b2, "review comment delivered to most recently focused agent b2")
+  assert_true(last_sent_text:find("中文.txt:L1", 1, true) ~= nil, "HEAD buffer payload carries real UTF-8 relpath")
+  assert_true(last_sent_text:find("(HEAD snapshot)", 1, true) ~= nil, "HEAD buffer payload notes HEAD snapshot")
+  assert_true(last_sent_text:find("HEAD:", 1, true) == nil, "HEAD buffer payload does not leak bogus HEAD: prefix")
+
+  -- 5b. Multi-agent async picker returns (nil, "pending") and delivers true via on_done when chosen
+  local orig_ui_select = vim.ui.select
+  local deferred_cb = nil
+  local deferred_items = nil
+  vim.ui.select = function(items, _, cb)
+    deferred_items = items
+    deferred_cb = cb
+  end
+  local async_done = nil
+  local p_ok, p_status = agent_mod.send("hello multi", {
+    prompt_multi = true,
+    on_done = function(ok) async_done = ok end,
+  })
+  assert_eq(p_ok, nil, "async multi-agent picker returns nil (not false)")
+  assert_eq(p_status, "pending", "async multi-agent picker reports 'pending' status")
+  assert_eq(async_done, nil, "on_done not called prematurely while picker is open")
+  deferred_cb(deferred_items[1])
+  assert_eq(async_done, true, "on_done receives true once user picks target agent")
+
+  -- Synchronous cancellation returns (false, "cancelled")
+  vim.ui.select = function(_, _, cb) cb(nil) end
+  local cancel_done = nil
+  local c_ok, c_status = agent_mod.send("cancel me", {
+    prompt_multi = true,
+    on_done = function(ok) cancel_done = ok end,
+  })
+  assert_eq(c_ok, false, "cancelled picker returns false")
+  assert_eq(c_status, "cancelled", "cancelled picker reports 'cancelled'")
+  assert_eq(cancel_done, false, "cancelled picker invokes on_done(false)")
+  vim.ui.select = orig_ui_select
+
+  -- 5c. review.send_selection with async vim.ui.input returns (nil, "pending")
+  local orig_ui_input = vim.ui.input
+  local input_cb = nil
+  vim.ui.input = function(_, cb) input_cb = cb end
+  local rev_done = nil
+  local r_ok, r_status = review.send_selection({
+    bufnr = head_test_buf,
+    line1 = 1,
+    line2 = 1,
+    lines = { "旧内容" },
+    ask_comment = true,
+    on_done = function(ok) rev_done = ok end,
+  })
+  assert_eq(r_ok, nil, "async comment input returns nil (not false)")
+  assert_eq(r_status, "pending", "async comment input reports 'pending'")
+  input_cb(nil)
+  assert_eq(rev_done, false, "cancelled comment input invokes on_done(false)")
+  vim.ui.input = orig_ui_input
+
+  ab.list = orig_list
+  ab.send = orig_send
+  agent_mod._reset_for_test()
+
+  -- 6. Diagnostics formatting (line vs whole buffer)
+  local diag_mod = require("avim.review.diagnostics")
+  local diag_buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(diag_buf, tmp .. "/diag_sample.lua")
+  vim.api.nvim_buf_set_lines(diag_buf, 0, -1, false, { "local x = 2", "local y = 3", "return x + y" })
+  local ns = vim.api.nvim_create_namespace("avim_test_diag")
+  vim.diagnostic.set(ns, diag_buf, {
+    { lnum = 0, col = 6, severity = vim.diagnostic.severity.ERROR, message = "unused x", source = "lua_ls" },
+    { lnum = 2, col = 0, severity = vim.diagnostic.severity.WARN, message = "check return", source = "lua_ls" },
+  })
+  local line_payload = diag_mod.format_diagnostics(diag_buf, { all = false, lnum = 0 })
+  assert_true(line_payload ~= nil and line_payload:find("unused x", 1, true) ~= nil, "line diagnostic formatted")
+  assert_true(line_payload:find("check return", 1, true) == nil, "line diagnostic excludes other lines")
+  local all_payload = diag_mod.format_diagnostics(diag_buf, { all = true })
+  assert_true(all_payload ~= nil and all_payload:find("check return", 1, true) ~= nil, "buffer diagnostics include all")
+
+  -- 6b. Diagnostics preserve explicit false settings, respect global gd and ]d, check enable() return
+  vim.diagnostic.config({ severity_sort = false, virtual_text = false, float = false })
+  local user_next_diag_called = false
+  vim.keymap.set("n", "]d", function() user_next_diag_called = true end, { desc = "user custom ]d" })
+  diag_mod.setup({ lsp = false })
+  local dcfg = vim.diagnostic.config()
+  assert_eq(dcfg.severity_sort, false, "explicit severity_sort=false preserved")
+  assert_eq(dcfg.virtual_text, false, "explicit virtual_text=false preserved")
+  assert_eq(dcfg.float, false, "explicit float=false preserved")
+  local custom_desc = nil
+  for _, m in ipairs(vim.api.nvim_get_keymap("n")) do
+    if m.lhs == "]d" then custom_desc = m.desc end
+  end
+  assert_eq(custom_desc, "user custom ]d", "existing global ]d NOT overwritten by diagnostics.setup")
+  pcall(vim.keymap.del, "n", "]d")
+
+  vim.keymap.set("n", "gd", function() end, { desc = "user global gd" })
+  local lsp_buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_exec_autocmds("LspAttach", { buffer = lsp_buf, data = { client_id = 1 } })
+  local buf_gd = false
+  for _, m in ipairs(vim.api.nvim_buf_get_keymap(lsp_buf, "n")) do
+    if m.lhs == "gd" then buf_gd = true end
+  end
+  assert_eq(buf_gd, false, "global user gd is NOT shadowed by buffer-local LSP mapping")
+  pcall(vim.keymap.del, "n", "gd")
+
+  local orig_enable = vim.lsp.enable
+  vim.lsp.enable = function() return false end
+  diag_mod.setup({ lsp = { servers = { fake_srv = { cmd = { vim.v.progpath }, filetypes = { "lua" } } } } })
+  assert_eq(#diag_mod.enabled_servers(), 0, "failed vim.lsp.enable returning false not recorded as active")
+  vim.lsp.enable = orig_enable
+
+  -- 7. Agent Config discovery + strict JSON/JSONC/TOML validation + pre-write disk protection
+  local agent_cfg = require("avim.agent_config")
+  local discovered = agent_cfg.discover(tmp)
+  assert_true(#discovered >= 10, "agent_config discovers all 6 built-in profiles + project configs")
+  -- OpenCode global config uses ~/.config/opencode/opencode.json on Windows by default
+  local oc_global = nil
+  for _, e in ipairs(discovered) do
+    if e.profile == "opencode" and e.scope == "global" then oc_global = e end
+  end
+  assert_true(oc_global ~= nil and oc_global.path:find("/.config/opencode/opencode.json", 1, true) ~= nil, "OpenCode global path defaults to ~/.config/opencode/opencode.json")
+
+  local json_buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(json_buf, 0, -1, false, { '{"model": "claude"}' })
+  assert_eq(agent_cfg.validate_json_buffer(json_buf), true, "valid JSON object passes validation")
+  vim.api.nvim_buf_set_lines(json_buf, 0, -1, false, { '\239\187\191{"model": "claude"}' })
+  assert_eq(agent_cfg.validate_json_buffer(json_buf), true, "UTF-8 BOM JSON object passes validation")
+  -- Copilot-style JSONC (// line comment, /* block comment */, URL inside string, trailing comma)
+  vim.api.nvim_buf_set_lines(json_buf, 0, -1, false, {
+    "// Copilot CLI configuration",
+    "{",
+    '  "endpoint": "https://api.github.com/v1", /* inline block */',
+    '  "trusted": true,',
+    "}",
+  })
+  assert_eq(agent_cfg.validate_json_buffer(json_buf), true, "JSONC with comments & trailing comma passes validation")
+  vim.api.nvim_buf_set_lines(json_buf, 0, -1, false, { "/* unclosed comment", '{"a": 1}' })
+  assert_eq(agent_cfg.validate_json_buffer(json_buf), false, "unclosed /* comment rejected")
+  vim.api.nvim_buf_set_lines(json_buf, 0, -1, false, { "   " })
+  assert_eq(agent_cfg.validate_json_buffer(json_buf), false, "empty JSON fails validation")
+  vim.api.nvim_buf_set_lines(json_buf, 0, -1, false, { "null" })
+  assert_eq(agent_cfg.validate_json_buffer(json_buf), false, "bare JSON null rejected")
+  vim.api.nvim_buf_set_lines(json_buf, 0, -1, false, { "[]" })
+  assert_eq(agent_cfg.validate_json_buffer(json_buf), false, "empty JSON array [] rejected")
+  vim.api.nvim_buf_set_lines(json_buf, 0, -1, false, { '{"broken": ' })
+  assert_eq(agent_cfg.validate_json_buffer(json_buf), false, "invalid JSON fails validation")
+
+  local toml_buf = vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(toml_buf, 0, -1, false, {
+    "# Codex config",
+    'model = "o3"',
+    "retries = 3",
+    "enabled = true",
+    'tags = ["a", "b"]',
+    'inline = { x = 1, y = "ok" }',
+    "created = 2026-12-25",
+    "[sandbox]",
+    'mode = "workspace-write"',
+    -- Codex config.toml with multiple quoted project sections sharing the same key
+    '[projects."C:\\Users\\dev\\repo-a"]',
+    'trust_level = "trusted"',
+    '[projects."C:\\Users\\dev\\repo-b"]',
+    'trust_level = "trusted"',
+  })
+  assert_eq(agent_cfg.validate_toml_buffer(toml_buf), true, "valid TOML with multiple quoted Codex [projects.\"...\"] sections passes")
+
+  local bad_tomls = {
+    { '[projects."C:\\a"]', 'trust_level = "trusted"', '[projects."C:\\a"]', 'trust_level = "untrusted"' },
+    { 'model = "unclosed' },
+    { "foo = bar" },
+    { "foo = 1 2" },
+    { "foo = 01" },
+    { "foo = [bar]" },
+    { "foo = [01]" },
+    { "foo = {a = bar}" },
+    { "foo = _1" },
+    { "foo = 1__2" },
+    { "foo = 0x_" },
+    { "foo bar = 1" },
+    { "foo = 2024-01-01garbage" },
+    { 'a = "1"', 'a = "2"' },
+    { "not_a_key_value_line" },
+  }
+  for _, sample in ipairs(bad_tomls) do
+    vim.api.nvim_buf_set_lines(toml_buf, 0, -1, false, sample)
+    assert_eq(agent_cfg.validate_toml_buffer(toml_buf), false, "invalid TOML rejected: " .. sample[1])
+  end
+
+  -- Pre-write protection: saving invalid JSON/TOML MUST fail and leave disk untouched!
+  local cfg_json = tmp .. "/settings.json"
+  vim.fn.writefile({ '{"ok": true}' }, cfg_json)
+  agent_cfg.open_entry({ profile = "claude", label = "test.json", scope = "project", path = cfg_json, exists = true })
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "{ invalid json" })
+  local ok_wjson = pcall(vim.cmd, "write")
+  assert_eq(ok_wjson, false, "invalid JSON :write MUST fail")
+  assert_eq(vim.fn.readfile(cfg_json)[1], '{"ok": true}', "disk JSON untouched after blocked write")
+
+  -- Saving a valid CRLF JSON config preserves CRLF line endings on disk
+  local crlf_json = tmp .. "/crlf_settings.json"
+  local uv = vim.uv or vim.loop
+  local fd = uv.fs_open(crlf_json, "w", 438)
+  uv.fs_write(fd, '{\r\n  "model": "claude"\r\n}\r\n', 0)
+  uv.fs_close(fd)
+  agent_cfg.open_entry({ profile = "claude", label = "crlf.json", scope = "project", path = crlf_json, exists = true })
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "{", '  "model": "codex"', "}" })
+  assert_eq(pcall(vim.cmd, "write"), true, "valid CRLF JSON write succeeds")
+  local rfd = uv.fs_open(crlf_json, "r", 438)
+  local rstat = uv.fs_fstat(rfd)
+  local raw_saved = uv.fs_read(rfd, rstat.size, 0)
+  uv.fs_close(rfd)
+  assert_true(raw_saved:find("\r\n", 1, true) ~= nil, "CRLF line endings preserved on disk")
+
+  -- `:write other.json` writes to other.json rather than clobbering original file
+  local other_json = tmp .. "/other_copy.json"
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { '{"copied": true}' })
+  assert_eq(pcall(vim.cmd, "write " .. vim.fn.fnameescape(other_json)), true, ":write other.json succeeds")
+  assert_eq(vim.fn.filereadable(other_json), 1, "other.json created by :write target")
+  assert_true(table.concat(vim.fn.readfile(other_json), "\n"):find('"copied": true', 1, true) ~= nil, "other.json contains written content")
+  assert_true(table.concat(vim.fn.readfile(crlf_json), "\n"):find('"model": "codex"', 1, true) ~= nil, "original file untouched by :write other.json")
+
+  local cfg_toml = tmp .. "/config.toml"
+  vim.fn.writefile({ 'model = "o3"' }, cfg_toml)
+  agent_cfg.open_entry({ profile = "codex", label = "test.toml", scope = "project", path = cfg_toml, exists = true })
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "foo = [bar]" })
+  local ok_wtoml = pcall(vim.cmd, "write")
+  assert_eq(ok_wtoml, false, "invalid TOML :write MUST fail")
+  assert_eq(vim.fn.readfile(cfg_toml)[1], 'model = "o3"', "disk TOML untouched after blocked write")
+
+  -- 8. Plan workspace seeding
+  local plan_mod = require("avim.plan")
+  local plan_buf = plan_mod.open({ root = tmp })
+  local plan_lines = table.concat(vim.api.nvim_buf_get_lines(plan_buf, 0, -1, false), "\n")
+  assert_true(plan_lines:find("# Plan", 1, true) ~= nil, "new plan.md seeded with clean template")
+
+  -- 9. Strict module disabling hides disabled modules from Dashboard
+  local avim = require("avim")
+  avim._reset_for_test()
+  avim.setup({ modules = { review = false, plan = false } })
+  assert_eq(avim.is_enabled("review"), false, "review module disabled")
+  assert_eq(avim.is_enabled("plan"), false, "plan module disabled")
+  local dbuf = require("avim.ui.dashboard").open()
+  local dtext = table.concat(vim.api.nvim_buf_get_lines(dbuf, 0, -1, false), "\n")
+  assert_true(dtext:find("Diff Review", 1, true) == nil, "disabled review hidden from Dashboard")
+  assert_true(dtext:find("↳ Plan", 1, true) == nil, "disabled plan hidden from Dashboard")
+end)
+
+vim.fn.delete(tmp, "rf")
+vim.fn.delete(tmp_state, "rf")
+
+if not ok_test then
+  error(test_err)
+end
+
+print("aVim review & config test PASSED")

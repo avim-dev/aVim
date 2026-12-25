@@ -1,0 +1,40 @@
+" Minimal classic Vim fallback subset for aVim.
+" Keeps core muscle memory consistent when editing plain-text workflow files
+" (plan.md, review.md, uat.md) outside Neovim 0.13+.
+
+set nocompatible
+syntax on
+filetype plugin indent on
+
+let mapleader = " "
+let maplocalleader = "\\"
+
+set autoread
+set number
+set relativenumber
+set cursorline
+set laststatus=2
+set splitright
+set splitbelow
+set scrolloff=6
+set sidescrolloff=4
+set nowrap
+set expandtab
+set shiftwidth=2
+set tabstop=2
+set smartindent
+set ignorecase
+set smartcase
+set hidden
+set confirm
+set mouse=a
+
+nnoremap <silent> <Esc> :nohlsearch<CR>
+nnoremap <C-h> <C-w>h
+nnoremap <C-j> <C-w>j
+nnoremap <C-k> <C-w>k
+nnoremap <C-l> <C-w>l
+vnoremap < <gv
+vnoremap > >gv
+nnoremap <leader>w :write<CR>
+nnoremap <leader>q :quit<CR>

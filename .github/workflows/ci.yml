@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout aVim
+        uses: actions/checkout@v4
+        with:
+          path: aVim
+
+      - name: Checkout sibling agent-buffer.nvim
+        uses: actions/checkout@v4
+        with:
+          repository: pyman666/agent-buffer.nvim
+          path: agent-buffer.nvim
+
+      - name: Checkout sibling agent-powers.nvim
+        uses: actions/checkout@v4
+        with:
+          repository: pyman666/agent-powers.nvim
+          path: agent-powers.nvim
+
+      - name: Setup Neovim 0.13+
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: nightly
+
+      - name: Run headless test suites
+        shell: bash
+        run: |
+          nvim --version
+          for suite in smoke review_and_config workflow test_and_debug ui_and_git customize; do
+            echo "=== Running aVim/tests/${suite}.lua ==="
+            nvim --headless -u NONE -l "aVim/tests/${suite}.lua"
+          done
+          if [ -f "agent-powers.nvim/tests/workflow.lua" ]; then
+            echo "=== Running agent-powers.nvim/tests/workflow.lua ==="
+            nvim --headless -u NONE -l "agent-powers.nvim/tests/workflow.lua"
+          fi

@@ -1,0 +1,313 @@
+local agent = require("avim.agent")
+local platform = require("avim.core.platform")
+local workspace = require("avim.workspace")
+
+local M = {}
+
+local SEVERITY_LABELS = {
+  [vim.diagnostic.severity.ERROR] = "ERROR",
+  [vim.diagnostic.severity.WARN] = "WARN",
+  [vim.diagnostic.severity.INFO] = "INFO",
+  [vim.diagnostic.severity.HINT] = "HINT",
+}
+
+-- Restrained built-in read-only LSP presets (enabled only when executable exists on PATH).
+-- basedpyright and pyright are mutually exclusive (prefer basedpyright when both exist).
+local BUILTIN_LSP_ORDER = { "lua_ls", "basedpyright", "pyright", "ts_ls", "gopls", "rust_analyzer", "clangd" }
+
+local BUILTIN_LSP_SERVERS = {
+  lua_ls = {
+    cmd = { "lua-language-server" },
+    filetypes = { "lua" },
+    root_markers = { ".luarc.json", ".luarc.jsonc", ".stylua.toml", ".git" },
+  },
+  basedpyright = {
+    cmd = { "basedpyright-langserver", "--stdio" },
+    filetypes = { "python" },
+    root_markers = { "pyproject.toml", "setup.py", "requirements.txt", ".git" },
+    exclusive_group = "python_pyright",
+  },
+  pyright = {
+    cmd = { "pyright-langserver", "--stdio" },
+    filetypes = { "python" },
+    root_markers = { "pyproject.toml", "setup.py", "requirements.txt", ".git" },
+    exclusive_group = "python_pyright",
+  },
+  ts_ls = {
+    cmd = { "typescript-language-server", "--stdio" },
+    filetypes = { "javascript", "javascriptreact", "typescript", "typescriptreact" },
+    root_markers = { "tsconfig.json", "jsconfig.json", "package.json", ".git" },
+  },
+  gopls = {
+    cmd = { "gopls" },
+    filetypes = { "go", "gomod", "gowork" },
+    root_markers = { "go.work", "go.mod", ".git" },
+  },
+  rust_analyzer = {
+    cmd = { "rust-analyzer" },
+    filetypes = { "rust" },
+    root_markers = { "Cargo.toml", ".git" },
+  },
+  clangd = {
+    cmd = { "clangd" },
+    filetypes = { "c", "cpp", "objc", "objcpp" },
+    root_markers = { "compile_commands.json", ".clangd", ".git" },
+  },
+}
+
+local active_servers = {}
+
+---Return names of built-in read-only LSP servers enabled on this machine.
+---@return string[]
+function M.enabled_servers()
+  return vim.deepcopy(active_servers)
+end
+
+local function has_global_keymap(mode, lhs)
+  for _, m in ipairs(vim.api.nvim_get_keymap(mode)) do
+    if m.lhs == lhs then
+      return true
+    end
+  end
+  return false
+end
+
+local function has_user_keymap(bufnr, mode, lhs)
+  for _, m in ipairs(vim.api.nvim_buf_get_keymap(bufnr, mode)) do
+    if m.lhs == lhs then
+      return true
+    end
+  end
+  return has_global_keymap(mode, lhs)
+end
+
+local function setup_builtin_lsp(lsp_opts)
+  active_servers = {}
+  if lsp_opts == false then
+    return
+  end
+  if type(vim.lsp.config) ~= "table" and type(vim.lsp.config) ~= "function" then
+    return
+  end
+  if type(vim.lsp.enable) ~= "function" then
+    return
+  end
+
+  local user_servers = (type(lsp_opts) == "table" and type(lsp_opts.servers) == "table") and lsp_opts.servers or {}
+  local ordered = vim.deepcopy(BUILTIN_LSP_ORDER)
+  for name in pairs(user_servers) do
+    if not BUILTIN_LSP_SERVERS[name] then
+      ordered[#ordered + 1] = name
+    end
+  end
+
+  local claimed_groups = {}
+
+  for _, name in ipairs(ordered) do
+    local override = user_servers[name]
+    if override == false then
+      goto continue
+    end
+    local base = BUILTIN_LSP_SERVERS[name]
+    local spec = base and vim.tbl_deep_extend("force", {}, base, type(override) == "table" and override or {}) or override
+    if type(spec) ~= "table" or spec.enabled == false then
+      goto continue
+    end
+    if spec.exclusive_group and claimed_groups[spec.exclusive_group] then
+      goto continue
+    end
+
+    -- Respect existing user vim.lsp.config[name] without clobbering user fields
+    local existing = vim.lsp.config[name]
+    if type(existing) == "table" and existing.enabled == false then
+      goto continue
+    end
+
+    local cmd = (type(existing) == "table" and existing.cmd) or spec.cmd
+    if type(cmd) ~= "table" or type(cmd[1]) ~= "string" then
+      goto continue
+    end
+    local exe = platform.resolve_executable(cmd[1])
+    if not exe then
+      goto continue
+    end
+
+    local resolved_cmd = vim.deepcopy(cmd)
+    resolved_cmd[1] = exe
+    local merged = vim.tbl_deep_extend("keep", type(existing) == "table" and vim.deepcopy(existing) or {}, {
+      cmd = resolved_cmd,
+      filetypes = spec.filetypes,
+      root_markers = spec.root_markers,
+    })
+    vim.lsp.config(name, merged)
+
+    local ok_en, ret_en = pcall(vim.lsp.enable, name)
+    local actually_enabled = ok_en and ret_en ~= false
+    if actually_enabled and type(vim.lsp.is_enabled) == "function" then
+      local ok_chk, is_en = pcall(vim.lsp.is_enabled, name)
+      if ok_chk and is_en == false then
+        actually_enabled = false
+      end
+    end
+    if actually_enabled then
+      active_servers[#active_servers + 1] = name
+      if spec.exclusive_group then
+        claimed_groups[spec.exclusive_group] = true
+      end
+    end
+
+    ::continue::
+  end
+end
+
+---Format diagnostics for a buffer (either current line or all buffer diagnostics).
+---@param bufnr integer
+---@param opts? { all?: boolean, lnum?: integer }
+---@return string|nil
+function M.format_diagnostics(bufnr, opts)
+  opts = opts or {}
+  local diags
+  if opts.all then
+    diags = vim.diagnostic.get(bufnr)
+  else
+    local lnum = opts.lnum or (vim.api.nvim_win_get_cursor(0)[1] - 1)
+    diags = vim.diagnostic.get(bufnr, { lnum = lnum })
+  end
+  if not diags or #diags == 0 then
+    return nil
+  end
+
+  local full_path = vim.api.nvim_buf_get_name(bufnr)
+  local root = workspace.root()
+  local rel_path = full_path ~= "" and full_path or "[No Name]"
+  if full_path ~= "" then
+    local norm = full_path:gsub("\\", "/")
+    local prefix = root:gsub("\\", "/") .. "/"
+    if norm:sub(1, #prefix):lower() == prefix:lower() then
+      rel_path = norm:sub(#prefix + 1)
+    else
+      rel_path = vim.fn.fnamemodify(full_path, ":~:.")
+    end
+  end
+
+  local lines = {
+    ("Please fix the following diagnostic(s) in `%s`:"):format(rel_path),
+  }
+  for _, d in ipairs(diags) do
+    local sev = SEVERITY_LABELS[d.severity] or "DIAG"
+    local src = d.source and (" (" .. d.source .. ")") or ""
+    local line_no = (d.lnum or 0) + 1
+    local col_no = (d.col or 0) + 1
+    local msg = tostring(d.message or ""):gsub("\r\n", "\n"):gsub("\n", " ")
+    lines[#lines + 1] = ("- %s:%d:%d [%s]%s %s"):format(rel_path, line_no, col_no, sev, src, msg)
+  end
+  return table.concat(lines, "\n")
+end
+
+---Send diagnostics on the current line (or entire buffer when all=true) to the most recently focused Agent.
+---@param opts? { all?: boolean, submit?: boolean, bufnr?: integer, target_bufnr?: integer, prompt_multi?: boolean, on_done?: fun(sent: boolean) }
+---@return boolean|nil, string
+function M.send_to_agent(opts)
+  opts = opts or {}
+  local bufnr = opts.bufnr or vim.api.nvim_get_current_buf()
+  local payload = M.format_diagnostics(bufnr, { all = opts.all })
+  if not payload then
+    vim.notify(
+      opts.all and "aVim: no diagnostics in current buffer" or "aVim: no diagnostics on current line",
+      vim.log.levels.INFO
+    )
+    if opts.on_done then opts.on_done(false) end
+    return false, "empty"
+  end
+
+  local submit = opts.submit ~= false
+  return agent.send(payload, {
+    bufnr = opts.target_bufnr,
+    submit = submit,
+    prompt_multi = opts.prompt_multi,
+    on_sent = function()
+      vim.notify("aVim: sent diagnostics to agent", vim.log.levels.INFO)
+    end,
+    on_done = opts.on_done,
+  })
+end
+
+---@param opts? { lsp?: boolean|table, diagnostic?: table }
+function M.setup(opts)
+  opts = opts or {}
+
+  -- Fill ONLY unset (nil) diagnostic fields — never overwrite explicit user `false` values!
+  local cur_diag = vim.diagnostic.config() or {}
+  local merged_diag = vim.deepcopy(opts.diagnostic or {})
+  if merged_diag.virtual_text == nil and cur_diag.virtual_text == nil then
+    merged_diag.virtual_text = { spacing = 2, prefix = "●" }
+  end
+  if merged_diag.severity_sort == nil and cur_diag.severity_sort == nil then
+    merged_diag.severity_sort = true
+  end
+  if merged_diag.float == nil and cur_diag.float == nil then
+    merged_diag.float = { border = "rounded", source = "if_many" }
+  end
+  if next(merged_diag) ~= nil then
+    vim.diagnostic.config(merged_diag)
+  end
+
+  if #vim.api.nvim_list_uis() > 0 and vim.v.vim_did_enter == 0 then
+    vim.api.nvim_create_autocmd("VimEnter", {
+      once = true,
+      callback = function()
+        vim.schedule(function()
+          setup_builtin_lsp(opts.lsp)
+        end)
+      end,
+      desc = "Enable built-in read-only LSP servers asynchronously after startup paint",
+    })
+  else
+    setup_builtin_lsp(opts.lsp)
+  end
+
+  local group = vim.api.nvim_create_augroup("avim_lsp_review", { clear = true })
+  vim.api.nvim_create_autocmd("LspAttach", {
+    group = group,
+    callback = function(ev)
+      local bopts = { buffer = ev.buf, silent = true }
+      if not has_user_keymap(ev.buf, "n", "gd") then
+        vim.keymap.set("n", "gd", vim.lsp.buf.definition, vim.tbl_extend("force", bopts, { desc = "LSP: go to definition" }))
+      end
+      if not has_user_keymap(ev.buf, "n", "gr") then
+        vim.keymap.set("n", "gr", vim.lsp.buf.references, vim.tbl_extend("force", bopts, { desc = "LSP: list references" }))
+      end
+      if not has_user_keymap(ev.buf, "n", "K") then
+        vim.keymap.set("n", "K", vim.lsp.buf.hover, vim.tbl_extend("force", bopts, { desc = "LSP: hover docs" }))
+      end
+    end,
+    desc = "Wire minimal read-only LSP navigation without clobbering user buffer maps",
+  })
+
+  if not has_global_keymap("n", "]d") then
+    vim.keymap.set("n", "]d", function()
+      vim.diagnostic.jump({ count = 1 })
+    end, { desc = "Next diagnostic" })
+  end
+  if not has_global_keymap("n", "[d") then
+    vim.keymap.set("n", "[d", function()
+      vim.diagnostic.jump({ count = -1 })
+    end, { desc = "Previous diagnostic" })
+  end
+  if not has_global_keymap("n", "<leader>d") then
+    vim.keymap.set("n", "<leader>d", vim.diagnostic.open_float, { desc = "Show line diagnostics" })
+  end
+
+  vim.keymap.set("n", "<leader>ad", function()
+    M.send_to_agent({ all = false, submit = true })
+  end, { desc = "Agent: send line diagnostics" })
+  vim.keymap.set("n", "<leader>aD", function()
+    M.send_to_agent({ all = true, submit = true })
+  end, { desc = "Agent: send all buffer diagnostics" })
+
+  vim.api.nvim_create_user_command("AVimSendDiagnostics", function(cmd_opts)
+    M.send_to_agent({ all = cmd_opts.bang, submit = true })
+  end, { bang = true, desc = "Send line diagnostics (! = whole buffer) to active Agent" })
+end
+
+return M
