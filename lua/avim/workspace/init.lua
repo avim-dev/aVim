@@ -1,3 +1,4 @@
+local git = require("avim.core.git")
 local platform = require("avim.core.platform")
 
 local M = {}
@@ -9,8 +10,20 @@ local cached_root = nil
 local cached_name = nil
 local branch_cache = {}
 
+local function projects_file_readonly()
+  return platform.state_dir_path() .. "/projects.json"
+end
+
 local function projects_file()
   return platform.state_dir() .. "/projects.json"
+end
+
+local function display_name(p)
+  local base = vim.fs.basename(p)
+  if type(base) == "string" and base ~= "" then
+    return base
+  end
+  return p
 end
 
 local function refresh_cache(cwd)
@@ -25,7 +38,7 @@ local function refresh_cache(cwd)
   else
     cached_root = cwd
   end
-  cached_name = vim.fs.basename(cached_root) or cached_root
+  cached_name = display_name(cached_root)
   return cached_root
 end
 
@@ -56,7 +69,7 @@ function M.name(root_dir)
     refresh_cache(vim.fn.getcwd())
     return cached_name
   end
-  return vim.fs.basename(root_dir) or root_dir
+  return display_name(platform.normalize(root_dir))
 end
 
 ---Zero-I/O cached name for high-frequency callers such as statusline.
@@ -66,6 +79,13 @@ function M.cached_name()
     refresh_cache(vim.fn.getcwd())
   end
   return cached_name
+end
+
+---Invalidate the in-memory cwd/root/name cache (used on DirChanged even when workspace module is disabled).
+function M.invalidate_cache()
+  cached_cwd = nil
+  cached_root = nil
+  cached_name = nil
 end
 
 ---Path to project's plan.md.
@@ -82,10 +102,10 @@ function M.uat_file(root_dir)
   return (root_dir or M.root()) .. "/uat.md"
 end
 
----Read recent projects list from Neovim state dir (never touches git working tree).
+---Read recent projects list from Neovim state dir (strictly read-only, never creates dirs or touches git tree).
 ---@return { path: string, name: string, last_opened: integer }[]
 function M.recent_projects()
-  local file = projects_file()
+  local file = projects_file_readonly()
   if vim.fn.filereadable(file) == 0 then
     return {}
   end
@@ -134,7 +154,10 @@ function M.record_project(root_dir, opts)
   end
   local ok_enc, encoded = pcall(vim.json.encode, updated)
   if ok_enc then
-    pcall(vim.fn.writefile, { encoded }, projects_file())
+    local target = projects_file()
+    if not platform.write_file_atomic(target, { encoded }) then
+      vim.notify("aVim workspace: failed to persist recent projects to " .. target, vim.log.levels.WARN)
+    end
   end
 end
 
@@ -155,34 +178,43 @@ function M.switch(dir)
   return true
 end
 
----Synchronous git branch lookup (cached per project root).
+local BRANCH_HIT_TTL_SEC = 5
+local BRANCH_MISS_TTL_SEC = 10
+
+local function cached_branch_lookup(dir)
+  local entry = branch_cache[dir]
+  if not entry then
+    return false, nil
+  end
+  local ttl = entry.branch == false and BRANCH_MISS_TTL_SEC or BRANCH_HIT_TTL_SEC
+  if (os.time() - entry.ts) >= ttl then
+    branch_cache[dir] = nil
+    return false, nil
+  end
+  return true, entry.branch or nil
+end
+
+---Synchronous git branch lookup (cached per project root; negative cache expires after 10s).
 ---@param root_dir? string
 ---@param opts? { refresh?: boolean }
 ---@return string|nil
 function M.git_branch(root_dir, opts)
   opts = opts or {}
   local dir = platform.normalize(root_dir or M.root())
-  if not opts.refresh and branch_cache[dir] ~= nil then
-    return branch_cache[dir] or nil
+  if not opts.refresh then
+    local hit, val = cached_branch_lookup(dir)
+    if hit then
+      return val
+    end
   end
-  local git_exe = platform.resolve_executable("git")
-  if not git_exe then
-    branch_cache[dir] = false
+  local ok, out = git.run(dir, { "rev-parse", "--abbrev-ref", "HEAD" }, { timeout = 5000 })
+  if not ok then
+    branch_cache[dir] = { branch = false, ts = os.time() }
     return nil
   end
-  local ok_run, proc = pcall(vim.system, { git_exe, "-C", dir, "rev-parse", "--abbrev-ref", "HEAD" }, { text = true })
-  if not ok_run or not proc then
-    branch_cache[dir] = false
-    return nil
-  end
-  local res = proc:wait()
-  if res.code ~= 0 or not res.stdout then
-    branch_cache[dir] = false
-    return nil
-  end
-  local branch = vim.trim(res.stdout)
-  branch_cache[dir] = branch ~= "" and branch or false
-  return branch_cache[dir] or nil
+  local branch = vim.trim(out)
+  branch_cache[dir] = { branch = branch ~= "" and branch or false, ts = os.time() }
+  return branch_cache[dir].branch or nil
 end
 
 ---Non-blocking git branch lookup so startup UI (e.g. Dashboard) never stalls on git.
@@ -190,33 +222,22 @@ end
 ---@param cb fun(branch: string|nil)
 function M.git_branch_async(root_dir, cb)
   local dir = platform.normalize(root_dir or M.root())
-  if branch_cache[dir] ~= nil then
-    cb(branch_cache[dir] or nil)
+  local hit, val = cached_branch_lookup(dir)
+  if hit then
+    cb(val)
     return
   end
-  local git_exe = platform.resolve_executable("git")
-  if not git_exe then
-    branch_cache[dir] = false
-    cb(nil)
-    return
-  end
-  local ok_run = pcall(vim.system, { git_exe, "-C", dir, "rev-parse", "--abbrev-ref", "HEAD" }, { text = true }, function(res)
+  git.run_async(dir, { "rev-parse", "--abbrev-ref", "HEAD" }, { timeout = 5000 }, function(ok, out)
     local branch = nil
-    if res.code == 0 and res.stdout then
-      local trimmed = vim.trim(res.stdout)
+    if ok then
+      local trimmed = vim.trim(out)
       if trimmed ~= "" then
         branch = trimmed
       end
     end
-    branch_cache[dir] = branch or false
-    vim.schedule(function()
-      cb(branch)
-    end)
+    branch_cache[dir] = { branch = branch or false, ts = os.time() }
+    cb(branch)
   end)
-  if not ok_run then
-    branch_cache[dir] = false
-    cb(nil)
-  end
 end
 
 ---Active agent-powers workflow run associated with a project root (or nil).
@@ -316,6 +337,14 @@ function M.setup()
       end
     end,
     desc = "Refresh cached project root and record when switching projects",
+  })
+
+  vim.api.nvim_create_autocmd("FocusGained", {
+    group = group,
+    callback = function()
+      branch_cache = {}
+    end,
+    desc = "Invalidate cached git branch when returning to Neovim",
   })
 end
 

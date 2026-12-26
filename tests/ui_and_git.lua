@@ -48,7 +48,7 @@ local ok_test, test_err = pcall(function()
   assert_true(vim.api.nvim_win_is_valid(hwin), "help palette floating window valid")
   assert_eq(vim.bo[hbuf].filetype, "avim-help", "help palette filetype")
   local htext = table.concat(vim.api.nvim_buf_get_lines(hbuf, 0, -1, false), "\n")
-  for _, needle in ipairs({ "[Agent]", "[Workflow]", "[Review]", "[Test & UAT]", "[Debug]", "[Settings]", ":AVimReviewStage", ":AVimReviewRevert", "<leader>tx", "<leader>dl", "<leader>an", "gd / gr / K" }) do
+  for _, needle in ipairs({ "[Agent]", "[Workflow]", "[Review]", "[Test & UAT]", "[Debug]", "[Settings]", ":AVimReviewStage", ":AVimReviewRevert", "<leader>gs", "<leader>gu", "<leader>gx", "<leader>tx", "<leader>dl", "<leader>an", "]d", "[d", "gd", "gr", "K" }) do
     assert_true(htext:find(needle, 1, true) ~= nil, "help palette contains " .. needle)
   end
   vim.api.nvim_win_close(hwin, true)
@@ -171,13 +171,191 @@ local ok_test, test_err = pcall(function()
   assert_eq(cancel_res, false, "cancelled revert reports false")
   vim.ui.select = orig_select
 
+  -- 3b. Native Hunk-level stage / unstage / revert on multi-hunk file & pure deletion hunk
+  local base_lines = {}
+  for i = 1, 12 do
+    base_lines[i] = ("line_%02d = %d"):format(i, i)
+  end
+  vim.fn.writefile(base_lines, tmp_repo .. "/multi.lua")
+  git(tmp_repo, { "add", "multi.lua" })
+  git(tmp_repo, { "commit", "-m", "add multi.lua" })
+
+  -- Edit hunk #1 (line 2) and hunk #2 (line 11), leaving lines 3..10 untouched
+  local edited = vim.deepcopy(base_lines)
+  edited[2] = "line_02 = 200 -- hunk 1"
+  edited[11] = "line_11 = 1100 -- hunk 2"
+  vim.fn.writefile(edited, tmp_repo .. "/multi.lua")
+
+  local hunk_mod = require("avim.review.hunk")
+  local hunks_before = hunk_mod.list_hunks(tmp_repo, "multi.lua", "unstaged")
+  assert_eq(#hunks_before, 2, "two independent hunks detected in multi.lua")
+
+  -- Stage ONLY hunk #1 (line 2)
+  assert_eq(review.stage_hunk({ root = tmp_repo, path = "multi.lua", lnum = 2 }), true, "stage_hunk staged hunk #1")
+  assert_eq(#hunk_mod.list_hunks(tmp_repo, "multi.lua", "staged"), 1, "exactly 1 hunk staged")
+  assert_eq(#hunk_mod.list_hunks(tmp_repo, "multi.lua", "unstaged"), 1, "hunk #2 remains unstaged")
+
+  -- Unstage hunk #1 (line 2) -> back to 0 staged, 2 unstaged
+  assert_eq(review.unstage_hunk({ root = tmp_repo, path = "multi.lua", lnum = 2 }), true, "unstage_hunk unstaged hunk #1")
+  assert_eq(#hunk_mod.list_hunks(tmp_repo, "multi.lua", "staged"), 0, "0 hunks staged after unstage")
+  assert_eq(#hunk_mod.list_hunks(tmp_repo, "multi.lua", "unstaged"), 2, "both hunks remain in working tree")
+
+  -- Revert ONLY hunk #2 (line 11) -> line 11 restored to original, hunk #1 preserved
+  assert_eq(review.revert_hunk({ root = tmp_repo, path = "multi.lua", lnum = 11, force = true }), true, "revert_hunk reverted hunk #2")
+  local after_rev2 = vim.fn.readfile(tmp_repo .. "/multi.lua")
+  assert_eq(after_rev2[2], "line_02 = 200 -- hunk 1", "hunk #1 preserved after reverting hunk #2")
+  assert_eq(after_rev2[11], "line_11 = 11", "hunk #2 restored to HEAD")
+
+  -- Stage hunk #1 and then revert the staged hunk atomically from both index & worktree
+  assert_eq(review.stage_hunk({ root = tmp_repo, path = "multi.lua", lnum = 2 }), true, "stage hunk #1 again")
+  -- While hunk #1 is staged, adding an unstaged edit elsewhere in multi.lua blocks staged hunk revert to prevent line-shift mismatch
+  local shifted = vim.deepcopy(base_lines)
+  shifted[2] = "line_02 = 200 -- hunk 1"
+  shifted[9] = "line_09 = 999 -- unstaged edit"
+  vim.fn.writefile(shifted, tmp_repo .. "/multi.lua")
+  assert_eq(review.revert_hunk({ root = tmp_repo, path = "multi.lua", lnum = 2, force = true }), false, "staged hunk revert refused when file has unstaged edits")
+  assert_eq(review.revert_hunk({ root = tmp_repo, path = "multi.lua", lnum = 9, force = true }), true, "unstaged hunk at L9 reverted cleanly")
+  assert_eq(review.revert_hunk({ root = tmp_repo, path = "multi.lua", lnum = 2, force = true }), true, "revert_hunk reverts staged hunk once worktree matches index")
+  assert_eq(vim.trim(git(tmp_repo, { "status", "--porcelain", "--", "multi.lua" })), "", "multi.lua completely clean after reverting staged hunk")
+
+  -- Pure deletion hunk (delete line 5) can be staged and reverted cleanly
+  local del_lines = vim.deepcopy(base_lines)
+  table.remove(del_lines, 5)
+  vim.fn.writefile(del_lines, tmp_repo .. "/multi.lua")
+  assert_eq(review.stage_hunk({ root = tmp_repo, path = "multi.lua", lnum = 5 }), true, "pure deletion hunk staged")
+  assert_eq(review.revert_hunk({ root = tmp_repo, path = "multi.lua", lnum = 5, force = true }), true, "pure deletion hunk reverted")
+  assert_eq(#vim.fn.readfile(tmp_repo .. "/multi.lua"), 12, "deleted line restored")
+
+  -- Hunk operations work even when user git config enables diff.noprefix=true
+  git(tmp_repo, { "config", "diff.noprefix", "true" })
+  local np_lines = vim.deepcopy(base_lines)
+  np_lines[3] = "line_03 = 300 -- noprefix"
+  vim.fn.writefile(np_lines, tmp_repo .. "/multi.lua")
+  assert_eq(review.stage_hunk({ root = tmp_repo, path = "multi.lua", lnum = 3 }), true, "stage_hunk succeeds with diff.noprefix=true")
+  assert_eq(review.unstage_hunk({ root = tmp_repo, path = "multi.lua", lnum = 3 }), true, "unstage_hunk succeeds with diff.noprefix=true")
+  assert_eq(review.revert_hunk({ root = tmp_repo, path = "multi.lua", lnum = 3, force = true }), true, "revert_hunk succeeds with diff.noprefix=true")
+  git(tmp_repo, { "config", "--unset", "diff.noprefix" })
+
+  -- CRLF file preserves exact CRLF line endings through hunk stage, unstage, and revert
+  local crlf_path = tmp_repo .. "/crlf_file.lua"
+  local uv = vim.uv or vim.loop
+  local function write_raw(path, bytes)
+    local fd = uv.fs_open(path, "w", 438)
+    uv.fs_write(fd, bytes, 0)
+    uv.fs_close(fd)
+  end
+  local function read_raw(path)
+    local fd = uv.fs_open(path, "r", 438)
+    local st = uv.fs_fstat(fd)
+    local data = st and st.size > 0 and uv.fs_read(fd, st.size, 0) or ""
+    uv.fs_close(fd)
+    return data
+  end
+  write_raw(crlf_path, "a = 1\r\nb = 2\r\nc = 3\r\n")
+  git(tmp_repo, { "add", "crlf_file.lua" })
+  git(tmp_repo, { "commit", "-m", "add crlf_file" })
+  write_raw(crlf_path, "a = 1\r\nb = 200\r\nc = 3\r\n")
+  assert_eq(review.stage_hunk({ root = tmp_repo, path = "crlf_file.lua", lnum = 2 }), true, "CRLF stage_hunk succeeded")
+  assert_eq(review.unstage_hunk({ root = tmp_repo, path = "crlf_file.lua", lnum = 2 }), true, "CRLF unstage_hunk succeeded")
+  assert_eq(review.revert_hunk({ root = tmp_repo, path = "crlf_file.lua", lnum = 2, force = true }), true, "CRLF revert_hunk succeeded")
+  assert_eq(read_raw(crlf_path), "a = 1\r\nb = 2\r\nc = 3\r\n", "CRLF bytes preserved verbatim after hunk revert")
+
+  -- Multi-file diff parsing resets file headers cleanly on each `diff --git` boundary
+  local multi_file_diff = table.concat({
+    "diff --git a/alpha.lua b/alpha.lua",
+    "--- a/alpha.lua",
+    "+++ b/alpha.lua",
+    "@@ -1 +1 @@",
+    "-old_a",
+    "+new_a",
+    "diff --git a/beta.lua b/beta.lua",
+    "--- a/beta.lua",
+    "+++ b/beta.lua",
+    "@@ -3 +3 @@",
+    "-old_b",
+    "+new_b",
+  }, "\n") .. "\n"
+  local mf_hunks = hunk_mod.parse_diff(multi_file_diff)
+  assert_eq(#mf_hunks, 2, "multi-file diff parsed into 2 hunks")
+  local p1 = hunk_mod.build_patch(mf_hunks[1])
+  local p2 = hunk_mod.build_patch(mf_hunks[2])
+  assert_true(p1:find("alpha.lua", 1, true) ~= nil and p1:find("beta.lua", 1, true) == nil, "hunk 1 patch contains only alpha.lua")
+  assert_true(p2:find("beta.lua", 1, true) ~= nil and p2:find("alpha.lua", 1, true) == nil, "hunk 2 patch contains only beta.lua")
+
+  -- Unsaved modified buffer warns explicitly during revert_file confirmation and refuses hunk operations safely
+  local unsaved_buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(unsaved_buf, tmp_repo .. "/multi.lua")
+  vim.api.nvim_buf_set_lines(unsaved_buf, 0, -1, false, { "unsaved change" })
+  vim.bo[unsaved_buf].modified = true
+  local seen_revert_prompt = ""
+  local orig_select = vim.ui.select
+  vim.ui.select = function(items, sopts, cb)
+    seen_revert_prompt = (sopts and sopts.prompt or "") .. " " .. tostring(items[2] and items[2].label or "")
+    cb(items[1]) -- cancel
+  end
+  review.revert_file("multi.lua", tmp_repo, {})
+  vim.ui.select = orig_select
+  assert_true(seen_revert_prompt:find("unsaved", 1, true) ~= nil, "revert_file confirmation explicitly warns about unsaved buffer edits")
+  assert_eq(review.stage_hunk({ root = tmp_repo, bufnr = unsaved_buf, lnum = 1 }), false, "unsaved modified buffer rejected for hunk op")
+  vim.api.nvim_buf_delete(unsaved_buf, { force = true })
+
+  -- Untracked directory revert removes non-empty directory cleanly; untracked & binary hunk ops give clear reasons
+  vim.fn.mkdir(tmp_repo .. "/untracked_dir/nested", "p")
+  vim.fn.writefile({ "hello" }, tmp_repo .. "/untracked_dir/nested/a.txt")
+  local u_ok, u_err = hunk_mod.stage_hunk(tmp_repo, "untracked_dir/nested/a.txt", 1)
+  assert_eq(u_ok, false, "untracked file rejected by stage_hunk")
+  assert_true(tostring(u_err):find("untracked", 1, true) ~= nil, "untracked stage_hunk reports clear untracked reason")
+  assert_eq(review.revert_file({ path = "untracked_dir/", xy = "??", untracked = true }, tmp_repo, { force = true }), true, "revert_file deletes non-empty untracked directory")
+  assert_eq(vim.fn.isdirectory(tmp_repo .. "/untracked_dir"), 0, "untracked directory removed from disk")
+
+  local bin_hunks, bin_meta = hunk_mod.parse_diff("diff --git a/img.png b/img.png\nBinary files a/img.png and b/img.png differ\n")
+  assert_eq(#bin_hunks, 0, "binary diff produces zero text hunks")
+  assert_eq(bin_meta.binary, true, "binary diff sets meta.binary=true")
+  local _, mode_meta = hunk_mod.parse_diff("diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n")
+  assert_eq(mode_meta.mode_only, true, "mode-only diff sets meta.mode_only=true")
+
+  -- Pure deletion hunk at line N must NOT hijack an adjacent addition/modification hunk starting at line N+1
+  local adj_diff = table.concat({
+    "diff --git a/adj.lua b/adj.lua",
+    "--- a/adj.lua",
+    "+++ b/adj.lua",
+    "@@ -3,1 +2,0 @@",
+    "-removed_line",
+    "@@ -4,1 +3,1 @@",
+    "-old_line_3",
+    "+new_line_3",
+  }, "\n") .. "\n"
+  local adj_hunks = hunk_mod.parse_diff(adj_diff)
+  local hit_hunk, hit_idx = hunk_mod.find_hunk_at_line(adj_hunks, 3)
+  assert_eq(hit_idx, 2, "line 3 matches the covering edit hunk (idx 2) instead of adjacent pure-deletion hunk (idx 1)")
+  assert_eq(hit_hunk.new_count, 1, "matched hunk is the non-deletion hunk")
+  local _, del_idx = hunk_mod.find_hunk_at_line(adj_hunks, 2)
+  assert_eq(del_idx, 1, "line 2 still matches the pure-deletion hunk when no non-deletion hunk covers it")
+
+  -- Picker grep fallback handles spaces in root path and regex-like characters literally
+  local spaced_dir = tmp_repo .. "/dir with spaces"
+  vim.fn.mkdir(spaced_dir, "p")
+  vim.fn.writefile({ "token a+b/c|d found here" }, spaced_dir .. "/note.txt")
+  local orig_input = vim.ui.input
+  local orig_mp = package.loaded["mini.pick"]
+  package.loaded["mini.pick"] = false
+  vim.ui.input = function(_, cb) cb("a+b/c|d") end
+  require("avim.picker").grep(spaced_dir)
+  vim.ui.input = orig_input
+  package.loaded["mini.pick"] = orig_mp
+  local grep_qf = vim.fn.getqflist()
+  assert_true(#grep_qf >= 1, "picker.grep fallback finds special-char literal in spaced directory")
+  pcall(vim.cmd, "cclose")
+  vim.fn.delete(spaced_dir, "rf")
+
   -- 4. Optional which-key Extra spec valid & lazy-loaded
   local wk_spec = require("avim.extras.which-key")
   assert_eq(wk_spec[1][1], "folke/which-key.nvim", "which-key extra spec valid")
   assert_eq(wk_spec[1].lazy, true, "which-key extra is lazy-loaded")
 
-  -- 5. Classic Vim fallback vimrc & bilingual READMEs exist
+  -- 5. Classic Vim fallback vimrc, LICENSE & bilingual READMEs exist
   assert_eq(vim.fn.filereadable(avim_root .. "/vim/vimrc"), 1, "vim/vimrc exists")
+  assert_eq(vim.fn.filereadable(avim_root .. "/LICENSE"), 1, "LICENSE exists")
   assert_eq(vim.fn.filereadable(avim_root .. "/README.md"), 1, "README.md exists")
   assert_eq(vim.fn.filereadable(avim_root .. "/README.zh-CN.md"), 1, "README.zh-CN.md exists")
 

@@ -209,6 +209,30 @@ local ok_test, test_err = pcall(function()
   assert_eq(rev_done, false, "cancelled comment input invokes on_done(false)")
   vim.ui.input = orig_ui_input
 
+  -- 5d. agent.send prefers the current project's running Agent over a more-recently-focused Agent in another project
+  local proj_a = tmp .. "/proj_alpha"
+  local proj_b = tmp .. "/proj_beta"
+  vim.fn.mkdir(proj_a, "p")
+  vim.fn.mkdir(proj_b, "p")
+  local buf_a = vim.api.nvim_create_buf(false, true)
+  local buf_b = vim.api.nvim_create_buf(false, true)
+  ab.list = function()
+    return {
+      { bufnr = buf_a, profile = "claude", status = "running", cwd = proj_a, started_at = 10 },
+      { bufnr = buf_b, profile = "codex", status = "running", cwd = proj_b, started_at = 20 },
+    }
+  end
+  local last_sent_buf = nil
+  ab.send = function(_, sopts)
+    last_sent_buf = sopts and sopts.bufnr
+    return true
+  end
+  agent_mod._reset_for_test()
+  agent_mod.mark_focused(buf_b) -- buf_b in proj_beta is globally more recent
+  local scoped_ok = agent_mod.send("ping alpha", { root = proj_a })
+  assert_eq(scoped_ok, true, "project-scoped send succeeded")
+  assert_eq(last_sent_buf, buf_a, "agent.send prefers current project's Agent over another project's recent Agent")
+
   ab.list = orig_list
   ab.send = orig_send
   agent_mod._reset_for_test()
@@ -229,11 +253,21 @@ local ok_test, test_err = pcall(function()
   local all_payload = diag_mod.format_diagnostics(diag_buf, { all = true })
   assert_true(all_payload ~= nil and all_payload:find("check return", 1, true) ~= nil, "buffer diagnostics include all")
 
-  -- 6b. Diagnostics preserve explicit false settings, respect global gd and ]d, check enable() return
-  vim.diagnostic.config({ severity_sort = false, virtual_text = false, float = false })
+  -- 6b. Diagnostics apply aVim defaults on stock Neovim 0.13 AND preserve explicit false overrides
+  vim.diagnostic.config({ severity_sort = false, virtual_text = false, float = true })
+  diag_mod.setup({ lsp = false })
+  local default_dcfg = vim.diagnostic.config()
+  assert_eq(default_dcfg.severity_sort, true, "stock Neovim 0.13 receives aVim severity_sort=true default")
+  assert_true(type(default_dcfg.virtual_text) == "table" and default_dcfg.virtual_text.prefix == "●", "stock Neovim 0.13 receives aVim virtual_text default")
+  assert_true(type(default_dcfg.float) == "table" and default_dcfg.float.border == "rounded", "stock Neovim 0.13 receives rounded float default")
+
+  -- Explicit opts.diagnostic = { false, false, false } is strictly respected
   local user_next_diag_called = false
   vim.keymap.set("n", "]d", function() user_next_diag_called = true end, { desc = "user custom ]d" })
-  diag_mod.setup({ lsp = false })
+  diag_mod.setup({
+    lsp = false,
+    diagnostic = { severity_sort = false, virtual_text = false, float = false },
+  })
   local dcfg = vim.diagnostic.config()
   assert_eq(dcfg.severity_sort, false, "explicit severity_sort=false preserved")
   assert_eq(dcfg.virtual_text, false, "explicit virtual_text=false preserved")
@@ -305,7 +339,7 @@ local ok_test, test_err = pcall(function()
     "enabled = true",
     'tags = ["a", "b"]',
     'inline = { x = 1, y = "ok" }',
-    "created = 2026-12-25",
+    "created = 2024-02-29",
     "[sandbox]",
     'mode = "workspace-write"',
     -- Codex config.toml with multiple quoted project sections sharing the same key
@@ -318,6 +352,13 @@ local ok_test, test_err = pcall(function()
 
   local bad_tomls = {
     { '[projects."C:\\a"]', 'trust_level = "trusted"', '[projects."C:\\a"]', 'trust_level = "untrusted"' },
+    { "[a]", "x = 1", "[a]", "y = 2" },
+    { "a = 1", "[a]", "b = 2" },
+    { "a = { b = 1 }", "[a]", "c = 2" },
+    { "[a.b]", "x = 1", "[a]", "b = 2" },
+    { "a.b = 1", "[a]", "b = 2" },
+    { "created = 2026-13-45" },
+    { "created = 2023-02-29" },
     { 'model = "unclosed' },
     { "foo = bar" },
     { "foo = 1 2" },
@@ -346,6 +387,10 @@ local ok_test, test_err = pcall(function()
   local ok_wjson = pcall(vim.cmd, "write")
   assert_eq(ok_wjson, false, "invalid JSON :write MUST fail")
   assert_eq(vim.fn.readfile(cfg_json)[1], '{"ok": true}', "disk JSON untouched after blocked write")
+  -- `:write!` provides an explicit escape hatch so users are never locked out of saving their own config
+  local ok_wjson_bang = pcall(vim.cmd, "write!")
+  assert_eq(ok_wjson_bang, true, "invalid JSON :write! escape hatch succeeds")
+  assert_eq(vim.fn.readfile(cfg_json)[1], "{ invalid json", "disk JSON updated after :write!")
 
   -- Saving a valid CRLF JSON config preserves CRLF line endings on disk
   local crlf_json = tmp .. "/crlf_settings.json"
@@ -370,6 +415,18 @@ local ok_test, test_err = pcall(function()
   assert_true(table.concat(vim.fn.readfile(other_json), "\n"):find('"copied": true', 1, true) ~= nil, "other.json contains written content")
   assert_true(table.concat(vim.fn.readfile(crlf_json), "\n"):find('"model": "codex"', 1, true) ~= nil, "original file untouched by :write other.json")
 
+  -- Existing user <leader>aR global keymap is NOT overwritten when opening a config buffer
+  vim.keymap.set("n", "<leader>aR", function() end, { desc = "user custom aR" })
+  local cfg_guard = tmp .. "/guard_settings.json"
+  vim.fn.writefile({ '{"ok": true}' }, cfg_guard)
+  agent_cfg.open_entry({ profile = "claude", label = "guard.json", scope = "project", path = cfg_guard, exists = true })
+  local buf_ar = false
+  for _, m in ipairs(vim.api.nvim_buf_get_keymap(0, "n")) do
+    if m.lhs:find("aR", 1, true) then buf_ar = true end
+  end
+  assert_eq(buf_ar, false, "existing user <leader>aR mapping not shadowed by buffer-local restart map")
+  pcall(vim.keymap.del, "n", "<leader>aR")
+
   local cfg_toml = tmp .. "/config.toml"
   vim.fn.writefile({ 'model = "o3"' }, cfg_toml)
   agent_cfg.open_entry({ profile = "codex", label = "test.toml", scope = "project", path = cfg_toml, exists = true })
@@ -378,11 +435,29 @@ local ok_test, test_err = pcall(function()
   assert_eq(ok_wtoml, false, "invalid TOML :write MUST fail")
   assert_eq(vim.fn.readfile(cfg_toml)[1], 'model = "o3"', "disk TOML untouched after blocked write")
 
-  -- 8. Plan workspace seeding
+  -- Non-git directory returns explicit git error rather than masquerading as a clean working tree
+  local non_git = vim.fn.tempname() .. "_nongit"
+  vim.fn.mkdir(non_git, "p")
+  local ng_entries, ng_err = review.changed_files(non_git)
+  assert_eq(#ng_entries, 0, "non-git dir returns 0 entries")
+  assert_true(type(ng_err) == "string" and #ng_err > 0, "non-git dir reports explicit git error")
+  vim.fn.delete(non_git, "rf")
+
+  -- 8. Plan workspace seeding & re-opening an unsaved buffer preserves dirty state without silent write
   local plan_mod = require("avim.plan")
   local plan_buf = plan_mod.open({ root = tmp })
   local plan_lines = table.concat(vim.api.nvim_buf_get_lines(plan_buf, 0, -1, false), "\n")
   assert_true(plan_lines:find("# Plan", 1, true) ~= nil, "new plan.md seeded with clean template")
+  vim.api.nvim_buf_set_lines(plan_buf, -1, -1, false, { "unsaved draft line" })
+  assert_eq(vim.bo[plan_buf].modified, true, "plan buffer marked modified")
+  local plan_buf_again = plan_mod.open({ root = tmp })
+  assert_eq(plan_buf_again, plan_buf, "re-opening plan reuses existing buffer")
+  assert_eq(vim.bo[plan_buf].modified, true, "re-opening plan preserves unsaved state without silent save")
+  assert_eq(vim.fn.filereadable(tmp .. "/plan.md"), 0, "unsaved plan.md was not silently written to disk")
+
+  -- Line diagnostic float uses <leader>dd so <leader>d* debug mappings suffer zero prefix lag
+  assert_true(vim.fn.maparg("<leader>dd", "n") ~= "", "<leader>dd mapped for line diagnostics")
+  assert_eq(vim.fn.maparg("<leader>d", "n"), "", "<leader>d not directly mapped to avoid prefix collision")
 
   -- 9. Strict module disabling hides disabled modules from Dashboard
   local avim = require("avim")

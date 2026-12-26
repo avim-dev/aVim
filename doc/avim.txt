@@ -1,0 +1,125 @@
+*avim.txt*  *avim*  AI Native, lightweight, restrained Agentic Development Environment
+
+==============================================================================
+CONTENTS                                                       *avim-contents*
+
+  1. Introduction ......................................... |avim-intro|
+  2. Core Keymaps ......................................... |avim-keymaps|
+  3. Commands ............................................. |avim-commands|
+  4. Configuration ........................................ |avim-config|
+
+==============================================================================
+1. INTRODUCTION                                                   *avim-intro*
+
+aVim is a Neovim 0.13+ Agentic Development Environment (ADE) built around
+native CLI coding Agents (via `agent-buffer.nvim`), linear human-in-the-loop
+multi-agent workflows (`agent-powers.nvim`), and AI-assisted local plugin
+authoring (`plugin-creator.nvim`).
+
+Run `:checkhealth avim` to inspect your environment, detected CLI Agents,
+LSP servers, and user configuration status.
+
+==============================================================================
+2. CORE KEYMAPS                                                 *avim-keymaps*
+
+Default leader key is `<Space>`. All built-in core mappings respect existing
+user mappings and never overwrite explicit user keymaps; opt-in `extras`
+register their declared `lazy.nvim` keys when enabled (override via
+`lua/user/plugins/`).
+
+  <leader>h        Open aVim Dashboard (`:AVimDashboard`)
+  <leader>?        Open searchable aVim Menu (`:AVimHelp`)
+  <leader>H        Run `:checkhealth avim`
+  <leader>w / <leader>q
+                   Save buffer / quit window
+  <leader>ff/fg/fb Find files / live grep / switch buffer (`mini.pick` + fallback)
+
+  <leader>aa / aA  Open default CLI Agent / pick profile (vertical split)
+  <leader>an / at  New Agent buffer / open Agent in new tab
+  <leader>as / af  Switch running Agent / open Agent with current file
+  <leader>ar / ak  Restart / kill current Agent buffer
+  <leader>al / aL  Send current line (aL submits; Visual: <leader>av / aV)
+
+  <leader>aws/awW  Start default SDD workflow / pick workflow (`sdd` / `audit`)
+  <leader>aww/awr  Open Spec & Audit board / run or retry current stage
+  <leader>awd/awb  New Fresh-Context Audit round / rework findings in implement
+  <leader>awa/awA  Approve human gate / approve & launch next stage
+  <leader>awf/awx  Focus stage Agent / pause workflow
+  <leader>awk      Sync built-in `agent-powers` skills
+
+  <leader>ap / aP  Open `plan.md` / split with Planner Agent
+  <leader>gr / ac  Open side-by-side Git Diff Review / send selection + comment
+  <leader>gs/gu/gx Stage / unstage / revert diff hunk under cursor
+  <leader>gb       Toggle inline Git blame (buffer-local in Git files)
+
+  <leader>dd       Show line diagnostic float (`]d` / `[d` jump diagnostics)
+  <leader>ad / aD  Send line / whole-buffer diagnostics to Agent
+  gd / gr / K      LSP definition / references / hover (when server attached)
+
+  <leader>tt / tl  Run project tests / re-run last test
+  <leader>ts / tq  Send last test failure / Quickfix items to Agent
+  <leader>tu       Open `uat.md` + Tester Agent
+  <leader>tx       Toggle `- [ ]` checkbox (buffer-local in `uat.md`)
+
+  <leader>dr/ds/dl Run debug repro / send repro bundle / send log tail
+  <leader>dA       Send active DAP stack frame to Agent (`extras.debug`)
+  <leader>aC / aR  Edit CLI Agent config / restart profile (buffer-local in config)
+  <leader>aT       Switch colorscheme theme (`:AVimTheme`)
+  <leader>aU       Customize aVim with AI (`:AVimCustomize`)
+  <leader>aN / aM  Create / manage local Neovim plugins (`plugin-creator.nvim`)
+
+==============================================================================
+3. COMMANDS                                                    *avim-commands*
+
+  :AVimDashboard                  Open AI Native Dashboard
+  :AVimHelp [query]               Open searchable aVim Menu
+  :AVimTheme [name]               Switch and persist colorscheme theme
+  :AVimUpdate[!]                  Pull latest aVim (`!` skips `:Lazy sync`)
+  :AVimProject                    Switch project workspace
+  :AVimFiles / :AVimGrep / :AVimBuffers
+                                  Fuzzy file, grep, and buffer pickers
+  :AVimPlan / :AVimPlanner        Edit `plan.md` (with optional Planner split)
+  :AVimReview / :AVimReviewClose  Open / close Git Diff Review workbench
+  :AVimReviewRefresh[!]           Refresh Diff Review (`!` re-anchors cwd)
+  :AVimReviewStage / :AVimReviewRevert[!]
+                                  Stage / revert reviewed file
+  :AVimReviewStageHunk / :AVimReviewUnstageHunk / :AVimReviewRevertHunk[!]
+                                  Hunk-level stage, unstage, and revert
+  :AVimReviewComment[!] [msg]     Send selection + review comment to Agent
+  :AVimSendDiagnostics[!]         Send line (! = whole buffer) diagnostics to Agent
+  :AVimTest / :AVimTestLast / :AVimTestStop / :AVimTestSend[!]
+  :AVimTestQuickfixSend / :AVimUAT[!]
+                                  Async test runner, cancel, handoff, and UAT
+  :AVimDebugRun[!] / :AVimDebugStop / :AVimDebugSend / :AVimDebugLog
+                                  Debug repro capture, cancel, and Agent handoff
+  :AVimAgentConfig                Discover and edit CLI Agent config files
+                                  (pre-write JSONC/TOML check; `:w!` forces write)
+  :AVimCustomize [request]        Customize `lua/user/` with an AI Agent
+  :AVimCustomizeVerify            Verify `lua/user/`, custom workflows, and startup
+  :AVimCustomizeRollback[!]       Restore previous `lua/user/` snapshot (`!` undoes)
+  :AVimCustomizeRestore!          Explicitly restore core files from baseline
+  :AVimCustomizeAcceptBaseline!   Accept current core files as the new baseline
+  :AVimCustomizeEdit              Open `lua/user/init.lua`
+  :AgentPowersStart / :AgentPowersWorkflow / :AgentPowersStatus
+  :AgentPowersRun[!] / :AgentPowersAudit [angle] / :AgentPowersRework[!]
+  :AgentPowersMarkReady / :AgentPowersApprove[!]
+  :AgentPowersFocus / :AgentPowersResume / :AgentPowersStop[!]
+                                  Spec-Driven, Audit-Centered workflow commands
+                                  (`agent-powers.nvim`)
+
+==============================================================================
+4. CONFIGURATION                                                 *avim-config*
+
+All personal customizations live under `lua/user/` (ignored by git):
+
+  `lua/user/config.lua`     Declarative table loaded BEFORE `avim.setup()`:
+                            `options`, `modules`, `extras`, `workflows`,
+                            `agent_powers`, `plugin_creator`, `core_plugin_opts`
+  `lua/user/init.lua`       Imperative Lua loaded AFTER `avim.setup()`
+  `lua/user/plugins/*.lua`  Additional community `lazy.nvim` plugin specs
+                            (isolated `:AVimCustomizeVerify` validates spec
+                            structure; uninstalled remote `config()` runs once
+                            installed by `lazy.nvim`)
+  `lua/user/local/*`        Standalone AI-authored local plugins (`:PluginCreate`)
+
+vim:tw=78:ts=8:ft=help:norl:

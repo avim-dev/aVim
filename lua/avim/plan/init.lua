@@ -1,3 +1,5 @@
+local keymaps = require("avim.core.keymaps")
+local platform = require("avim.core.platform")
 local workspace = require("avim.workspace")
 
 local M = {}
@@ -25,8 +27,7 @@ function M.open(opts)
   opts = opts or {}
   local path = workspace.plan_file(opts.root)
   local existed = vim.fn.filereadable(path) == 1
-  vim.cmd.edit(vim.fn.fnameescape(path))
-  local buf = vim.api.nvim_get_current_buf()
+  local buf = platform.open_file(path)
 
   if not existed and opts.seed ~= false then
     local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
@@ -63,8 +64,8 @@ function M.setup()
     desc = "Open plan.md alongside Planner Agent in a vertical split",
   })
 
-  vim.keymap.set("n", "<leader>ap", "<cmd>AVimPlan<cr>", { desc = "Plan: open plan.md" })
-  vim.keymap.set("n", "<leader>aP", "<cmd>AVimPlanner<cr>", { desc = "Plan: open plan.md + Planner Agent" })
+  keymaps.map_default("n", "<leader>ap", "<cmd>AVimPlan<cr>", { desc = "Plan: open plan.md" })
+  keymaps.map_default("n", "<leader>aP", "<cmd>AVimPlanner<cr>", { desc = "Plan: open plan.md + Planner Agent" })
 end
 
 return M

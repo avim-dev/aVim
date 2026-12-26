@@ -1,4 +1,5 @@
 local agent = require("avim.agent")
+local keymaps = require("avim.core.keymaps")
 local platform = require("avim.core.platform")
 local workspace = require("avim.workspace")
 
@@ -21,8 +22,37 @@ local UAT_TEMPLATE = {
   "- ",
 }
 
-local last_runs = {} -- root -> { cmd, code, output_lines, duration_ms }
-local output_bufs = {} -- root -> bufnr
+local last_runs = {} -- path_key(root) -> { cmd, code, output_lines, duration_ms }
+local output_bufs = {} -- path_key(root) -> bufnr
+local active_procs = {} -- path_key(root) -> vim.SystemObj
+local DEFAULT_TEST_TIMEOUT_MS = 600000
+
+---Cancel any currently running async test process for a project root.
+---Marks the job stopped and records a cancelled run immediately so Windows & POSIX behave identically.
+---@param root? string
+---@return boolean stopped
+function M.stop(root)
+  local target_root = root or workspace.root()
+  local rkey = platform.path_key(target_root)
+  local entry = active_procs[rkey]
+  if not entry then
+    return false
+  end
+  entry.stopped = true
+  active_procs[rkey] = nil
+  pcall(function() entry.proc:kill(15) end)
+  last_runs[rkey] = {
+    root = entry.root,
+    cmd = entry.cmd,
+    display_cmd = entry.display_cmd,
+    code = -1,
+    cancelled = true,
+    output_lines = { "(stopped by user)" },
+    duration_ms = 0,
+  }
+  vim.notify("aVim test: stopped running test command: " .. tostring(entry.display_cmd), vim.log.levels.INFO)
+  return true
+end
 
 ---Detect a sensible default test command for a project root.
 ---@param root? string
@@ -44,11 +74,15 @@ function M.detect_command(root)
     end
     return { "pytest" }
   end
-  if vim.fn.filereadable(root .. "/package.json") == 1 then
-    return { "npm", "test" }
-  end
-  if vim.fn.filereadable(root .. "/lua/avim/init.lua") == 1 and vim.fn.filereadable(root .. "/tests/smoke.lua") == 1 then
-    return { "nvim", "--headless", "-u", "NONE", "-l", "tests/smoke.lua" }
+  local pkg_path = root .. "/package.json"
+  if vim.fn.filereadable(pkg_path) == 1 then
+    local ok_r, lines = pcall(vim.fn.readfile, pkg_path)
+    if ok_r and lines and #lines > 0 then
+      local ok_j, pkg = pcall(vim.json.decode, table.concat(lines, "\n"))
+      if ok_j and type(pkg) == "table" and type(pkg.scripts) == "table" and type(pkg.scripts.test) == "string" and vim.trim(pkg.scripts.test) ~= "" then
+        return { "npm", "test" }
+      end
+    end
   end
   return nil
 end
@@ -77,17 +111,33 @@ function M.parse_quickfix_items(root, lines)
       file, lnum, col, msg = py_file, py_line, "1", vim.trim(py_rest or "")
     end
 
-    -- 2. Greedy path (with extension OR known extensionless filename like Makefile/Dockerfile) followed by :line[:col]: message
+    -- 2. Non-greedy path (with extension OR known extensionless filename like Makefile/Dockerfile) followed by :line[:col]: message
+    -- Validates candidate path contains no internal colon (outside Windows drive prefix like C:/) so embedded locations in messages never hijack parsing.
     if not file then
-      local f, l, c, m = line:match("^%s*(.+%.[%w]+):(%d+):(%d+):?%s*(.*)$")
+      local function clean_candidate_path(raw_p)
+        if not raw_p then return nil end
+        local p = raw_p:gsub("^Error:%s+", ""):gsub("^FAIL%s+", ""):gsub("^%s+", "")
+        if p == "" then return nil end
+        local without_drive = p:gsub("^%a:[/\\]", "")
+        if without_drive:find(":", 1, true) then
+          return nil
+        end
+        return p
+      end
+
+      local f, l, c, m = line:match("^%s*(.-%.[%w]+):(%d+):(%d+):?%s*(.*)$")
+      f = clean_candidate_path(f)
       if not f then
-        f, l, m = line:match("^%s*(.+%.[%w]+):(%d+):?%s*(.*)$")
+        f, l, m = line:match("^%s*(.-%.[%w]+):(%d+):?%s*(.*)$")
+        f = clean_candidate_path(f)
         c = "1"
       end
       if not f then
         local ef, el, ec, em = line:match("^%s*([%w%._/%-%\\]+):(%d+):(%d+):?%s*(.*)$")
+        ef = clean_candidate_path(ef)
         if not ef then
           ef, el, em = line:match("^%s*([%w%._/%-%\\]+):(%d+):?%s*(.*)$")
+          ef = clean_candidate_path(ef)
           ec = "1"
         end
         if ef and el then
@@ -101,7 +151,6 @@ function M.parse_quickfix_items(root, lines)
         end
       end
       if f and l then
-        f = f:gsub("^Error:%s+", ""):gsub("^FAIL%s+", ""):gsub("^%s+", "")
         file, lnum, col, msg = f, l, c, m
       end
     end
@@ -119,15 +168,16 @@ function M.parse_quickfix_items(root, lines)
 end
 
 local function show_output_buffer(root, title, lines, open_win)
-  local buf = output_bufs[root]
+  local rkey = platform.path_key(root)
+  local buf = output_bufs[rkey]
   if not (buf and vim.api.nvim_buf_is_valid(buf)) then
     buf = vim.api.nvim_create_buf(false, true)
-    output_bufs[root] = buf
+    output_bufs[rkey] = buf
     vim.bo[buf].buftype = "nofile"
     vim.bo[buf].bufhidden = "hide"
     vim.bo[buf].swapfile = false
     vim.bo[buf].filetype = "avim-test-output"
-    local tag = workspace.name(root) .. "-" .. vim.fn.sha256(root:lower()):sub(1, 6)
+    local tag = workspace.name(root) .. "-" .. vim.fn.sha256(platform.path_key(root)):sub(1, 6)
     pcall(vim.api.nvim_buf_set_name, buf, "aVim://test-output/" .. tag)
 
     local bopts = { buffer = buf, silent = true, nowait = true }
@@ -152,6 +202,12 @@ local function show_output_buffer(root, title, lines, open_win)
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, content)
   vim.bo[buf].modifiable = false
+
+  local ns = vim.api.nvim_create_namespace("avim_test_output_hl")
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  vim.api.nvim_buf_add_highlight(buf, ns, "AVimTitle", 0, 0, -1)
+  vim.api.nvim_buf_add_highlight(buf, ns, "AVimBorder", 1, 0, -1)
+  vim.api.nvim_buf_add_highlight(buf, ns, "AVimMuted", #content - 1, 0, -1)
 
   if open_win then
     local existing_win = nil
@@ -184,10 +240,12 @@ function M.run(cmd, opts)
     display_cmd = table.concat(cmd, " ")
   elseif type(cmd) == "string" and cmd ~= "" then
     display_cmd = cmd
-    if vim.fn.has("win32") == 1 or vim.fn.has("win64") == 1 then
-      argv = { "cmd.exe", "/C", cmd }
+    if platform.is_windows then
+      local shell = platform.resolve_executable("cmd.exe") or "cmd.exe"
+      argv = { shell, "/C", cmd }
     else
-      argv = { "sh", "-c", cmd }
+      local shell = platform.resolve_executable("sh") or "sh"
+      argv = { shell, "-c", cmd }
     end
   else
     local detected = M.detect_command(root)
@@ -212,66 +270,98 @@ function M.run(cmd, opts)
     resolved_argv[1] = platform.resolve_executable(resolved_argv[1]) or resolved_argv[1]
   end
 
-  local ok_spawn, spawn_err = pcall(vim.system, resolved_argv, { cwd = root, text = true }, function(res)
-    local duration_ms = uv.now() - started
-    local raw = ""
-    if res.stdout and res.stdout ~= "" then
-      raw = raw .. res.stdout
-    end
-    if res.stderr and res.stderr ~= "" then
-      if raw ~= "" and raw:sub(-1) ~= "\n" then
-        raw = raw .. "\n"
+  local rkey = platform.path_key(root)
+  if active_procs[rkey] then
+    active_procs[rkey].stopped = true
+    pcall(function() active_procs[rkey].proc:kill(15) end)
+    active_procs[rkey] = nil
+  end
+
+  local job_entry = {
+    proc = nil,
+    stopped = false,
+    root = root,
+    cmd = cmd,
+    display_cmd = display_cmd,
+  }
+  local ok_spawn, proc_or_err = pcall(
+    vim.system,
+    resolved_argv,
+    { cwd = root, text = true, timeout = opts.timeout or DEFAULT_TEST_TIMEOUT_MS },
+    function(res)
+      if active_procs[rkey] == job_entry then
+        active_procs[rkey] = nil
       end
-      raw = raw .. res.stderr
-    end
-    local lines = raw ~= "" and vim.split(raw:gsub("\r\n", "\n"), "\n", { plain = true }) or { "(no output)" }
-    local record = {
-      root = root,
-      cmd = cmd,
-      display_cmd = display_cmd,
-      code = res.code,
-      output_lines = lines,
-      duration_ms = duration_ms,
-    }
-    last_runs[root] = record
-
-    vim.schedule(function()
-      local status = res.code == 0 and "PASS" or ("FAIL (code " .. tostring(res.code) .. ")")
-      local title = ("aVim Test [%s] (%dms): %s"):format(status, duration_ms, display_cmd)
-      local should_open = opts.open_output ~= false and (opts.open_output == true or res.code ~= 0)
-      show_output_buffer(root, title, lines, should_open)
-
-      -- Manage Quickfix cleanly without destroying a user's existing :grep list:
-      --   - replace ("r") only when current list is empty or already "aVim Test"
-      --   - push a new list (" ") onto Neovim's Quickfix stack when user has a non-aVim list (restorable via :colder)
-      if opts.update_quickfix ~= false then
-        local info = vim.fn.getqflist({ title = 1, size = 1 })
-        local is_avim_qf = info and info.title == "aVim Test"
-        local is_empty_qf = not info or (info.size or 0) == 0
-        if res.code ~= 0 then
-          local qf = M.parse_quickfix_items(root, lines)
-          if is_avim_qf or is_empty_qf then
-            vim.fn.setqflist({}, "r", { title = "aVim Test", items = qf })
-          elseif #qf > 0 then
-            vim.fn.setqflist({}, " ", { title = "aVim Test", items = qf })
-          end
-        elseif is_avim_qf then
-          vim.fn.setqflist({}, "r", { title = "aVim Test", items = {} })
+      if job_entry.stopped then
+        return
+      end
+      local exit_code = type(res.code) == "number" and res.code or -1
+      local duration_ms = uv.now() - started
+      local raw = ""
+      if res.stdout and res.stdout ~= "" then
+        raw = raw .. res.stdout
+      end
+      if res.stderr and res.stderr ~= "" then
+        if raw ~= "" and raw:sub(-1) ~= "\n" then
+          raw = raw .. "\n"
         end
+        raw = raw .. res.stderr
       end
+      local lines = raw ~= "" and vim.split(raw:gsub("\r\n", "\n"), "\n", { plain = true }) or { "(no output)" }
+      local record = {
+        root = root,
+        cmd = cmd,
+        display_cmd = display_cmd,
+        code = exit_code,
+        signal = res.signal,
+        output_lines = lines,
+        duration_ms = duration_ms,
+      }
+      last_runs[rkey] = record
 
-      if res.code ~= 0 then
-        vim.notify(title .. " — press <leader>ts to send failure to Agent", vim.log.levels.WARN)
-      else
-        vim.notify(title, vim.log.levels.INFO)
-      end
+      vim.schedule(function()
+        local status = exit_code == 0 and "PASS" or ("FAIL (code " .. tostring(exit_code) .. ")")
+        local title = ("aVim Test [%s] (%dms): %s"):format(status, duration_ms, display_cmd)
+        local should_open = opts.open_output ~= false and (opts.open_output == true or exit_code ~= 0)
+        show_output_buffer(root, title, lines, should_open)
 
-      if opts.on_done then
-        opts.on_done(record)
-      end
-    end)
-  end)
+        -- Manage Quickfix cleanly without destroying a user's existing :grep list:
+        --   - replace ("r") only when current list is empty or already "aVim Test"
+        --   - push a new list (" ") onto Neovim's Quickfix stack when user has a non-aVim list (restorable via :colder)
+        if opts.update_quickfix ~= false then
+          local info = vim.fn.getqflist({ title = 1, size = 1 })
+          local is_avim_qf = info and info.title == "aVim Test"
+          local is_empty_qf = not info or (info.size or 0) == 0
+          if exit_code ~= 0 then
+            local qf = M.parse_quickfix_items(root, lines)
+            if is_avim_qf or is_empty_qf then
+              vim.fn.setqflist({}, "r", { title = "aVim Test", items = qf })
+            elseif #qf > 0 then
+              vim.fn.setqflist({}, " ", { title = "aVim Test", items = qf })
+            end
+          elseif is_avim_qf then
+            vim.fn.setqflist({}, "r", { title = "aVim Test", items = {} })
+          end
+        end
+
+        if exit_code ~= 0 then
+          vim.notify(title .. " — press <leader>ts to send failure to Agent", vim.log.levels.WARN)
+        else
+          vim.notify(title, vim.log.levels.INFO)
+        end
+
+        if opts.on_done then
+          opts.on_done(record)
+        end
+      end)
+    end
+  )
+  if ok_spawn and proc_or_err then
+    job_entry.proc = proc_or_err
+    active_procs[rkey] = job_entry
+  end
   if not ok_spawn then
+    local spawn_err = proc_or_err
     local msg = ("aVim test: failed to start '%s': %s"):format(tostring(resolved_argv[1]), tostring(spawn_err))
     vim.notify(msg, vim.log.levels.ERROR)
     local err_record = {
@@ -282,7 +372,7 @@ function M.run(cmd, opts)
       output_lines = { msg },
       duration_ms = 0,
     }
-    last_runs[root] = err_record
+    last_runs[platform.path_key(root)] = err_record
     if opts.on_done then
       opts.on_done(err_record)
     end
@@ -294,7 +384,7 @@ end
 function M.run_last(opts)
   opts = opts or {}
   local root = opts.root or workspace.root()
-  local rec = last_runs[root]
+  local rec = last_runs[platform.path_key(root)]
   if rec then
     M.run(rec.cmd, opts)
   else
@@ -306,7 +396,7 @@ end
 ---@param root? string
 ---@return table|nil
 function M.last_run(root)
-  return last_runs[root or workspace.root()]
+  return last_runs[platform.path_key(root or workspace.root())]
 end
 
 ---Format a structured payload from a test record (capped to last 80 output lines).
@@ -430,10 +520,22 @@ function M.toggle_checkbox(bufnr, lnum)
     updated, count = line:gsub("^(%s*[-*]%s+)%[[xX]%]", "%1[ ]", 1)
   end
   if count == 0 then
+    updated, count = line:gsub("^(%s*%d+[.)]%s+)%[ %]", "%1[x]", 1)
+  end
+  if count == 0 then
+    updated, count = line:gsub("^(%s*%d+[.)]%s+)%[[xX]%]", "%1[ ]", 1)
+  end
+  if count == 0 then
     return false
   end
   vim.api.nvim_buf_set_lines(bufnr, lnum - 1, lnum, false, { updated })
   return true
+end
+
+local function wire_uat_keymap(buf)
+  keymaps.map_default("n", "<leader>tx", function()
+    M.toggle_checkbox(buf)
+  end, { buffer = buf, desc = "UAT: toggle checklist item" })
 end
 
 ---Open project uat.md (seeded if new) and optionally split with Tester/Debug Agent.
@@ -443,8 +545,7 @@ function M.open_uat(opts)
   opts = opts or {}
   local path = workspace.uat_file(opts.root)
   local existed = vim.fn.filereadable(path) == 1
-  vim.cmd.edit(vim.fn.fnameescape(path))
-  local buf = vim.api.nvim_get_current_buf()
+  local buf = platform.open_file(path)
 
   if not existed then
     local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
@@ -453,9 +554,7 @@ function M.open_uat(opts)
     end
   end
 
-  vim.keymap.set("n", "<leader>tx", function()
-    M.toggle_checkbox(buf)
-  end, { buffer = buf, desc = "UAT: toggle checklist item" })
+  wire_uat_keymap(buf)
 
   if opts.with_agent ~= false then
     local ok, ab = pcall(require, "agent-buffer")
@@ -467,6 +566,16 @@ function M.open_uat(opts)
 end
 
 function M.setup()
+  local group = vim.api.nvim_create_augroup("avim_uat_checklist", { clear = true })
+  vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
+    group = group,
+    pattern = "uat.md",
+    callback = function(ev)
+      wire_uat_keymap(ev.buf)
+    end,
+    desc = "Bind <leader>tx checklist toggle automatically in any uat.md buffer",
+  })
+
   vim.api.nvim_create_user_command("AVimTest", function(cmd_opts)
     M.run(cmd_opts.args ~= "" and cmd_opts.args or nil, { open_output = true })
   end, { nargs = "?", desc = "Run project test command asynchronously" })
@@ -474,6 +583,12 @@ function M.setup()
   vim.api.nvim_create_user_command("AVimTestLast", function()
     M.run_last({ open_output = true })
   end, { desc = "Re-run last project test command" })
+
+  vim.api.nvim_create_user_command("AVimTestStop", function()
+    if not M.stop() then
+      vim.notify("aVim test: no test command currently running", vim.log.levels.INFO)
+    end
+  end, { desc = "Stop currently running async test command" })
 
   vim.api.nvim_create_user_command("AVimTestSend", function(cmd_opts)
     M.send_last_failure({ force = cmd_opts.bang })
@@ -487,7 +602,7 @@ function M.setup()
     M.open_uat({ with_agent = not cmd_opts.bang, profile = cmd_opts.args ~= "" and cmd_opts.args or nil })
   end, { bang = true, nargs = "?", desc = "Open uat.md + Tester/Debug Agent (! = buffer only)" })
 
-  local map = vim.keymap.set
+  local map = keymaps.map_default
   map("n", "<leader>tt", "<cmd>AVimTest<cr>", { desc = "Test: run project tests" })
   map("n", "<leader>tl", "<cmd>AVimTestLast<cr>", { desc = "Test: re-run last test" })
   map("n", "<leader>ts", "<cmd>AVimTestSend<cr>", { desc = "Test: send failure output to Agent" })

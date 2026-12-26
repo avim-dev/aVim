@@ -42,11 +42,11 @@ local ok_test, test_err = pcall(function()
   -- 2. Starting a workflow updates statusline badge & Dashboard header
   ap.start("Build workflow integration", { root = tmp_proj, dry_run = true })
   local stl = require("avim.ui.statusline").render()
-  assert_true(stl:find("WF:plan [running]", 1, true) ~= nil, "statusline displays active workflow badge")
+  assert_true(stl:find("WF:spec [running]", 1, true) ~= nil, "statusline displays active workflow badge")
 
   local dbuf = require("avim.ui.dashboard").open()
   local dtext = table.concat(vim.api.nvim_buf_get_lines(dbuf, 0, -1, false), "\n")
-  assert_true(dtext:find("Workflow: plan [running]", 1, true) ~= nil, "Dashboard header displays active workflow")
+  assert_true(dtext:find("Workflow: spec [running]", 1, true) ~= nil, "Dashboard header displays active workflow")
 
   -- 3. Workspace context links project root, workflow, and project-scoped running agents
   local ab = require("agent-buffer")
@@ -61,7 +61,7 @@ local ok_test, test_err = pcall(function()
   end
 
   local ctx = ws.context(tmp_proj)
-  assert_true(ctx.workflow ~= nil and ctx.workflow.stage == "plan", "workspace.context links active workflow")
+  assert_true(ctx.workflow ~= nil and ctx.workflow.stage == "spec", "workspace.context links active workflow")
   assert_eq(#ctx.agents, 1, "workspace.context filters running agents to current project")
   assert_eq(ctx.agents[1].bufnr, b_in, "workspace.context returns project agent")
   ab.list = orig_list
@@ -70,7 +70,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(ap.approve({ root = tmp_proj }), nil, "approve blocked while stage is still running")
   assert_eq(ap.mark_ready({ root = tmp_proj }), true, "mark_ready opens approval gate")
   local stl_gate = require("avim.ui.statusline").render()
-  assert_true(stl_gate:find("WF:plan [gate]", 1, true) ~= nil, "statusline shows gate badge")
+  assert_true(stl_gate:find("WF:spec [gate]", 1, true) ~= nil, "statusline shows gate badge")
   assert_true(ap.approve({ root = tmp_proj }) ~= nil, "approve succeeds once awaiting_approval")
   local stl2 = require("avim.ui.statusline").render()
   assert_true(stl2:find("WF:implement [pending]", 1, true) ~= nil, "statusline updated after stage approval")

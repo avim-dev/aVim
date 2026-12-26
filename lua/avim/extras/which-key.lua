@@ -10,9 +10,10 @@ return {
       spec = {
         { "<leader>a", group = "agent" },
         { "<leader>aw", group = "workflow (agent-powers)" },
+        { "<leader>f", group = "find & files" },
         { "<leader>g", group = "git & review" },
         { "<leader>t", group = "test & UAT" },
-        { "<leader>d", group = "debug" },
+        { "<leader>d", group = "diagnostics & debug" },
       },
     },
   },

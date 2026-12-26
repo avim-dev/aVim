@@ -1,7 +1,16 @@
 local agent = require("avim.agent")
-local workspace = require("avim.workspace")
 
 local M = {}
+
+local function project_name()
+  local ws = package.loaded["avim.workspace"]
+  if ws and type(ws.cached_name) == "function" then
+    return ws.cached_name()
+  end
+  local cwd = vim.fn.getcwd()
+  local base = vim.fn.fnamemodify(cwd, ":t")
+  return base ~= "" and base or cwd
+end
 
 local MODE_LABELS = {
   n = "NORMAL",
@@ -52,41 +61,73 @@ local function buffer_segment()
   return rel .. flags
 end
 
+local AVIM_STATUSLINE = "%!v:lua.require('avim.ui.statusline').render()"
+
+local function esc_stl(str)
+  return (tostring(str or ""):gsub("%%", "%%%%"))
+end
+
 function M.render()
-  local project = workspace.cached_name()
-  local ft = vim.bo.filetype ~= "" and vim.bo.filetype or "plain"
+  local project = esc_stl(project_name())
+  local ft = esc_stl(vim.bo.filetype ~= "" and vim.bo.filetype or "plain")
   local wf = agent.workflow_summary()
+  local agents_txt = esc_stl(agent.status_summary())
+  local has_active_agent = agents_txt ~= "Agents: 0" and agents_txt ~= "Agents: n/a"
   local parts = {
-    "%#StatusLine#",
+    "%#AVimStatusMode#",
     mode_segment(),
-    "│ ",
+    "%#StatusLine# ",
+    "%#AVimStatusProject#",
     project,
-    " │ ",
-    buffer_segment(),
+    "%#AVimStatusMuted# · %#StatusLine#",
+    esc_stl(buffer_segment()),
     "%=",
   }
   if wf then
-    parts[#parts + 1] = "WF:" .. wf
-    parts[#parts + 1] = " │ "
+    parts[#parts + 1] = "%#AVimStatusWorkflow#WF:" .. esc_stl(wf)
+    parts[#parts + 1] = "%#AVimStatusMuted# · "
   end
-  parts[#parts + 1] = agent.status_summary()
-  parts[#parts + 1] = " │ "
+  parts[#parts + 1] = has_active_agent and "%#AVimStatusAgent#" or "%#AVimStatusMuted#"
+  parts[#parts + 1] = agents_txt
+  parts[#parts + 1] = "%#AVimStatusMuted# · "
   parts[#parts + 1] = ft
-  parts[#parts + 1] = " │ %l:%c %p%% "
+  parts[#parts + 1] = " · %l:%c %p%% %#StatusLine#"
   return table.concat(parts)
 end
 
-function M.setup()
-  vim.opt.showmode = false -- mode indicator is rendered in aVim statusline
-  vim.o.statusline = "%!v:lua.require('avim.ui.statusline').render()"
+---@param opts? { showmode?: boolean, override_statusline?: boolean }
+function M.setup(opts)
+  opts = type(opts) == "table" and opts or {}
+  local cur_stl = vim.o.statusline
+  local user_defined_stl = cur_stl ~= "" and cur_stl ~= AVIM_STATUSLINE
+  local take_over = opts.override_statusline == true
+    or (opts.override_statusline ~= false and not user_defined_stl)
+
+  if take_over then
+    vim.o.statusline = AVIM_STATUSLINE
+    if opts.showmode == false then
+      vim.opt.showmode = false
+    elseif opts.showmode == nil then
+      local ok_sm, sm_info = pcall(vim.api.nvim_get_option_info2, "showmode", {})
+      if not (ok_sm and type(sm_info) == "table" and sm_info.was_set) then
+        vim.opt.showmode = false -- mode indicator is rendered in aVim statusline
+      end
+    end
+  elseif opts.showmode == false then
+    vim.opt.showmode = false
+  end
 
   local group = vim.api.nvim_create_augroup("avim_statusline", { clear = true })
   vim.api.nvim_create_autocmd("DirChanged", {
     group = group,
     callback = function()
+      local ws = package.loaded["avim.workspace"]
+      if ws and type(ws.invalidate_cache) == "function" then
+        ws.invalidate_cache()
+      end
       pcall(vim.cmd.redrawstatus)
     end,
-    desc = "Refresh aVim statusline when project root changes",
+    desc = "Refresh aVim statusline and project name when cwd changes",
   })
 end
 

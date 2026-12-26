@@ -1,49 +1,59 @@
 local agent = require("avim.agent")
+local git = require("avim.core.git")
+local keymaps = require("avim.core.keymaps")
 local platform = require("avim.core.platform")
 local workspace = require("avim.workspace")
 
 local M = {}
 
-local last_repro = {} -- root -> { cmd, display_cmd, code, output_lines, diff_stat }
+local last_repro = {} -- path_key(root) -> { cmd, display_cmd, code, output_lines, diff_stat }
+local active_procs = {} -- path_key(root) -> vim.SystemObj
+local DEFAULT_REPRO_TIMEOUT_MS = 600000
 local MAX_LOG_BYTES = 65536 -- read at most last 64KB of a log file
 
+---Cancel any currently running debug reproduction process for a project root.
+---Marks the job stopped and records a cancelled run immediately so Windows & POSIX behave identically.
+---@param root? string
+---@return boolean stopped
+function M.stop(root)
+  local target_root = root or workspace.root()
+  local rkey = platform.path_key(target_root)
+  local entry = active_procs[rkey]
+  if not entry then
+    return false
+  end
+  entry.stopped = true
+  active_procs[rkey] = nil
+  pcall(function() entry.proc:kill(15) end)
+  last_repro[rkey] = {
+    root = entry.root,
+    cmd = entry.cmd,
+    display_cmd = entry.display_cmd,
+    code = -1,
+    cancelled = true,
+    output_lines = { "(stopped by user)" },
+    diff_stat = nil,
+  }
+  vim.notify("aVim debug: stopped running reproduction command: " .. tostring(entry.display_cmd), vim.log.levels.INFO)
+  return true
+end
+
 local function git_summary_async(root, cb)
-  local git_exe = platform.resolve_executable("git")
-  if not git_exe then
-    cb(nil)
-    return
-  end
   -- Captures staged, unstaged, and untracked files in one shot
-  local ok1 = pcall(
-    vim.system,
-    { git_exe, "-C", root, "-c", "core.quotepath=false", "status", "--short" },
-    { text = true },
-    function(st_res)
-      local status_txt = (st_res.code == 0 and st_res.stdout) and vim.trim(st_res.stdout) or ""
-      local ok2 = pcall(
-        vim.system,
-        { git_exe, "-C", root, "-c", "core.quotepath=false", "diff", "HEAD", "--stat" },
-        { text = true },
-        function(df_res)
-          local diff_txt = (df_res.code == 0 and df_res.stdout) and vim.trim(df_res.stdout) or ""
-          local parts = {}
-          if status_txt ~= "" then
-            parts[#parts + 1] = status_txt
-          end
-          if diff_txt ~= "" then
-            parts[#parts + 1] = diff_txt
-          end
-          cb(#parts > 0 and table.concat(parts, "\n\n") or nil)
-        end
-      )
-      if not ok2 then
-        cb(status_txt ~= "" and status_txt or nil)
+  git.run_async(root, { "status", "--short" }, { timeout = 10000, schedule = false }, function(ok1, st_out)
+    local status_txt = ok1 and vim.trim(st_out) or ""
+    git.run_async(root, { "diff", "HEAD", "--stat" }, { timeout = 10000, schedule = false }, function(ok2, df_out)
+      local diff_txt = ok2 and vim.trim(df_out) or ""
+      local parts = {}
+      if status_txt ~= "" then
+        parts[#parts + 1] = status_txt
       end
-    end
-  )
-  if not ok1 then
-    cb(nil)
-  end
+      if diff_txt ~= "" then
+        parts[#parts + 1] = diff_txt
+      end
+      cb(#parts > 0 and table.concat(parts, "\n\n") or nil)
+    end)
+  end)
 end
 
 local function read_file_tail_lines(path, max_lines)
@@ -58,6 +68,22 @@ local function read_file_tail_lines(path, max_lines)
   local to_read = size - offset
   local data = to_read > 0 and (uv.fs_read(fd, to_read, offset) or "") or ""
   uv.fs_close(fd)
+
+  if offset > 0 and #data > 0 then
+    -- Advance past any leading UTF-8 continuation bytes (0x80..0xBF) when seeking mid-file
+    local idx = 1
+    while idx <= #data do
+      local b = data:byte(idx)
+      if b and b >= 0x80 and b <= 0xBF then
+        idx = idx + 1
+      else
+        break
+      end
+    end
+    if idx > 1 then
+      data = data:sub(idx)
+    end
+  end
 
   local all = vim.split(data:gsub("\r\n", "\n"), "\n", { plain = true })
   if offset > 0 and #all > 1 then
@@ -123,10 +149,12 @@ function M.run_repro(cmd, opts)
     display_cmd = table.concat(cmd, " ")
   else
     display_cmd = cmd
-    if vim.fn.has("win32") == 1 or vim.fn.has("win64") == 1 then
-      argv = { "cmd.exe", "/C", cmd }
+    if platform.is_windows then
+      local shell = platform.resolve_executable("cmd.exe") or "cmd.exe"
+      argv = { shell, "/C", cmd }
     else
-      argv = { "sh", "-c", cmd }
+      local shell = platform.resolve_executable("sh") or "sh"
+      argv = { shell, "-c", cmd }
     end
   end
 
@@ -135,47 +163,82 @@ function M.run_repro(cmd, opts)
     resolved_argv[1] = platform.resolve_executable(resolved_argv[1]) or resolved_argv[1]
   end
 
-  local ok_spawn, spawn_err = pcall(vim.system, resolved_argv, { cwd = root, text = true }, function(res)
-    local raw = (res.stdout or "")
-    if res.stderr and res.stderr ~= "" then
-      if raw ~= "" and raw:sub(-1) ~= "\n" then
-        raw = raw .. "\n"
-      end
-      raw = raw .. res.stderr
-    end
-    local lines = raw ~= "" and vim.split(raw:gsub("\r\n", "\n"), "\n", { plain = true }) or { "(no output)" }
-    vim.schedule(function()
-      git_summary_async(root, function(diff_stat)
-        local record = {
-          root = root,
-          cmd = cmd,
-          display_cmd = display_cmd,
-          code = res.code,
-          output_lines = lines,
-          diff_stat = diff_stat,
-        }
-        last_repro[root] = record
+  local rkey = platform.path_key(root)
+  if active_procs[rkey] then
+    active_procs[rkey].stopped = true
+    pcall(function() active_procs[rkey].proc:kill(15) end)
+    active_procs[rkey] = nil
+  end
 
-        vim.schedule(function()
-          if res.code == 0 then
-            vim.notify(("aVim debug: repro exited cleanly (0): %s"):format(display_cmd), vim.log.levels.INFO)
-          else
-            vim.notify(
-              ("aVim debug: repro failed (code %d) — press <leader>ds to send to Debug Agent"):format(res.code),
-              vim.log.levels.WARN
-            )
-            if opts.auto_send then
-              M.send_last_repro({ root = root, target_bufnr = opts.target_bufnr })
+  local job_entry = {
+    proc = nil,
+    stopped = false,
+    root = root,
+    cmd = cmd,
+    display_cmd = display_cmd,
+  }
+  local ok_spawn, proc_or_err = pcall(
+    vim.system,
+    resolved_argv,
+    { cwd = root, text = true, timeout = opts.timeout or DEFAULT_REPRO_TIMEOUT_MS },
+    function(res)
+      if active_procs[rkey] == job_entry then
+        active_procs[rkey] = nil
+      end
+      if job_entry.stopped then
+        return
+      end
+      local exit_code = type(res.code) == "number" and res.code or -1
+      local raw = (res.stdout or "")
+      if res.stderr and res.stderr ~= "" then
+        if raw ~= "" and raw:sub(-1) ~= "\n" then
+          raw = raw .. "\n"
+        end
+        raw = raw .. res.stderr
+      end
+      local lines = raw ~= "" and vim.split(raw:gsub("\r\n", "\n"), "\n", { plain = true }) or { "(no output)" }
+      vim.schedule(function()
+        git_summary_async(root, function(diff_stat)
+          if job_entry.stopped then
+            return
+          end
+          local record = {
+            root = root,
+            cmd = cmd,
+            display_cmd = display_cmd,
+            code = exit_code,
+            signal = res.signal,
+            output_lines = lines,
+            diff_stat = diff_stat,
+          }
+          last_repro[rkey] = record
+
+          vim.schedule(function()
+            if exit_code == 0 then
+              vim.notify(("aVim debug: repro exited cleanly (0): %s"):format(display_cmd), vim.log.levels.INFO)
+            else
+              vim.notify(
+                ("aVim debug: repro failed (code %s) — press <leader>ds to send to Debug Agent"):format(tostring(exit_code)),
+                vim.log.levels.WARN
+              )
+              if opts.auto_send then
+                M.send_last_repro({ root = root, target_bufnr = opts.target_bufnr })
+              end
             end
-          end
-          if opts.on_done then
-            opts.on_done(record)
-          end
+            if opts.on_done then
+              opts.on_done(record)
+            end
+          end)
         end)
       end)
-    end)
-  end)
+    end
+  )
+  if ok_spawn and proc_or_err then
+    job_entry.proc = proc_or_err
+    active_procs[rkey] = job_entry
+  end
   if not ok_spawn then
+    local spawn_err = proc_or_err
     local msg = ("aVim debug: failed to start '%s': %s"):format(tostring(resolved_argv[1]), tostring(spawn_err))
     vim.notify(msg, vim.log.levels.ERROR)
     local err_record = {
@@ -186,7 +249,7 @@ function M.run_repro(cmd, opts)
       output_lines = { msg },
       diff_stat = nil,
     }
-    last_repro[root] = err_record
+    last_repro[platform.path_key(root)] = err_record
     if opts.on_done then
       opts.on_done(err_record)
     end
@@ -197,7 +260,7 @@ end
 ---@param root? string
 ---@return table|nil
 function M.last_repro(root)
-  return last_repro[root or workspace.root()]
+  return last_repro[platform.path_key(root or workspace.root())]
 end
 
 ---Send the last reproduction log + diff summary to the most recently focused running Agent.
@@ -230,6 +293,12 @@ function M.send_log(path, opts)
   local label, tail
   if path and path ~= "" then
     local expanded = vim.fn.expand(path)
+    if vim.fn.filereadable(expanded) == 0 and not expanded:match("^/") and not expanded:match("^%a:[/\\]") then
+      local ws_candidate = workspace.root() .. "/" .. expanded
+      if vim.fn.filereadable(ws_candidate) == 1 then
+        expanded = ws_candidate
+      end
+    end
     if vim.fn.filereadable(expanded) == 0 then
       vim.notify("aVim debug: log file not readable: " .. expanded, vim.log.levels.WARN)
       return false
@@ -273,6 +342,12 @@ function M.setup()
     M.run_repro(cmd_opts.args ~= "" and cmd_opts.args or nil, { auto_send = cmd_opts.bang })
   end, { bang = true, nargs = "?", desc = "Run reproduction command for Debug Agent (! = auto-send on failure)" })
 
+  vim.api.nvim_create_user_command("AVimDebugStop", function()
+    if not M.stop() then
+      vim.notify("aVim debug: no reproduction command currently running", vim.log.levels.INFO)
+    end
+  end, { desc = "Stop currently running debug reproduction command" })
+
   vim.api.nvim_create_user_command("AVimDebugSend", function()
     M.send_last_repro()
   end, { desc = "Send last debug reproduction bundle to active Agent" })
@@ -281,7 +356,7 @@ function M.setup()
     M.send_log(cmd_opts.args ~= "" and cmd_opts.args or nil)
   end, { nargs = "?", complete = "file", desc = "Send tail of log file or current buffer to Debug Agent" })
 
-  local map = vim.keymap.set
+  local map = keymaps.map_default
   map("n", "<leader>dr", "<cmd>AVimDebugRun<cr>", { desc = "Debug: run reproduction command" })
   map("n", "<leader>ds", "<cmd>AVimDebugSend<cr>", { desc = "Debug: send repro bundle to Agent" })
   map("n", "<leader>dl", "<cmd>AVimDebugLog<cr>", { desc = "Debug: send current buffer log to Agent" })

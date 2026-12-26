@@ -5,16 +5,27 @@ local platform = require("avim.core.platform")
 
 local M = {}
 
-local BUILTIN_CLI_AGENTS = { "claude", "codex", "opencode", "pi", "copilot", "agy" }
+local DEFAULT_CLI_AGENTS = { "claude", "codex", "opencode", "pi", "copilot", "agy" }
+
+local function module_path_map(avim)
+  local map = {}
+  if avim and type(avim.MODULE_SPECS) == "table" then
+    for _, spec in ipairs(avim.MODULE_SPECS) do
+      map[spec.name] = spec.mod
+    end
+  end
+  return map
+end
 
 function M.check()
   local health = vim.health
   local avim = package.loaded["avim"]
+  local mod_paths = module_path_map(avim)
   local function enabled(mod_name)
     if avim and type(avim.is_enabled) == "function" then
       return avim.is_enabled(mod_name)
     end
-    return package.loaded["avim." .. mod_name] ~= nil
+    return package.loaded[mod_paths[mod_name] or ("avim." .. mod_name)] ~= nil
   end
 
   health.start("aVim Environment")
@@ -31,10 +42,10 @@ function M.check()
   end
 
   local appname = vim.env.NVIM_APPNAME or "nvim"
-  if appname == "aVim" then
-    health.ok("NVIM_APPNAME=aVim (isolated coexistence mode)")
+  if appname ~= "nvim" then
+    health.ok("NVIM_APPNAME=" .. appname .. " (isolated coexistence mode)")
   else
-    health.info("NVIM_APPNAME=" .. appname .. " (use NVIM_APPNAME=aVim for side-by-side coexistence)")
+    health.info("NVIM_APPNAME=nvim (set NVIM_APPNAME=aVim or use bin/avim for side-by-side coexistence)")
   end
   health.info("config: " .. platform.normalize(vim.fn.stdpath("config")))
   health.info("data:   " .. platform.normalize(vim.fn.stdpath("data")))
@@ -42,6 +53,16 @@ function M.check()
 
   if avim and avim.user_load_error then
     health.error("lua/user/ (config.lua / init.lua) failed to load: " .. tostring(avim.user_load_error))
+  end
+  if avim and type(avim.module_errors) == "table" then
+    local mod_names = {}
+    for mname, _ in pairs(avim.module_errors) do
+      mod_names[#mod_names + 1] = mname
+    end
+    table.sort(mod_names)
+    for _, mname in ipairs(mod_names) do
+      health.error(("module/core '%s' failed to initialize: %s"):format(mname, tostring(avim.module_errors[mname])))
+    end
   end
 
   health.start("Core Runtime & Tools")
@@ -77,9 +98,26 @@ function M.check()
     health.info("agent-powers.nvim not loaded")
   end
 
+  if package.loaded["plugin-creator"] then
+    local pc = package.loaded["plugin-creator"]
+    local count = (type(pc.list) == "function") and #pc.list() or 0
+    health.ok(("plugin-creator.nvim loaded (%d local plugin(s))"):format(count))
+  else
+    health.info("plugin-creator.nvim not loaded")
+  end
+
+  health.info(
+    ("Built-in Infra: mini.pick=%s, gitsigns=%s"):format(
+      package.loaded["mini.pick"] and "loaded" or "lazy/fallback",
+      package.loaded["gitsigns"] and "loaded" or "lazy"
+    )
+  )
+
   if enabled("diagnostics") then
     local diag_mod = package.loaded["avim.review.diagnostics"]
-    if diag_mod and type(diag_mod.enabled_servers) == "function" then
+    if diag_mod and type(diag_mod.is_lsp_enabled) == "function" and not diag_mod.is_lsp_enabled() then
+      health.info("Built-in read-only LSP disabled via modules.diagnostics = { lsp = false }")
+    elseif diag_mod and type(diag_mod.enabled_servers) == "function" then
       local srvs = diag_mod.enabled_servers()
       if #srvs > 0 then
         health.ok("Read-only LSP enabled: " .. table.concat(srvs, ", "))
@@ -92,8 +130,10 @@ function M.check()
   end
 
   health.start("CLI Agents")
+  local agent_mod = package.loaded["avim.agent"]
+  local cli_list = (agent_mod and type(agent_mod.BUILTIN_PROFILES) == "table") and agent_mod.BUILTIN_PROFILES or DEFAULT_CLI_AGENTS
   local found_any = false
-  for _, name in ipairs(BUILTIN_CLI_AGENTS) do
+  for _, name in ipairs(cli_list) do
     local exe = platform.resolve_executable(name)
     if exe then
       found_any = true

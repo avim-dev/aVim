@@ -12,13 +12,21 @@ local function send_dap_context_to_agent()
     vim.notify("aVim debug: no active DAP session", vim.log.levels.INFO)
     return
   end
+  local threads = session.threads or {}
   local frame = session.current_frame
+  if not frame then
+    for _, th in pairs(threads) do
+      if th.frames and th.frames[1] then
+        frame = th.frames[1]
+        break
+      end
+    end
+  end
   local parts = { "Active DAP breakpoint context:" }
   if frame then
     local src = frame.source and (frame.source.path or frame.source.name) or "[unknown]"
     parts[#parts + 1] = ("- Frame: %s at `%s:%s`"):format(tostring(frame.name), tostring(src), tostring(frame.line))
   end
-  local threads = session.threads or {}
   for _, th in pairs(threads) do
     if th.frames and #th.frames > 0 then
       parts[#parts + 1] = "Stack frames:"
