@@ -2,6 +2,8 @@ local platform = require("avim.core.platform")
 
 local M = {}
 
+M.BUILTIN_PROFILES = { "claude", "codex", "opencode", "pi", "copilot", "agy" }
+
 -- Buffers ordered by most recent focus (bufnr -> monotonic timestamp).
 local focus_seq = 0
 local focus_order = {}
@@ -13,7 +15,7 @@ local wired = false
 
 local function refresh_wf_summary()
   local ap = package.loaded["agent-powers"]
-  if not ap or type(ap.summary) ~= "function" then
+  if type(ap) ~= "table" or type(ap.summary) ~= "function" then
     cached_wf_summary = nil
     return
   end
@@ -60,6 +62,11 @@ function M.status_summary()
   return cached_summary
 end
 
+---Refresh cached workflow statusline summary (called when agent-powers loads or stage changes).
+function M.refresh_workflow_summary()
+  refresh_wf_summary()
+end
+
 ---Return cached active workflow statusline text (or nil if none active).
 ---@return string|nil
 function M.workflow_summary()
@@ -95,27 +102,15 @@ function M.running()
   return items
 end
 
-local function path_compare_key(p)
-  local norm = platform.normalize(p)
-  return platform.is_windows and norm:lower() or norm
-end
-
 ---Return running Agent buffers associated with a specific project root (cwd inside root).
 ---Uses case-insensitive matching on Windows and case-sensitive matching on POSIX filesystems.
 ---@param root string
 ---@return table[]
 function M.running_for(root)
-  local norm_root = path_compare_key(root)
   local out = {}
   for _, item in ipairs(M.running()) do
-    if type(item.cwd) == "string" then
-      local cwd = path_compare_key(item.cwd)
-      if cwd == norm_root
-        or (norm_root == "/" and cwd:sub(1, 1) == "/")
-        or cwd:sub(1, #norm_root + 1) == norm_root .. "/"
-      then
-        out[#out + 1] = item
-      end
+    if type(item.cwd) == "string" and platform.is_subpath(item.cwd, root) then
+      out[#out + 1] = item
     end
   end
   return out
@@ -132,7 +127,17 @@ end
 ---@return boolean|nil, "sent"|"pending"|"empty"|"cancelled"
 function M.with_target(cb, opts)
   opts = opts or {}
-  local items = M.running()
+  local project_root = opts.root
+  if not project_root then
+    local ws = package.loaded["avim.workspace"]
+    if type(ws) == "table" and type(ws.root) == "function" then
+      project_root = ws.root()
+    end
+  end
+  local items = project_root and M.running_for(project_root) or {}
+  if #items == 0 then
+    items = M.running()
+  end
   if #items == 0 then
     vim.notify("aVim: no running agent buffer (press <leader>aa to open one)", vim.log.levels.WARN)
     if opts.on_cancel then opts.on_cancel() end
@@ -144,10 +149,11 @@ function M.with_target(cb, opts)
   end
   local settled = false
   local picked = false
+  local top_recent_buf = focus_order[items[1].bufnr] and items[1].bufnr or nil
   vim.ui.select(items, {
     prompt = opts.prompt or "Select target Agent:",
     format_item = function(item)
-      local recent = focus_order[item.bufnr] and " (recent)" or ""
+      local recent = (item.bufnr == top_recent_buf) and " (recent)" or ""
       return ("%s@%d%s  %s"):format(item.profile, item.bufnr, recent, item.cwd or "")
     end,
   }, function(choice)
@@ -203,6 +209,7 @@ function M.send(text, opts)
   local _, target_status = M.with_target(function(bufnr)
     deliver(bufnr)
   end, {
+    root = opts.root,
     prompt_multi = opts.prompt_multi,
     on_cancel = function()
       settled = true

@@ -1,14 +1,76 @@
 local agent = require("avim.agent")
+local keymaps = require("avim.core.keymaps")
+local platform = require("avim.core.platform")
 local workspace = require("avim.workspace")
 
 local M = {}
 
+---Detect installed CLI coding Agents on PATH using the O(1) cached PATH index.
+---@return string[]
+function M.detected_clis()
+  local found = {}
+  for _, name in ipairs(agent.BUILTIN_PROFILES) do
+    if platform.resolve_executable(name) then
+      found[#found + 1] = name
+    end
+  end
+  return found
+end
+
+-- High-resolution Unicode block wordmark (48 cells wide):
+-- Folded Neovim green->teal->cyan chevron + crisp bold `vim` (zero Nerd Font or image protocol dependency).
 local HEADER = {
-  "        __     ___           ",
-  "   __ _ \\ \\   / (_)_ __ ___  ",
-  "  / _` | \\ \\ / /| | '_ ` _ \\ ",
-  " | (_| |  \\ V / | | | | | | |",
-  "  \\__,_|   \\_/  |_|_| |_| |_|",
+  {
+    { "                              ", nil },
+    { "██", "AVimBrandWord" },
+    { "                ", nil },
+  },
+  {
+    { "     ", nil },
+    { "▄▄▄▄", "AVimBrandGreen" },
+    { "▄▄", "AVimBrandTeal" },
+    { "      ", nil },
+    { "▄▄     ▄▄  ▄▄▄▄    ▄▄▄▄  ▄▄▄▄ ", "AVimBrandWord" },
+  },
+  {
+    { "    ", nil },
+    { "███▀", "AVimBrandGreen" },
+    { "▀", "AVimBrandTeal" },
+    { "███", "AVimBrandCyan" },
+    { "     ", nil },
+    { "██     ██    ██   ██  ▀██▀  ██", "AVimBrandWord" },
+  },
+  {
+    { "   ", nil },
+    { "███▀", "AVimBrandGreen" },
+    { "  ", nil },
+    { "▀███", "AVimBrandCyan" },
+    { "    ", nil },
+    { "▀██   ██▀    ██   ██   ██   ██", "AVimBrandWord" },
+  },
+  {
+    { "  ", nil },
+    { "███▀", "AVimBrandGreen" },
+    { "    ", nil },
+    { "▀███", "AVimBrandCyan" },
+    { "   ", nil },
+    { " ▀██ ██▀     ██   ██   ██   ██", "AVimBrandWord" },
+  },
+  {
+    { " ", nil },
+    { "███▀", "AVimBrandGreen" },
+    { "      ", nil },
+    { "▀███", "AVimBrandCyan" },
+    { "  ", nil },
+    { "  ▀███▀      ██   ██   ██   ██", "AVimBrandWord" },
+  },
+  {
+    { "███▀", "AVimBrandGreen" },
+    { "        ", nil },
+    { "▀███", "AVimBrandCyan" },
+    { " ", nil },
+    { "   ▀█▀     ▄▄██▄▄ ██   ██   ██", "AVimBrandWord" },
+  },
 }
 
 local function mod_enabled(name)
@@ -107,7 +169,12 @@ local function action_review()
     vim.notify("aVim: review module is disabled", vim.log.levels.WARN)
     return
   end
-  require("avim.review").open()
+  local rev = require("avim.review")
+  if #vim.api.nvim_list_uis() > 0 then
+    rev.open_async()
+  else
+    rev.open()
+  end
 end
 
 local function action_uat()
@@ -128,9 +195,25 @@ local function action_workflow()
         id = "ap_status",
         label = ("0. Resume Workflow — %s [%s] (open board)"):format(wf.stage, wf.status),
       }
+      local cur = type(ap.current) == "function" and ap.current() or nil
+      if cur and cur.stage and cur.stage.fresh_context == true then
+        if type(ap.audit_round) == "function" then
+          choices[#choices + 1] = {
+            id = "ap_audit",
+            label = "   Fresh Audit     — Spawn clean-context auditor round",
+          }
+        end
+        if type(ap.rework) == "function" then
+          choices[#choices + 1] = {
+            id = "ap_rework",
+            label = "   Rework Findings — Return to implement/fix with audit findings",
+          }
+        end
+      end
       choices[#choices + 1] = { id = "ap_approve", label = "   Approve Gate    — Approve current stage & advance" }
     end
-    choices[#choices + 1] = { id = "ap_start", label = "★  Start agent-powers — New Plan -> Implement -> Review -> Verify run" }
+    choices[#choices + 1] = { id = "ap_start", label = "★  Start agent-powers — New default workflow run (sdd)" }
+    choices[#choices + 1] = { id = "ap_pick", label = "✦  Pick Workflow      — Choose preset (sdd / audit / custom)" }
   end
   if mod_enabled("plan") then
     choices[#choices + 1] = { id = "plan_split", label = "1. Plan         — Edit plan.md + Planner Agent split" }
@@ -149,7 +232,7 @@ local function action_workflow()
   end
 
   vim.ui.select(choices, {
-    prompt = "Workflow (Plan -> Implement -> Cross-Review -> Verify):",
+    prompt = "Workflow (Spec -> Implement -> Fresh-Context Audit):",
     format_item = function(item)
       return item.label
     end,
@@ -158,6 +241,11 @@ local function action_workflow()
       return
     end
     if choice.id == "ap_status" and ap_ok then
+      ap.status_panel()
+    elseif choice.id == "ap_audit" and ap_ok and type(ap.audit_round) == "function" then
+      ap.audit_round()
+    elseif choice.id == "ap_rework" and ap_ok and type(ap.rework) == "function" then
+      ap.rework({ auto_run = false })
       ap.status_panel()
     elseif choice.id == "ap_approve" and ap_ok then
       ap.approve({ auto_run = false })
@@ -168,6 +256,8 @@ local function action_workflow()
           ap.start(input, { open_panel = true })
         end
       end)
+    elseif choice.id == "ap_pick" and ap_ok then
+      ap.pick_and_start({ open_panel = true })
     elseif choice.id == "plan_split" then
       action_plan(true)
     elseif choice.id == "plan_only" then
@@ -202,6 +292,12 @@ local function action_settings()
     items[#items + 1] = { id = "sync_skills", label = "Sync agent-powers built-in skills (:AgentPowersSyncSkills)" }
     items[#items + 1] = { id = "health_ap", label = "Run :checkhealth agent-powers" }
   end
+  if pcall(require, "plugin-creator") then
+    items[#items + 1] = {
+      id = "plugin_creator",
+      label = "Create / manage local AI plugins (:PluginList / :PluginCreate)",
+    }
+  end
   if mod_enabled("customize") then
     items[#items + 1] = {
       id = "customize_ai",
@@ -216,6 +312,18 @@ local function action_settings()
     items[#items + 1] = {
       id = "agent_configs",
       label = "Edit CLI Agent config files (settings.json / config.toml / CLAUDE.md...)",
+    }
+  end
+  if mod_enabled("theme") then
+    items[#items + 1] = {
+      id = "theme",
+      label = "Switch colorscheme theme (:AVimTheme)",
+    }
+  end
+  if mod_enabled("updater") then
+    items[#items + 1] = {
+      id = "update",
+      label = "Update aVim & plugins (:AVimUpdate)",
     }
   end
   items[#items + 1] = { id = "lazy", label = "Open plugin manager (:Lazy)" }
@@ -241,20 +349,33 @@ local function action_settings()
       else
         vim.notify("aVim: lazy.nvim is not loaded", vim.log.levels.WARN)
       end
+    elseif choice.id == "plugin_creator" then
+      local ok_pc, pc = pcall(require, "plugin-creator")
+      if ok_pc and type(pc.menu) == "function" then
+        pc.menu()
+      end
     elseif choice.id == "customize_ai" and mod_enabled("customize") then
       require("avim.customize").start(nil)
     elseif choice.id == "customize_verify" and mod_enabled("customize") then
       require("avim.customize").verify_headless()
     elseif choice.id == "agent_configs" and mod_enabled("agent_config") then
       require("avim.agent_config").pick()
+    elseif choice.id == "theme" and mod_enabled("theme") then
+      require("avim.ui.theme").pick()
+    elseif choice.id == "update" and mod_enabled("updater") then
+      require("avim.core.updater").update()
     end
   end)
 end
 
 local function action_open_file()
+  if mod_enabled("picker") then
+    require("avim.picker").files()
+    return
+  end
   vim.ui.input({ prompt = "Open file: ", completion = "file" }, function(input)
     if input and input ~= "" then
-      vim.cmd.edit(vim.fn.fnameescape(input))
+      platform.open_file(input)
     end
   end)
 end
@@ -263,7 +384,7 @@ local function entries()
   local list = {
     { key = "c", label = "Continue", desc = "Resume active agent, plan.md, or recent project", run = action_continue },
     { key = "a", label = "Agent", desc = "Open default CLI Agent  (A: pick profile)", run = function() action_agent(false) end },
-    { key = "w", label = "Workflow", desc = "Plan -> Implement -> Cross-Review -> Verify", run = action_workflow },
+    { key = "w", label = "Workflow", desc = "Spec -> Implement -> Fresh-Context Audit", run = action_workflow },
   }
   if mod_enabled("plan") then
     list[#list + 1] = { key = "p", label = "  ↳ Plan", desc = "Edit plan.md  (P: split with Planner Agent)", run = function() action_plan(false) end }
@@ -274,13 +395,15 @@ local function entries()
   if mod_enabled("test") then
     list[#list + 1] = { key = "u", label = "  ↳ UAT / Debug", desc = "Open uat.md + Tester/Debug Agent split", run = action_uat }
   end
-  list[#list + 1] = { key = "r", label = "Project", desc = "Switch project workspace", run = action_project }
+  if mod_enabled("workspace") then
+    list[#list + 1] = { key = "r", label = "Project", desc = "Switch project workspace", run = action_project }
+  end
   list[#list + 1] = { key = "s", label = "Settings", desc = "CLI Agent configs, plugins, :checkhealth avim", run = action_settings }
   list[#list + 1] = { key = "f", label = "Open file", desc = "Native file open", subtle = true, run = action_open_file }
   if mod_enabled("help") then
     list[#list + 1] = { key = "?", label = "Action Guide", desc = "Discover all actions & shortcuts (<leader>?)", subtle = true, run = function() require("avim.ui.help").open() end }
   end
-  list[#list + 1] = { key = "q", label = "Quit", desc = "Exit aVim", subtle = true, run = function() vim.cmd("qa") end }
+  list[#list + 1] = { key = "q", label = "Quit", desc = "Exit aVim", subtle = true, run = function() vim.cmd("confirm qa") end }
   return list
 end
 
@@ -293,7 +416,19 @@ local function format_project_line(root, branch)
 end
 
 function M.open()
+  local win = vim.api.nvim_get_current_win()
+  local prev_buf = vim.api.nvim_win_get_buf(win)
+  local from_dash = vim.api.nvim_buf_is_valid(prev_buf) and vim.bo[prev_buf].filetype == "avim-dashboard"
+  local saved_wo = from_dash and vim.b[prev_buf].avim_dash_saved_wo or {
+    number = vim.wo[win].number,
+    relativenumber = vim.wo[win].relativenumber,
+    signcolumn = vim.wo[win].signcolumn,
+    cursorline = vim.wo[win].cursorline,
+    wrap = vim.wo[win].wrap,
+  }
+
   local buf = vim.api.nvim_create_buf(false, true)
+  vim.b[buf].avim_dash_saved_wo = saved_wo
   vim.api.nvim_set_current_buf(buf)
 
   vim.bo[buf].buftype = "nofile"
@@ -302,23 +437,63 @@ function M.open()
   vim.bo[buf].swapfile = false
   vim.bo[buf].filetype = "avim-dashboard"
 
-  local win = vim.api.nvim_get_current_win()
   vim.wo[win].number = false
   vim.wo[win].relativenumber = false
   vim.wo[win].signcolumn = "no"
   vim.wo[win].cursorline = true
   vim.wo[win].wrap = false
 
+  -- Restore window options when leaving Dashboard so regular files keep line numbers & signcolumn
+  vim.api.nvim_create_autocmd("BufWinLeave", {
+    buffer = buf,
+    once = true,
+    callback = function()
+      vim.schedule(function()
+        if not vim.api.nvim_win_is_valid(win) then
+          return
+        end
+        local cur = vim.api.nvim_win_get_buf(win)
+        local ft = vim.api.nvim_buf_is_valid(cur) and vim.bo[cur].filetype or ""
+        if ft == "avim-dashboard" or ft == "avim-review-files" then
+          return
+        end
+        vim.wo[win].number = saved_wo.number
+        vim.wo[win].relativenumber = saved_wo.relativenumber
+        vim.wo[win].signcolumn = saved_wo.signcolumn
+        vim.wo[win].cursorline = saved_wo.cursorline
+        vim.wo[win].wrap = saved_wo.wrap
+      end)
+    end,
+    desc = "Restore window options when leaving aVim Dashboard",
+  })
+
   local active = agent.running()
   local root = workspace.root()
   local plan_exists = vim.fn.filereadable(workspace.plan_file(root)) == 1
   local wf_summary = agent.workflow_summary()
+  local clis = M.detected_clis()
   local lines = { "" }
-  for _, h in ipairs(HEADER) do
-    lines[#lines + 1] = "  " .. h
+  local header_spans = {}
+  local header_pad = "    "
+  for _, segs in ipairs(HEADER) do
+    local parts = { header_pad }
+    local spans = {}
+    local byte_col = #header_pad
+    for _, seg in ipairs(segs) do
+      local txt, hl = seg[1], seg[2]
+      parts[#parts + 1] = txt
+      if hl then
+        spans[#spans + 1] = { hl = hl, start_col = byte_col, end_col = byte_col + #txt }
+      end
+      byte_col = byte_col + #txt
+    end
+    lines[#lines + 1] = table.concat(parts)
+    header_spans[#lines] = spans
   end
   lines[#lines + 1] = ""
-  lines[#lines + 1] = "    AI Native · Lightweight · Restrained"
+  local subtitle_row = #lines + 1
+  lines[#lines + 1] = "               A I - N A T I V E   V I M"
+  lines[#lines + 1] = ""
   local project_row = #lines + 1
   lines[#lines + 1] = format_project_line(root, nil)
   local runtime_line = ("    Runtime: %d agent(s) running"):format(#active)
@@ -326,42 +501,72 @@ function M.open()
     runtime_line = runtime_line .. (" · Workflow: %s"):format(wf_summary)
   end
   runtime_line = runtime_line .. (" · plan.md: %s"):format(plan_exists and "present" or "none")
+  local runtime_row = #lines + 1
   lines[#lines + 1] = runtime_line
+  local cli_row = #lines + 1
+  if #clis > 0 then
+    lines[#lines + 1] = "    CLIs:    " .. table.concat(clis, ", ")
+  else
+    lines[#lines + 1] = "    Setup:   No CLI Agent found on PATH — install claude / codex / opencode, then run :checkhealth avim"
+  end
   lines[#lines + 1] = ""
 
   local line_actions = {}
+  local item_rows = {}
   local items = entries()
   local first_entry_line = nil
   local separator_added = false
+
+  local function pad_display(text, target_width)
+    local w = vim.fn.strdisplaywidth(text)
+    if w >= target_width then
+      return text
+    end
+    return text .. string.rep(" ", target_width - w)
+  end
 
   for _, item in ipairs(items) do
     if item.subtle and not separator_added then
       lines[#lines + 1] = ""
       separator_added = true
     end
-    local row = ("    [%s]  %-16s  %s"):format(item.key, item.label, item.desc)
+    local row = ("    [%s]  %s  %s"):format(item.key, pad_display(item.label, 16), item.desc)
     lines[#lines + 1] = row
     line_actions[#lines] = item.run
+    item_rows[#item_rows + 1] = { lnum = #lines, item = item }
     if not first_entry_line then
       first_entry_line = #lines
     end
   end
 
   lines[#lines + 1] = ""
-  lines[#lines + 1] = "    Press a shortcut key, move with j/k + <Enter>, or double-click any row."
+  lines[#lines + 1] = "    Press a shortcut key, move with j/k + <Enter>, double-click any row, or press ? for aVim Menu."
 
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable = false
 
   local ns = vim.api.nvim_create_namespace("avim_dashboard")
-  for i = 2, 1 + #HEADER do
-    vim.api.nvim_buf_add_highlight(buf, ns, "Title", i - 1, 0, -1)
+  for row_num, spans in pairs(header_spans) do
+    for _, sp in ipairs(spans) do
+      vim.api.nvim_buf_add_highlight(buf, ns, sp.hl, row_num - 1, sp.start_col, sp.end_col)
+    end
   end
-  vim.api.nvim_buf_add_highlight(buf, ns, "Comment", 2 + #HEADER, 0, -1)
-  vim.api.nvim_buf_add_highlight(buf, ns, "Directory", project_row - 1, 0, -1)
-  vim.api.nvim_buf_add_highlight(buf, ns, "Comment", project_row, 0, -1)
-  vim.api.nvim_buf_add_highlight(buf, ns, "Comment", #lines - 1, 0, -1)
+  vim.api.nvim_buf_add_highlight(buf, ns, "AVimSubtitle", subtitle_row - 1, 0, -1)
+  vim.api.nvim_buf_add_highlight(buf, ns, "AVimSection", project_row - 1, 0, -1)
+  vim.api.nvim_buf_add_highlight(buf, ns, (#active > 0 or wf_summary) and "AVimBadgeActive" or "AVimMuted", runtime_row - 1, 0, -1)
+  vim.api.nvim_buf_add_highlight(buf, ns, #clis > 0 and "AVimMuted" or "AVimBadgeGate", cli_row - 1, 0, -1)
+
+  for _, entry_row in ipairs(item_rows) do
+    local r = entry_row.lnum - 1
+    local key_len = #entry_row.item.key + 2 -- `[k]`
+    local label_start = 4 + key_len + 2
+    local label_end = label_start + 16
+    vim.api.nvim_buf_add_highlight(buf, ns, "AVimKey", r, 4, 4 + key_len)
+    vim.api.nvim_buf_add_highlight(buf, ns, entry_row.item.subtle and "AVimMuted" or "AVimLabel", r, label_start, label_end)
+    vim.api.nvim_buf_add_highlight(buf, ns, "AVimMuted", r, label_end, -1)
+  end
+  vim.api.nvim_buf_add_highlight(buf, ns, "AVimMuted", #lines - 1, 0, -1)
 
   -- Populate git branch asynchronously so startup never blocks on a git subprocess.
   workspace.git_branch_async(root, function(branch)
@@ -371,7 +576,7 @@ function M.open()
     vim.bo[buf].modifiable = true
     vim.api.nvim_buf_set_lines(buf, project_row - 1, project_row, false, { format_project_line(root, branch) })
     vim.bo[buf].modifiable = false
-    vim.api.nvim_buf_add_highlight(buf, ns, "Directory", project_row - 1, 0, -1)
+    vim.api.nvim_buf_add_highlight(buf, ns, "AVimSection", project_row - 1, 0, -1)
   end)
 
   if first_entry_line then
@@ -422,7 +627,7 @@ function M.setup()
     M.open()
   end, { desc = "Open the aVim AI Native dashboard" })
 
-  vim.keymap.set("n", "<leader>h", "<cmd>AVimDashboard<cr>", { desc = "Open aVim dashboard" })
+  keymaps.map_default("n", "<leader>h", "<cmd>AVimDashboard<cr>", { desc = "Open aVim dashboard" })
 
   local group = vim.api.nvim_create_augroup("avim_dashboard", { clear = true })
   vim.api.nvim_create_autocmd("VimEnter", {

@@ -19,7 +19,6 @@ return {
     dependencies = {
       "nvim-neotest/nvim-nio",
       "nvim-lua/plenary.nvim",
-      "nvim-treesitter/nvim-treesitter",
     },
     keys = {
       {
@@ -53,8 +52,8 @@ return {
     },
     opts = function(_, opts)
       opts = opts or {}
-      opts.adapters = opts.adapters or {}
-      if #opts.adapters == 0 then
+      if opts.adapters == nil then
+        opts.adapters = {}
         for _, mod in ipairs(KNOWN_ADAPTERS) do
           local ok, adapter = pcall(require, mod)
           if ok and adapter then
@@ -62,8 +61,12 @@ return {
           end
         end
       end
-      opts.status = opts.status or { virtual_text = true }
-      opts.output = opts.output or { open_on_run = true }
+      if opts.status == nil then
+        opts.status = { virtual_text = true }
+      end
+      if opts.output == nil then
+        opts.output = { open_on_run = true }
+      end
       return opts
     end,
   },

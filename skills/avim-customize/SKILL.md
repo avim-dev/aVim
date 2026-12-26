@@ -10,20 +10,26 @@ You are helping the user customize or extend their **aVim** Neovim distribution 
 ## Strict Safety Boundaries
 
 1. **Write ONLY inside `lua/user/`**:
-   - `lua/user/config.lua` — declarative aVim config table (`return { options = ..., modules = ..., extras = ... }`, loaded before `avim.setup()`)
-   - `lua/user/init.lua` — imperative personal options, keymaps, colorscheme, autocmds (loaded after `avim.setup()`)
-   - `lua/user/plugins/*.lua` — `lazy.nvim` plugin specs (must return a Lua `table`), overrides, or small self-contained local plugins
-2. **NEVER modify `init.lua` or anything under `lua/avim/`** — core files are persisted with SHA-256 integrity baselines across sessions and automatically restored on violation.
-3. **Reuse first**:
-   - Prefer built-in aVim toggles (`options.mouse`, `modules.<name>`, `extras = { test, debug, ["which-key"] }`) or mature, lightweight community plugins.
-   - Only author a custom local plugin inside `lua/user/plugins/` when no clean lightweight option exists.
+   - `lua/user/config.lua` — declarative aVim config table loaded **before** `avim.setup()`:
+     - `options` (`mouse`, `clipboard`, `clear_search_on_esc`, `colorscheme`)
+     - `modules` (enable/disable or pass opts to built-in modules, including `picker`, `gitsigns`, `plugin_creator`)
+     - `extras` (`test`, `debug`, `["which-key"]`)
+     - `workflows` / `agent_powers` — declarative custom linear workflows and role/artifact opts passed directly to `agent-powers.nvim`
+     - `plugin_creator` — opts for `plugin-creator.nvim` (including `plugin_opts = { <mod> = { ... } }` for locally authored plugins)
+     - `core_plugin_opts` — optional opts overrides keyed by core bundled plugin name (`"agent-buffer"`, `"agent-powers"`, `"plugin-creator"`, `"mini.pick"`, `"gitsigns"`); never put community plugin spec lists here (those belong in `lua/user/plugins/*.lua`)
+   - `lua/user/init.lua` — imperative personal options, keymaps, colorscheme, autocmds (loaded **after** `avim.setup()`)
+   - `lua/user/plugins/*.lua` — `lazy.nvim` specs for additional community plugins (must return a Lua `table`)
+2. **NEVER modify `init.lua`, `lua/avim/`, `scripts/`, `skills/`, `bin/`, `vim/`, or sibling plugin repositories** — core files are protected by SHA-256 integrity baselines.
+3. **Single canonical path for custom plugins**:
+   - Prefer built-in toggles, `workflows` declarations in `lua/user/config.lua`, or lightweight community plugins.
+   - If the user asks to author a brand-new standalone Neovim plugin (with its own module, headless tests, hot-reload, and export), guide them to run `:PluginCreate <name>` instead of hand-creating files under `lua/user/local/`.
 
 ## Mandatory Verification Before Finishing
 
-Run `:AVimCustomizeVerify` inside aVim, or execute the standalone verifier script with `-l` (exits with code `1` on any syntax, plugin spec, plugin `config()`, or startup error):
+Run `:AVimCustomizeVerify` inside aVim, or execute the standalone verifier script with `-l` (validates all `lua/user/**` syntax, plugin specs, custom workflow schemas, `lua/user/local/*` tests, and full startup):
 
 ```sh
 nvim --headless -u NONE -l "<AVIM_ROOT>/scripts/verify-user.lua"
 ```
 
-Fix every error before reporting completion. Summarize exact files changed in `lua/user/` and note that `:AVimCustomizeRollback` undoes the session cleanly.
+Fix every error before reporting completion. If output reports `AVIM_LOCAL_PLUGINS_SKIPPED=...` (because `plugin-creator.nvim` is not installed in the verifier environment), explicitly tell the user that local plugin tests were not executed rather than claiming they passed. Summarize exact files changed in `lua/user/` and note that `:AVimCustomizeRollback` undoes the session cleanly.

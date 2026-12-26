@@ -1,7 +1,7 @@
 local platform = require("avim.core.platform")
 
 local function wire_keymaps()
-  local map = vim.keymap.set
+  local map = require("avim.core.keymaps").map_default
   local agent = require("avim.agent")
 
   map("n", "<leader>aa", function()
@@ -46,8 +46,9 @@ local spec = {
     normal_scroll_keys = true,
   },
   config = function(_, opts)
-    require("agent-buffer").setup(opts)
-    require("avim.agent").setup()
+    local all = vim.g.avim_plugin_opts
+    local user_opts = (type(all) == "table" and type(all["agent-buffer"]) == "table") and all["agent-buffer"] or {}
+    require("agent-buffer").setup(vim.tbl_deep_extend("force", type(opts) == "table" and opts or {}, user_opts))
     wire_keymaps()
   end,
 }

@@ -1,0 +1,8 @@
+* text=auto
+bin/avim text eol=lf
+bin/avim.cmd text eol=crlf
+*.lua text eol=lf
+*.sh text eol=lf
+*.md text eol=lf
+doc/avim.txt text eol=lf
+doc/tags text eol=lf
