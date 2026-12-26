@@ -1,6 +1,25 @@
 local M = {}
 
----@param user_opts? { mouse?: boolean|string, clipboard?: boolean|string, clear_search_on_esc?: boolean }
+local SPECIAL_KEYS = {
+  mouse = true,
+  clipboard = true,
+  clear_search_on_esc = true,
+  colorscheme = true,
+  treesitter = true,
+}
+
+---Set a Neovim option default only when the user has not already explicitly configured it.
+---@param name string
+---@param value any
+local function set_default(name, value)
+  local ok_info, info = pcall(vim.api.nvim_get_option_info2, name, {})
+  if ok_info and type(info) == "table" and info.was_set then
+    return
+  end
+  vim.opt[name] = value
+end
+
+---@param user_opts? { mouse?: boolean|string, clipboard?: boolean|string, clear_search_on_esc?: boolean, treesitter?: boolean, [string]: any }
 function M.setup(user_opts)
   user_opts = user_opts or {}
 
@@ -15,35 +34,39 @@ function M.setup(user_opts)
   local opt = vim.opt
 
   -- Native file reload (Neovim 0.13 filewatcher-driven autoread)
-  opt.autoread = true
+  set_default("autoread", true)
 
   -- Clean, restrained UI
-  opt.termguicolors = true
-  opt.laststatus = 3 -- global statusline
-  opt.number = true
-  opt.relativenumber = true
-  opt.signcolumn = "yes"
-  opt.cursorline = true
-  opt.cmdheight = 1
-  opt.scrolloff = 6
-  opt.sidescrolloff = 4
-  opt.wrap = false
-  opt.splitright = true
-  opt.splitbelow = true
-  opt.shortmess:append("I") -- suppress default Neovim intro in favor of aVim dashboard
+  set_default("termguicolors", true)
+  set_default("laststatus", 3) -- global statusline
+  set_default("number", true)
+  set_default("relativenumber", true)
+  set_default("signcolumn", "yes")
+  set_default("cursorline", true)
+  set_default("cmdheight", 1)
+  set_default("scrolloff", 6)
+  set_default("sidescrolloff", 4)
+  set_default("wrap", false)
+  set_default("splitright", true)
+  set_default("splitbelow", true)
+  local ok_sm, sm_info = pcall(vim.api.nvim_get_option_info2, "shortmess", {})
+  if not (ok_sm and type(sm_info) == "table" and sm_info.was_set) then
+    opt.shortmess:append("I") -- suppress default Neovim intro in favor of aVim dashboard
+  end
 
   -- Editing defaults (thin, native)
-  opt.expandtab = true
-  opt.shiftwidth = 2
-  opt.tabstop = 2
-  opt.smartindent = true
-  opt.ignorecase = true
-  opt.smartcase = true
-  opt.undofile = true
-  opt.updatetime = 250
-  opt.timeoutlen = 400
-  opt.confirm = true
-  if user_opts.mouse == nil or user_opts.mouse == true then
+  set_default("expandtab", true)
+  set_default("shiftwidth", 2)
+  set_default("tabstop", 2)
+  set_default("ignorecase", true)
+  set_default("smartcase", true)
+  set_default("undofile", true)
+  set_default("updatetime", 250)
+  set_default("timeoutlen", 400)
+  set_default("confirm", true)
+  if user_opts.mouse == nil then
+    set_default("mouse", "a")
+  elseif user_opts.mouse == true then
     opt.mouse = "a"
   elseif user_opts.mouse == false then
     opt.mouse = ""
@@ -53,28 +76,59 @@ function M.setup(user_opts)
     vim.notify("aVim: invalid options.mouse value (" .. vim.inspect(user_opts.mouse) .. "), falling back to 'a'", vim.log.levels.WARN)
     opt.mouse = "a"
   end
-  if user_opts.clipboard == nil or user_opts.clipboard == true then
+  if user_opts.clipboard == nil then
+    set_default("clipboard", "unnamedplus")
+  elseif user_opts.clipboard == true then
     opt.clipboard = "unnamedplus"
   elseif user_opts.clipboard == false then
     opt.clipboard = ""
   elseif type(user_opts.clipboard) == "string" then
-    opt.clipboard = user_opts.clipboard
+    local ok_cb = pcall(function()
+      opt.clipboard = user_opts.clipboard
+    end)
+    if not ok_cb then
+      vim.notify(
+        "aVim: invalid options.clipboard value (" .. vim.inspect(user_opts.clipboard) .. "), falling back to 'unnamedplus'",
+        vim.log.levels.WARN
+      )
+      opt.clipboard = "unnamedplus"
+    end
+  else
+    vim.notify(
+      "aVim: invalid options.clipboard value (" .. vim.inspect(user_opts.clipboard) .. "), falling back to 'unnamedplus'",
+      vim.log.levels.WARN
+    )
+    opt.clipboard = "unnamedplus"
   end
 
   -- Keep terminal buffers hidden rather than killed when switching windows
-  opt.hidden = true
+  set_default("hidden", true)
+
+  -- Apply any additional explicit Neovim option overrides from lua/user/config.lua `options = { ... }`
+  for k, v in pairs(user_opts) do
+    if not SPECIAL_KEYS[k] and type(k) == "string" then
+      local ok_set = pcall(function()
+        vim.opt[k] = v
+      end)
+      if not ok_set then
+        vim.notify(("aVim: invalid options.%s value (%s); skipped"):format(k, vim.inspect(v)), vim.log.levels.WARN)
+      end
+    end
+  end
 
   -- Enable Neovim built-in Treesitter highlighting automatically when a parser is installed
   local ts_group = vim.api.nvim_create_augroup("avim_native_treesitter", { clear = true })
-  vim.api.nvim_create_autocmd("FileType", {
-    group = ts_group,
-    callback = function(ev)
-      if vim.bo[ev.buf].buftype == "" then
-        pcall(vim.treesitter.start, ev.buf)
-      end
-    end,
-    desc = "Start native Treesitter highlighting when available",
-  })
+  if user_opts.treesitter ~= false then
+    vim.api.nvim_create_autocmd("FileType", {
+      group = ts_group,
+      callback = function(ev)
+        if vim.bo[ev.buf].buftype == "" then
+          pcall(vim.treesitter.start, ev.buf)
+        end
+      end,
+      desc = "Start native Treesitter highlighting when available",
+    })
+  end
 end
 
 return M

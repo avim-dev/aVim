@@ -6,14 +6,22 @@ AVIM_REPO=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 AVIM_PARENT=$(dirname -- "$AVIM_REPO")
 AVIM_DIRNAME=$(basename -- "$AVIM_REPO")
 
-export NVIM_APPNAME="${NVIM_APPNAME:-$AVIM_DIRNAME}"
+TARGET_APPNAME="${NVIM_APPNAME:-$AVIM_DIRNAME}"
+CFG_BASE="${XDG_CONFIG_HOME:-$HOME/.config}"
+EXISTING_TARGET=""
+if [ -d "$CFG_BASE/$TARGET_APPNAME" ]; then
+  EXISTING_TARGET=$(CDPATH= cd -- "$CFG_BASE/$TARGET_APPNAME" && pwd)
+fi
 
-if [ -n "${XDG_CONFIG_HOME:-}" ]; then
-  if [ ! -f "$XDG_CONFIG_HOME/$NVIM_APPNAME/init.lua" ]; then
-    export XDG_CONFIG_HOME="$AVIM_PARENT"
-  fi
-elif [ ! -f "$HOME/.config/$NVIM_APPNAME/init.lua" ]; then
+if [ "$EXISTING_TARGET" = "$AVIM_REPO" ]; then
+  export NVIM_APPNAME="$TARGET_APPNAME"
+else
+  # Always anchor Neovim to THIS aVim repository (never silently boot an unrelated ~/.config/nvim)
   export XDG_CONFIG_HOME="$AVIM_PARENT"
+  export NVIM_APPNAME="$AVIM_DIRNAME"
+  if [ "$NVIM_APPNAME" = "nvim" ]; then
+    printf 'aVim notice: repo directory is named "nvim"; rename it (e.g. "aVim") to isolate data/state dirs.\n' >&2
+  fi
 fi
 
 exec nvim "$@"

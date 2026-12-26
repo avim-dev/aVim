@@ -24,14 +24,31 @@ local function apply_fallback_spec(spec)
   if spec.enabled == false then
     return
   end
+  if type(spec.enabled) == "function" then
+    local ok_en, res_en = pcall(spec.enabled)
+    if ok_en and res_en == false then
+      return
+    end
+  end
+  if type(spec.dependencies) == "table" then
+    for _, dep in ipairs(spec.dependencies) do
+      if type(dep) == "table" then
+        apply_fallback_spec(dep)
+      end
+    end
+  end
   if type(spec.dir) == "string" and vim.fn.isdirectory(spec.dir) == 1 then
     vim.opt.rtp:prepend(spec.dir)
   end
   if is_remote_uninstalled(spec) then
     return
   end
+  if type(spec.init) == "function" then
+    spec.init(spec)
+  end
   if type(spec.config) == "function" then
-    spec.config(spec, spec.opts or {})
+    local opts = type(spec.opts) == "function" and spec.opts(spec, {}) or (spec.opts or {})
+    spec.config(spec, opts)
   end
 end
 
@@ -42,6 +59,7 @@ local function fallback_load_local_plugins(extras)
   local local_plugins = {
     { dir_name = "agent-buffer.nvim", spec = "avim.plugins.agent-buffer" },
     { dir_name = "agent-powers.nvim", spec = "avim.plugins.agent-powers" },
+    { dir_name = "plugin-creator.nvim", spec = "avim.plugins.plugin-creator" },
   }
   for _, entry in ipairs(local_plugins) do
     local dir = platform.sibling_dir(entry.dir_name)
@@ -54,9 +72,9 @@ local function fallback_load_local_plugins(extras)
     end
   end
 
-  -- Load user plugin specs in fallback mode too
+  -- Load user plugin specs in fallback mode too (unless already executed by standalone verifier)
   local user_pdir = platform.user_dir() .. "/plugins"
-  if vim.fn.isdirectory(user_pdir) == 1 then
+  if not vim.g.avim_verify_skip_user_plugins and vim.fn.isdirectory(user_pdir) == 1 then
     local files = vim.fn.glob(user_pdir .. "/*.lua", false, true)
     table.sort(files)
     for _, file in ipairs(files) do
@@ -107,17 +125,28 @@ function M.setup(user_opts, extras)
       M.loaded = true
       return
     end
-    local out = vim.fn.system({
-      "git",
+    local git_exe = platform.resolve_executable("git")
+    if not git_exe then
+      vim.notify("aVim: git not found on PATH; cannot bootstrap lazy.nvim (offline fallback active)", vim.log.levels.WARN)
+      fallback_load_local_plugins(extras)
+      M.loaded = true
+      return
+    end
+    vim.notify("aVim: bootstrapping lazy.nvim (first-time clone)...", vim.log.levels.INFO)
+    pcall(vim.cmd, "redraw")
+    local ok_clone, proc_or_err = pcall(vim.system, {
+      git_exe,
       "clone",
       "--filter=blob:none",
       "--branch=stable",
       "https://github.com/folke/lazy.nvim.git",
       lazypath,
-    })
-    if vim.v.shell_error ~= 0 then
+    }, { text = true, timeout = 30000 })
+    local res = (ok_clone and proc_or_err) and proc_or_err:wait() or nil
+    if not res or res.code ~= 0 then
+      local detail = res and vim.trim((res.stderr or "") .. "\n" .. (res.stdout or "")) or tostring(proc_or_err)
       vim.notify(
-        "aVim: failed to bootstrap lazy.nvim (offline fallback active):\n" .. out,
+        "aVim: failed to bootstrap lazy.nvim (offline fallback active):\n" .. detail,
         vim.log.levels.WARN
       )
       fallback_load_local_plugins(extras)
@@ -156,7 +185,10 @@ function M.setup(user_opts, extras)
   if type(extras) == "table" then
     for name, enabled in pairs(extras) do
       if enabled then
-        if is_std_config then
+        local ex_file = platform.config_root() .. "/lua/avim/extras/" .. tostring(name) .. ".lua"
+        if vim.fn.filereadable(ex_file) ~= 1 then
+          vim.notify(("aVim: unknown extra '%s' in extras config; skipped"):format(tostring(name)), vim.log.levels.WARN)
+        elseif is_std_config then
           table.insert(spec, { import = "avim.extras." .. name })
         else
           local ex_ok, ex_spec = pcall(require, "avim.extras." .. name)
@@ -169,7 +201,7 @@ function M.setup(user_opts, extras)
   end
 
   local user_plugins_dir = platform.user_dir() .. "/plugins"
-  if vim.fn.isdirectory(user_plugins_dir) == 1 then
+  if not vim.g.avim_verify_skip_user_plugins and vim.fn.isdirectory(user_plugins_dir) == 1 then
     if user_plugins_dir == (platform.config_root() .. "/lua/user/plugins") and is_std_config then
       table.insert(spec, { import = "user.plugins" })
     else
@@ -216,9 +248,13 @@ function M.setup(user_opts, extras)
         },
       },
     },
-  }, user_opts or {})
+  }, type(user_opts) == "table" and user_opts or {})
 
-  lazy.setup(spec, opts)
+  local ok_setup, setup_err = pcall(lazy.setup, spec, opts)
+  if not ok_setup then
+    vim.notify("aVim: lazy.setup failed (falling back to local core plugins): " .. tostring(setup_err), vim.log.levels.ERROR)
+    fallback_load_local_plugins(extras)
+  end
   M.loaded = true
 end
 

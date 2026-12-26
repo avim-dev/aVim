@@ -32,17 +32,24 @@ jobs:
           repository: pyman666/agent-powers.nvim
           path: agent-powers.nvim
 
-      - name: Setup Neovim 0.13+
+      - name: Checkout sibling plugin-creator.nvim
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: pyman666/plugin-creator.nvim
+          path: plugin-creator.nvim
+
+      - name: Setup Neovim 0.13
         uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
-          version: nightly
+          version: v0.13.0
 
       - name: Run headless test suites
         shell: bash
         run: |
           nvim --version
-          for suite in smoke review_and_config workflow test_and_debug ui_and_git customize; do
+          for suite in smoke review_and_config workflow test_and_debug ui_and_git customize theme_and_menu; do
             echo "=== Running aVim/tests/${suite}.lua ==="
             nvim --headless -u NONE -l "aVim/tests/${suite}.lua"
           done
@@ -50,3 +57,15 @@ jobs:
             echo "=== Running agent-powers.nvim/tests/workflow.lua ==="
             nvim --headless -u NONE -l "agent-powers.nvim/tests/workflow.lua"
           fi
+          if [ -f "plugin-creator.nvim/tests/creator.lua" ]; then
+            echo "=== Running plugin-creator.nvim/tests/creator.lua ==="
+            nvim --headless -u NONE -l "plugin-creator.nvim/tests/creator.lua"
+          fi
+
+      - name: Smoke test real lazy.nvim bootstrap path
+        shell: bash
+        run: |
+          TMP_XDG=$(mktemp -d)
+          XDG_CONFIG_HOME="$PWD" XDG_DATA_HOME="$TMP_XDG/data" XDG_STATE_HOME="$TMP_XDG/state" XDG_CACHE_HOME="$TMP_XDG/cache" NVIM_APPNAME=aVim \
+            nvim --headless -c 'lua assert(package.loaded["lazy"], "lazy.nvim not loaded"); assert(package.loaded["agent-buffer"], "agent-buffer not loaded"); assert(package.loaded["agent-powers"], "agent-powers not loaded"); assert(vim.fn.maparg("<leader>aa", "n") ~= "", "<leader>aa not mapped"); print("REAL_LAZY_BOOTSTRAP_OK")' -c qa
+          rm -rf "$TMP_XDG"

@@ -1,4 +1,7 @@
 local agent = require("avim.agent")
+local git = require("avim.core.git")
+local hunk = require("avim.review.hunk")
+local keymaps = require("avim.core.keymaps")
 local platform = require("avim.core.platform")
 local workspace = require("avim.workspace")
 
@@ -11,54 +14,22 @@ local left_win = nil
 local right_win = nil
 local current_root = nil
 local current_entries = {}
+local rendered_count = 0
 local current_index = nil
 local diff_mapped_bufs = {} -- bufnr -> { next_hunk = bool, prev_hunk = bool }
 local autoread_augroup_bufs = {} -- bufnr -> true
 local open_seq = 0
-
-local function build_git_cmd(root, args)
-  local git_exe = platform.resolve_executable("git")
-  if not git_exe then
-    return nil
-  end
-  local cmd = { git_exe, "-C", root, "-c", "core.quotepath=false" }
-  for _, a in ipairs(args) do
-    cmd[#cmd + 1] = a
-  end
-  return cmd
-end
+local refresh_seq = 0
 
 local function git_system(root, args, binary)
-  local cmd = build_git_cmd(root, args)
-  if not cmd then
-    return false, "", "git executable not found on PATH"
-  end
-  local ok_run, proc_or_err = pcall(vim.system, cmd, { text = not binary })
-  if not ok_run or not proc_or_err then
-    return false, "", tostring(proc_or_err)
-  end
-  local res = proc_or_err:wait()
-  return res.code == 0, res.stdout or "", res.stderr or ""
+  local ok, stdout, stderr = git.run(root, args, { text = not binary, timeout = 15000 })
+  return ok, stdout, stderr
 end
 
 local function git_system_async(root, args, binary, cb)
-  local cmd = build_git_cmd(root, args)
-  if not cmd then
-    vim.schedule(function()
-      cb(false, "", "git executable not found on PATH")
-    end)
-    return
-  end
-  local ok_run, err = pcall(vim.system, cmd, { text = not binary }, function(res)
-    vim.schedule(function()
-      cb(res.code == 0, res.stdout or "", res.stderr or "")
-    end)
+  git.run_async(root, args, { text = not binary, timeout = 15000 }, function(ok, stdout, stderr)
+    cb(ok, stdout, stderr)
   end)
-  if not ok_run then
-    vim.schedule(function()
-      cb(false, "", tostring(err))
-    end)
-  end
 end
 
 local function parse_porcelain_z(out)
@@ -108,23 +79,29 @@ end
 ---List changed files in the git repository (safe for UTF-8/Chinese, spaces, and renames/copies).
 ---Preserves old_path for R/C entries so HEAD snapshots resolve accurately.
 ---@param root? string
----@return { status: string, path: string, old_path?: string, untracked: boolean, xy: string }[]
+---@return { status: string, path: string, old_path?: string, untracked: boolean, xy: string }[] entries, string|nil err
 function M.changed_files(root)
   root = root or workspace.root()
-  local ok, out = git_system(root, { "status", "--porcelain=v1", "-z", "-uall" }, true)
+  local ok, out, stderr = git_system(root, { "status", "--porcelain=v1", "-z", "-uall" }, true)
   if not ok then
-    return {}
+    local detail = vim.trim(tostring(stderr or ""))
+    return {}, detail ~= "" and detail or "git status failed (not a git repository?)"
   end
-  return parse_porcelain_z(out)
+  return parse_porcelain_z(out), nil
 end
 
 ---Non-blocking git status query for UI-driven Review refreshes on large repositories.
 ---@param root? string
----@param cb fun(entries: table[])
+---@param cb fun(entries: table[], err?: string|nil)
 function M.changed_files_async(root, cb)
   root = root or workspace.root()
-  git_system_async(root, { "status", "--porcelain=v1", "-z", "-uall" }, true, function(ok, out)
-    cb(ok and parse_porcelain_z(out) or {})
+  git_system_async(root, { "status", "--porcelain=v1", "-z", "-uall" }, true, function(ok, out, stderr)
+    if not ok then
+      local detail = vim.trim(tostring(stderr or ""))
+      cb({}, detail ~= "" and detail or "git status failed (not a git repository?)")
+      return
+    end
+    cb(parse_porcelain_z(out), nil)
   end)
 end
 
@@ -164,9 +141,10 @@ local function resolve_buffer_relpath(bufnr)
     return "[No Name]", false
   end
   local root = current_root or workspace.root()
-  local norm = full_path:gsub("\\", "/")
-  local prefix = root:gsub("\\", "/") .. "/"
-  if norm:sub(1, #prefix):lower() == prefix:lower() then
+  local norm = platform.normalize(full_path)
+  local norm_root = platform.normalize(root)
+  local prefix = norm_root:sub(-1) == "/" and norm_root or (norm_root .. "/")
+  if platform.path_key(norm):sub(1, #prefix) == platform.path_key(prefix) then
     return norm:sub(#prefix + 1), false
   end
   return vim.fn.fnamemodify(full_path, ":~:."), false
@@ -344,8 +322,13 @@ local function send_visual_with_prompt()
   })
 end
 
-local function has_buf_keymap(buf, mode, lhs)
+local function has_existing_keymap(buf, mode, lhs)
   for _, m in ipairs(vim.api.nvim_buf_get_keymap(buf, mode)) do
+    if m.lhs == lhs then
+      return true
+    end
+  end
+  for _, m in ipairs(vim.api.nvim_get_keymap(mode)) do
     if m.lhs == lhs then
       return true
     end
@@ -355,11 +338,11 @@ end
 
 local function wire_diff_keymaps(buf)
   local added = {}
-  if not has_buf_keymap(buf, "n", "]h") then
+  if not has_existing_keymap(buf, "n", "]h") then
     vim.keymap.set("n", "]h", "]c", { buffer = buf, remap = false, silent = true, desc = "Next diff hunk" })
     added.next_hunk = true
   end
-  if not has_buf_keymap(buf, "n", "[h") then
+  if not has_existing_keymap(buf, "n", "[h") then
     vim.keymap.set("n", "[h", "[c", { buffer = buf, remap = false, silent = true, desc = "Previous diff hunk" })
     added.prev_hunk = true
   end
@@ -453,10 +436,11 @@ local function open_entry(idx, opts)
   wire_diff_keymaps(head_buf)
 
   local abs_path = current_root .. "/" .. entry.path
+  if vim.fn.filereadable(abs_path) == 1 then
+    platform.open_file(abs_path, right_win)
+  end
   vim.api.nvim_win_call(right_win, function()
-    if vim.fn.filereadable(abs_path) == 1 then
-      vim.cmd.edit(vim.fn.fnameescape(abs_path))
-    else
+    if vim.fn.filereadable(abs_path) ~= 1 then
       local deleted_buf = vim.api.nvim_create_buf(false, true)
       vim.api.nvim_win_set_buf(right_win, deleted_buf)
       vim.bo[deleted_buf].buftype = "nofile"
@@ -487,6 +471,8 @@ local function open_entry(idx, opts)
   })
 end
 
+local show_all_entries = false
+
 local function render_file_list()
   if not (files_buf and vim.api.nvim_buf_is_valid(files_buf)) then
     return
@@ -495,9 +481,16 @@ local function render_file_list()
     " Changed Files (" .. tostring(#current_entries) .. ")",
     " ───────────────────────",
   }
-  for _, e in ipairs(current_entries) do
+  local max_render = 200
+  local shown = show_all_entries and #current_entries or math.min(#current_entries, max_render)
+  rendered_count = shown
+  for i = 1, shown do
+    local e = current_entries[i]
     local display = e.old_path and (e.old_path .. " -> " .. e.path) or e.path
     lines[#lines + 1] = (" [%2s] %s"):format(e.status, display)
+  end
+  if #current_entries > shown then
+    lines[#lines + 1] = (" ... and %d more (<CR> to show all)"):format(#current_entries - shown)
   end
   lines[#lines + 1] = ""
   lines[#lines + 1] = " <CR>/dbl-click open  R refresh"
@@ -506,6 +499,21 @@ local function render_file_list()
   vim.bo[files_buf].modifiable = true
   vim.api.nvim_buf_set_lines(files_buf, 0, -1, false, lines)
   vim.bo[files_buf].modifiable = false
+
+  local ns = vim.api.nvim_create_namespace("avim_review_files_hl")
+  vim.api.nvim_buf_clear_namespace(files_buf, ns, 0, -1)
+  vim.api.nvim_buf_add_highlight(files_buf, ns, "AVimTitle", 0, 0, -1)
+  vim.api.nvim_buf_add_highlight(files_buf, ns, "AVimBorder", 1, 0, -1)
+  for i = 1, shown do
+    local row = i + 1 -- 0-indexed line for entry i (lines[i + 2])
+    vim.api.nvim_buf_add_highlight(files_buf, ns, "AVimKey", row, 1, 5)
+    vim.api.nvim_buf_add_highlight(files_buf, ns, "AVimLabel", row, 6, -1)
+  end
+  if #current_entries > shown then
+    vim.api.nvim_buf_add_highlight(files_buf, ns, "AVimMuted", shown + 2, 0, -1)
+  end
+  vim.api.nvim_buf_add_highlight(files_buf, ns, "AVimMuted", #lines - 2, 0, -1)
+  vim.api.nvim_buf_add_highlight(files_buf, ns, "AVimMuted", #lines - 1, 0, -1)
 end
 
 local function resolve_entry(entry_or_path, root)
@@ -550,7 +558,11 @@ function M.stage_file(entry_or_path, root)
   local label = entry.old_path and (entry.old_path .. " -> " .. entry.path) or entry.path
   vim.notify("aVim review: staged " .. label, vim.log.levels.INFO)
   if review_tab and vim.api.nvim_tabpage_is_valid(review_tab) then
-    M.refresh(root)
+    if #vim.api.nvim_list_uis() > 0 then
+      M.refresh_async(root)
+    else
+      M.refresh(root)
+    end
   end
   return true
 end
@@ -561,10 +573,12 @@ end
 ---  - staged new (not in HEAD): git rm -f
 ---  - tracked (staged/unstaged): git restore --staged --worktree (fallback git reset + checkout)
 ---Verifies git status is clean for ALL affected paths before reporting success.
+---When `opts.force == true`, executes synchronously and returns the boolean result.
+---Otherwise opens an async confirmation picker, returns `false` immediately, and delivers the real result via `opts.on_done`.
 ---@param entry_or_path? string|table
 ---@param root? string
 ---@param opts? { force?: boolean, on_done?: fun(ok: boolean) }
----@return boolean
+---@return boolean ok_sync
 function M.revert_file(entry_or_path, root, opts)
   opts = opts or {}
   root = root or current_root or workspace.root()
@@ -588,11 +602,11 @@ function M.revert_file(entry_or_path, root, opts)
   end
 
   local function delete_loaded_buffer(abs_path)
-    local norm = abs_path:gsub("\\", "/")
+    local target_key = platform.path_key(abs_path)
     for _, b in ipairs(vim.api.nvim_list_bufs()) do
       if vim.api.nvim_buf_is_valid(b) then
-        local bname = vim.api.nvim_buf_get_name(b):gsub("\\", "/")
-        if bname ~= "" and bname:lower() == norm:lower() then
+        local bname = vim.api.nvim_buf_get_name(b)
+        if bname ~= "" and platform.path_key(bname) == target_key then
           pcall(vim.api.nvim_buf_delete, b, { force = true })
         end
       end
@@ -612,14 +626,22 @@ function M.revert_file(entry_or_path, root, opts)
         local ok_rm, _, rm_err = git_system(root, { "rm", "-f", "--", rel_path })
         if not ok_rm then
           git_system(root, { "reset", "HEAD", "--", rel_path })
-          local abs_new = root .. "/" .. rel_path
-          if vim.fn.filereadable(abs_new) == 1 then
-            vim.fn.delete(abs_new)
+          local abs_new = platform.normalize((root .. "/" .. rel_path):gsub("/+$", ""))
+          if platform.is_subpath(abs_new, root) then
+            if vim.fn.isdirectory(abs_new) == 1 then
+              vim.fn.delete(abs_new, "rf")
+            elseif vim.fn.filereadable(abs_new) == 1 then
+              vim.fn.delete(abs_new)
+            end
           end
-          err = rm_err
+          ok = vim.fn.filereadable(abs_new) == 0 and vim.fn.isdirectory(abs_new) == 0
+          err = ok and "" or rm_err
+        else
+          ok = true
         end
-        delete_loaded_buffer(root .. "/" .. rel_path)
-        ok = true
+        if ok then
+          delete_loaded_buffer(root .. "/" .. rel_path)
+        end
       end
       if ok then
         local ok_old, old_err = restore_from_head(old_path)
@@ -632,11 +654,17 @@ function M.revert_file(entry_or_path, root, opts)
       local xy = #st_out >= 2 and st_out:sub(1, 2) or ""
 
       if xy == "??" then
-        local abs = root .. "/" .. rel_path
-        ok = vim.fn.delete(abs) == 0
-        err = ok and "" or ("failed to delete untracked file: " .. abs)
-        if ok then
-          delete_loaded_buffer(abs)
+        local abs = platform.normalize((root .. "/" .. rel_path):gsub("/+$", ""))
+        if not platform.is_subpath(abs, root) then
+          ok = false
+          err = "refusing to delete path outside repository root: " .. abs
+        else
+          local is_dir = vim.fn.isdirectory(abs) == 1
+          ok = (is_dir and vim.fn.delete(abs, "rf") or vim.fn.delete(abs)) == 0
+          err = ok and "" or ("failed to delete untracked " .. (is_dir and "directory: " or "file: ") .. abs)
+          if ok then
+            delete_loaded_buffer(abs)
+          end
         end
       else
         local in_head = git_system(root, { "cat-file", "-e", "HEAD:" .. rel_path })
@@ -671,21 +699,190 @@ function M.revert_file(entry_or_path, root, opts)
 
     vim.notify("aVim review: reverted " .. label, vim.log.levels.INFO)
     if review_tab and vim.api.nvim_tabpage_is_valid(review_tab) then
-      M.refresh(root)
+      if #vim.api.nvim_list_uis() > 0 then
+        M.refresh_async(root)
+      else
+        M.refresh(root)
+      end
     end
     if opts.on_done then opts.on_done(true) end
     return true
+  end
+
+  local function has_modified_buffer(paths)
+    local keys = {}
+    for _, rel in ipairs(paths) do
+      if rel and rel ~= "" then
+        keys[platform.path_key(root .. "/" .. rel)] = true
+      end
+    end
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if vim.api.nvim_buf_is_valid(b) and vim.bo[b].modified then
+        local bname = vim.api.nvim_buf_get_name(b)
+        if bname ~= "" and keys[platform.path_key(bname)] then
+          return true
+        end
+      end
+    end
+    return false
   end
 
   if opts.force then
     return do_revert()
   end
 
-  vim.ui.select({ "Cancel", "Revert changes in " .. label }, {
-    prompt = "Confirm revert:",
+  local warn_unsaved = has_modified_buffer({ rel_path, old_path })
+  local confirm_label = warn_unsaved
+      and ("Revert changes in %s (DISCARDS unsaved buffer edits!)"):format(label)
+    or ("Revert changes in " .. label)
+
+  vim.ui.select({
+    { id = "cancel", label = "Cancel" },
+    { id = "confirm", label = confirm_label },
+  }, {
+    prompt = warn_unsaved and "Unsaved buffer edits detected — confirm revert:" or "Confirm revert:",
+    format_item = function(item) return item.label end,
   }, function(choice)
-    if choice and choice:sub(1, 6) == "Revert" then
+    if choice and choice.id == "confirm" then
       do_revert()
+    elseif opts.on_done then
+      opts.on_done(false)
+    end
+  end)
+  return false
+end
+
+local function resolve_hunk_target(opts)
+  opts = opts or {}
+  local root = opts.root or current_root or workspace.root()
+  if opts.path and opts.path ~= "" then
+    return root, opts.path, opts.lnum or 1, opts.bufnr
+  end
+
+  local bufnr = opts.bufnr or vim.api.nvim_get_current_buf()
+  local lnum = opts.lnum
+  if not lnum then
+    if bufnr == vim.api.nvim_get_current_buf() then
+      lnum = vim.api.nvim_win_get_cursor(0)[1]
+    else
+      lnum = 1
+    end
+  end
+
+  -- When invoked from the HEAD scratch pane, fall back to the right working-tree pane if open
+  if vim.b[bufnr].avim_review_head and right_win and vim.api.nvim_win_is_valid(right_win) then
+    bufnr = vim.api.nvim_win_get_buf(right_win)
+    if not opts.lnum then
+      lnum = vim.api.nvim_win_get_cursor(right_win)[1]
+    end
+  end
+
+  if vim.bo[bufnr].buftype ~= "" then
+    return nil, nil, nil, nil, "move cursor into a working-tree file buffer to run hunk actions"
+  end
+  if vim.bo[bufnr].modified then
+    return nil, nil, nil, nil, "save the buffer (:w) before running hunk operations"
+  end
+
+  local rel_path = resolve_buffer_relpath(bufnr)
+  if not rel_path or rel_path == "[No Name]" then
+    return nil, nil, nil, nil, "current buffer has no file path"
+  end
+  return root, rel_path, lnum, bufnr, nil
+end
+
+local function refresh_after_hunk(root, bufnr, reload_buf)
+  if reload_buf and bufnr and vim.api.nvim_buf_is_valid(bufnr) and not vim.bo[bufnr].modified then
+    pcall(vim.api.nvim_buf_call, bufnr, function()
+      pcall(vim.cmd, "edit!")
+    end)
+  end
+  if review_tab and vim.api.nvim_tabpage_is_valid(review_tab) then
+    if #vim.api.nvim_list_uis() > 0 then
+      M.refresh_async(root)
+    else
+      M.refresh(root)
+    end
+  end
+end
+
+---Stage only the unstaged diff hunk at the cursor (or specified file/line).
+---@param opts? { root?: string, path?: string, lnum?: integer, bufnr?: integer }
+---@return boolean
+function M.stage_hunk(opts)
+  local root, rel_path, lnum, bufnr, err = resolve_hunk_target(opts)
+  if not root then
+    vim.notify("aVim review: " .. tostring(err), vim.log.levels.WARN)
+    return false
+  end
+  local ok, herr = hunk.stage_hunk(root, rel_path, lnum)
+  if not ok then
+    vim.notify("aVim review: stage hunk failed — " .. tostring(herr), vim.log.levels.WARN)
+    return false
+  end
+  vim.notify(("aVim review: staged hunk at %s:L%d"):format(rel_path, lnum), vim.log.levels.INFO)
+  refresh_after_hunk(root, bufnr, false)
+  return true
+end
+
+---Unstage only the staged diff hunk at the cursor (or specified file/line).
+---@param opts? { root?: string, path?: string, lnum?: integer, bufnr?: integer }
+---@return boolean
+function M.unstage_hunk(opts)
+  local root, rel_path, lnum, bufnr, err = resolve_hunk_target(opts)
+  if not root then
+    vim.notify("aVim review: " .. tostring(err), vim.log.levels.WARN)
+    return false
+  end
+  local ok, herr = hunk.unstage_hunk(root, rel_path, lnum)
+  if not ok then
+    vim.notify("aVim review: unstage hunk failed — " .. tostring(herr), vim.log.levels.WARN)
+    return false
+  end
+  vim.notify(("aVim review: unstaged hunk at %s:L%d"):format(rel_path, lnum), vim.log.levels.INFO)
+  refresh_after_hunk(root, bufnr, false)
+  return true
+end
+
+---Revert (reject) only the diff hunk at the cursor (or specified file/line).
+---Prompts for confirmation unless `opts.force == true`.
+---@param opts? { root?: string, path?: string, lnum?: integer, bufnr?: integer, force?: boolean, on_done?: fun(ok: boolean) }
+---@return boolean
+function M.revert_hunk(opts)
+  opts = opts or {}
+  local root, rel_path, lnum, bufnr, err = resolve_hunk_target(opts)
+  if not root then
+    vim.notify("aVim review: " .. tostring(err), vim.log.levels.WARN)
+    if opts.on_done then opts.on_done(false) end
+    return false
+  end
+
+  local function execute()
+    local ok, herr = hunk.revert_hunk(root, rel_path, lnum)
+    if not ok then
+      vim.notify("aVim review: revert hunk failed — " .. tostring(herr), vim.log.levels.WARN)
+      if opts.on_done then opts.on_done(false) end
+      return false
+    end
+    vim.notify(("aVim review: reverted hunk at %s:L%d"):format(rel_path, lnum), vim.log.levels.INFO)
+    refresh_after_hunk(root, bufnr, true)
+    if opts.on_done then opts.on_done(true) end
+    return true
+  end
+
+  if opts.force then
+    return execute()
+  end
+
+  vim.ui.select({
+    { id = "cancel", label = "Cancel" },
+    { id = "confirm", label = ("Revert hunk at %s:L%d"):format(rel_path, lnum) },
+  }, {
+    prompt = "Confirm hunk revert:",
+    format_item = function(item) return item.label end,
+  }, function(choice)
+    if choice and choice.id == "confirm" then
+      execute()
     elseif opts.on_done then
       opts.on_done(false)
     end
@@ -697,7 +894,12 @@ end
 ---@param force_root? string
 function M.refresh(force_root)
   current_root = force_root or current_root or workspace.root()
-  current_entries = M.changed_files(current_root)
+  local entries, git_err = M.changed_files(current_root)
+  if git_err then
+    vim.notify("aVim review: git status failed — " .. git_err, vim.log.levels.WARN)
+    return
+  end
+  current_entries = entries
   render_file_list()
   if #current_entries == 0 then
     clear_diff_panes()
@@ -714,8 +916,18 @@ end
 function M.refresh_async(force_root, on_done)
   local target_root = force_root or current_root or workspace.root()
   current_root = target_root
-  M.changed_files_async(target_root, function(entries)
-    if not (review_tab and vim.api.nvim_tabpage_is_valid(review_tab)) or current_root ~= target_root then
+  refresh_seq = refresh_seq + 1
+  local seq = refresh_seq
+  M.changed_files_async(target_root, function(entries, git_err)
+    if seq ~= refresh_seq
+      or not (review_tab and vim.api.nvim_tabpage_is_valid(review_tab))
+      or current_root ~= target_root
+    then
+      if on_done then on_done(entries) end
+      return
+    end
+    if git_err then
+      vim.notify("aVim review: git status failed — " .. git_err, vim.log.levels.WARN)
       if on_done then on_done(entries) end
       return
     end
@@ -736,9 +948,13 @@ function M.close()
   unwire_all_diff_keymaps()
   clear_autoread_augroups()
   if review_tab and vim.api.nvim_tabpage_is_valid(review_tab) then
+    local prev_tab = vim.api.nvim_get_current_tabpage()
     if #vim.api.nvim_list_tabpages() > 1 then
       vim.api.nvim_set_current_tabpage(review_tab)
       vim.cmd("tabclose")
+      if prev_tab ~= review_tab and vim.api.nvim_tabpage_is_valid(prev_tab) then
+        vim.api.nvim_set_current_tabpage(prev_tab)
+      end
     else
       vim.api.nvim_set_current_tabpage(review_tab)
       pcall(vim.cmd, "diffoff!")
@@ -761,15 +977,14 @@ function M.close()
   right_win = nil
   current_root = nil
   current_entries = {}
+  rendered_count = 0
+  show_all_entries = false
   current_index = nil
+  open_seq = open_seq + 1
+  refresh_seq = refresh_seq + 1
 end
 
----Open the native side-by-side Git Diff Review tab.
----@param root? string
----@return boolean
-function M.open(root)
-  local target_root = root or workspace.root()
-  local entries = M.changed_files(target_root)
+local function open_with_entries(target_root, entries)
   if #entries == 0 then
     if review_tab and vim.api.nvim_tabpage_is_valid(review_tab) then
       M.close()
@@ -783,7 +998,9 @@ function M.open(root)
 
   if review_tab and vim.api.nvim_tabpage_is_valid(review_tab) then
     vim.api.nvim_set_current_tabpage(review_tab)
-    M.refresh(current_root)
+    render_file_list()
+    local idx = (current_index and current_index <= #current_entries) and current_index or 1
+    open_entry(idx, { async = true })
     return true
   end
 
@@ -795,7 +1012,8 @@ function M.open(root)
   right_win = vim.api.nvim_get_current_win()
 
   vim.api.nvim_set_current_win(left_win)
-  vim.cmd("topleft 30vsplit")
+  local sidebar_w = math.max(24, math.min(36, math.floor(vim.o.columns * 0.22)))
+  vim.cmd("topleft " .. tostring(sidebar_w) .. "vsplit")
   files_win = vim.api.nvim_get_current_win()
 
   files_buf = vim.api.nvim_create_buf(false, true)
@@ -813,10 +1031,24 @@ function M.open(root)
 
   render_file_list()
 
-  local function open_sidebar_row(focus_right)
+  local function sidebar_entry_at_cursor()
     local lnum = vim.api.nvim_win_get_cursor(0)[1]
     local idx = lnum - 2
-    if idx >= 1 and idx <= #current_entries then
+    if idx >= 1 and idx <= rendered_count and idx <= #current_entries then
+      return idx, current_entries[idx]
+    end
+    return nil, nil
+  end
+
+  local function open_sidebar_row(focus_right)
+    local lnum = vim.api.nvim_win_get_cursor(0)[1]
+    if #current_entries > rendered_count and lnum == rendered_count + 3 then
+      show_all_entries = true
+      render_file_list()
+      return
+    end
+    local idx = sidebar_entry_at_cursor()
+    if idx then
       open_entry(idx, { async = true })
       if focus_right and right_win and vim.api.nvim_win_is_valid(right_win) then
         vim.api.nvim_set_current_win(right_win)
@@ -830,16 +1062,14 @@ function M.open(root)
   vim.keymap.set("n", "o", function() open_sidebar_row(false) end, bopts)
 
   vim.keymap.set("n", "s", function()
-    local lnum = vim.api.nvim_win_get_cursor(0)[1]
-    local entry = current_entries[lnum - 2]
+    local _, entry = sidebar_entry_at_cursor()
     if entry then
       M.stage_file(entry, current_root)
     end
   end, bopts)
 
   vim.keymap.set("n", "X", function()
-    local lnum = vim.api.nvim_win_get_cursor(0)[1]
-    local entry = current_entries[lnum - 2]
+    local _, entry = sidebar_entry_at_cursor()
     if entry then
       M.revert_file(entry, current_root)
     end
@@ -855,18 +1085,58 @@ function M.open(root)
   vim.keymap.set("n", "q", M.close, bopts)
 
   pcall(vim.api.nvim_win_set_cursor, files_win, { 3, 1 })
-  open_entry(1)
+  open_entry(1, { async = true })
   vim.api.nvim_set_current_win(right_win)
   return true
 end
 
+---Open the native side-by-side Git Diff Review tab (synchronous API).
+---@param root? string
+---@return boolean
+function M.open(root)
+  local target_root = root or workspace.root()
+  local entries, git_err = M.changed_files(target_root)
+  if git_err then
+    vim.notify("aVim review: cannot open diff — " .. git_err, vim.log.levels.WARN)
+    return false
+  end
+  return open_with_entries(target_root, entries)
+end
+
+---Non-blocking Review open for interactive UI triggers on large repositories.
+---@param root? string
+---@param on_done? fun(opened: boolean)
+function M.open_async(root, on_done)
+  local target_root = root or workspace.root()
+  M.changed_files_async(target_root, function(entries, git_err)
+    if git_err then
+      vim.notify("aVim review: cannot open diff — " .. git_err, vim.log.levels.WARN)
+      if on_done then on_done(false) end
+      return
+    end
+    local opened = open_with_entries(target_root, entries)
+    if on_done then
+      on_done(opened)
+    end
+  end)
+end
+
 function M.setup()
   vim.api.nvim_create_user_command("AVimReview", function()
-    M.open()
+    if #vim.api.nvim_list_uis() > 0 then
+      M.open_async()
+    else
+      M.open()
+    end
   end, { desc = "Open side-by-side Git Diff Review workbench" })
 
   vim.api.nvim_create_user_command("AVimReviewRefresh", function(cmd_opts)
-    M.refresh(cmd_opts.bang and workspace.root() or nil)
+    local target = cmd_opts.bang and workspace.root() or nil
+    if #vim.api.nvim_list_uis() > 0 then
+      M.refresh_async(target)
+    else
+      M.refresh(target)
+    end
   end, { bang = true, desc = "Refresh Git Diff Review workbench (! = re-anchor to current workspace root)" })
 
   vim.api.nvim_create_user_command("AVimReviewClose", function()
@@ -881,6 +1151,18 @@ function M.setup()
     M.revert_file(nil, nil, { force = cmd_opts.bang })
   end, { bang = true, desc = "Revert changes in current reviewed file (! = skip confirmation)" })
 
+  vim.api.nvim_create_user_command("AVimReviewStageHunk", function()
+    M.stage_hunk()
+  end, { desc = "Stage the diff hunk under the cursor" })
+
+  vim.api.nvim_create_user_command("AVimReviewUnstageHunk", function()
+    M.unstage_hunk()
+  end, { desc = "Unstage the diff hunk under the cursor" })
+
+  vim.api.nvim_create_user_command("AVimReviewRevertHunk", function(cmd_opts)
+    M.revert_hunk({ force = cmd_opts.bang })
+  end, { bang = true, desc = "Revert the diff hunk under the cursor (! = skip confirmation)" })
+
   vim.api.nvim_create_user_command("AVimReviewComment", function(cmd_opts)
     local has_range = cmd_opts.range > 0
     local submit = cmd_opts.bang and true or nil
@@ -893,11 +1175,14 @@ function M.setup()
     })
   end, { range = true, bang = true, nargs = "?", desc = "Send selection with file/line and review comment to Agent" })
 
-  vim.keymap.set("n", "<leader>gr", "<cmd>AVimReview<cr>", { desc = "Review: open Git Diff workbench" })
-  vim.keymap.set("n", "<leader>ac", function()
+  keymaps.map_default("n", "<leader>gr", "<cmd>AVimReview<cr>", { desc = "Review: open Git Diff workbench" })
+  keymaps.map_default("n", "<leader>gs", "<cmd>AVimReviewStageHunk<cr>", { desc = "Review: stage hunk at cursor" })
+  keymaps.map_default("n", "<leader>gu", "<cmd>AVimReviewUnstageHunk<cr>", { desc = "Review: unstage hunk at cursor" })
+  keymaps.map_default("n", "<leader>gx", "<cmd>AVimReviewRevertHunk<cr>", { desc = "Review: revert hunk at cursor" })
+  keymaps.map_default("n", "<leader>ac", function()
     M.send_selection({ ask_comment = true })
   end, { desc = "Review: send line + comment to Agent" })
-  vim.keymap.set("x", "<leader>ac", send_visual_with_prompt, { desc = "Review: send selection + comment to Agent" })
+  keymaps.map_default("x", "<leader>ac", send_visual_with_prompt, { desc = "Review: send selection + comment to Agent" })
 
   local group = vim.api.nvim_create_augroup("avim_review_dir", { clear = true })
   vim.api.nvim_create_autocmd("DirChanged", {

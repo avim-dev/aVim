@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="112 224 800 576" width="800" height="576" fill="none">
+  <defs>
+    <linearGradient id="avim-left" x1="560" y1="286" x2="210" y2="737" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5CF086"/>
+      <stop offset="48%" stop-color="#34D17F"/>
+      <stop offset="100%" stop-color="#0AB37A"/>
+    </linearGradient>
+    <linearGradient id="avim-right" x1="565" y1="335" x2="765" y2="629" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#087B8F"/>
+      <stop offset="52%" stop-color="#089BB1"/>
+      <stop offset="100%" stop-color="#06B4CF"/>
+    </linearGradient>
+    <linearGradient id="avim-fold" x1="575" y1="320" x2="544" y2="500" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#034857" stop-opacity="0.90"/>
+      <stop offset="60%" stop-color="#06687A" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#088EA3" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="avim-cursor" x1="664" y1="709" x2="858" y2="709" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2AD883"/>
+      <stop offset="52%" stop-color="#0EC5AC"/>
+      <stop offset="100%" stop-color="#06B0CC"/>
+    </linearGradient>
+    <filter id="avim-cursor-glow" x="636" y="653" width="250" height="112" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <clipPath id="avim-right-clip">
+      <path d="M 556 286 C 584 286 596 300 608 320 L 782 594 C 794 614 785 629 764 629 L 656 629 C 626 629 610 605 594 579 L 498 427 L 556 286 Z"/>
+    </clipPath>
+    <style>
+      @keyframes avim-prompt-blink {
+        0%, 42%   { opacity: 1; }
+        56%, 78%  { opacity: 0.16; }
+        92%, 100% { opacity: 1; }
+      }
+      @keyframes avim-prompt-glow {
+        0%, 42%   { opacity: 0.34; }
+        56%, 78%  { opacity: 0.04; }
+        92%, 100% { opacity: 0.34; }
+      }
+      .avim-cursor-bar {
+        animation: avim-prompt-blink 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      .avim-cursor-halo {
+        animation: avim-prompt-glow 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .avim-cursor-bar  { animation: none; opacity: 1; }
+        .avim-cursor-halo { animation: none; opacity: 0.24; }
+      }
+    </style>
+  </defs>
+
+  <!-- Right folded ribbon leg (underneath) -->
+  <path
+    d="M 556 286 C 584 286 596 300 608 320 L 782 594 C 794 614 785 629 764 629 L 656 629 C 626 629 610 605 594 579 L 498 427 L 556 286 Z"
+    fill="url(#avim-right)"
+  />
+
+  <!-- Soft curved fold shadow on the right leg -->
+  <path
+    d="M 556 286 L 606 318 C 566 370 550 432 544 504 L 494 426 L 556 286 Z"
+    fill="url(#avim-fold)"
+    clip-path="url(#avim-right-clip)"
+  />
+
+  <!-- Left ribbon leg (on top) -->
+  <path
+    d="M 462 286 L 558 286 C 584 286 600 302 608 320 C 596 308 586 322 574 342 L 361 690 C 342 720 326 737 294 737 L 188 737 C 163 737 158 721 174 695 L 401 338 C 420 307 434 286 462 286 Z"
+    fill="url(#avim-left)"
+  />
+
+  <!-- Breathing / blinking terminal prompt cursor (visible on both light and dark backgrounds) -->
+  <rect
+    class="avim-cursor-halo"
+    x="664"
+    y="681"
+    width="194"
+    height="56"
+    rx="28"
+    fill="url(#avim-cursor)"
+    filter="url(#avim-cursor-glow)"
+  />
+  <rect
+    class="avim-cursor-bar"
+    x="664"
+    y="681"
+    width="194"
+    height="56"
+    rx="28"
+    fill="url(#avim-cursor)"
+  />
+</svg>

@@ -13,5 +13,6 @@ Thumbs.db
 *.md
 !README.md
 !README.zh-CN.md
+!avim-setup.md
 !skills/*/SKILL.md
 !docs/**/*.md

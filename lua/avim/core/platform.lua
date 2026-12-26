@@ -21,6 +21,28 @@ function M.normalize(path)
   return (norm:gsub("/+$", ""))
 end
 
+---Canonical comparison key for a path (case-insensitive on Windows, case-sensitive on POSIX).
+---@param path string
+---@return string
+function M.path_key(path)
+  local norm = M.normalize(path)
+  return M.is_windows and norm:lower() or norm
+end
+
+---Check whether `child` equals `root` or lies strictly inside `root` (handles `/` and Windows drive roots like `C:/`).
+---@param child string
+---@param root string
+---@return boolean
+function M.is_subpath(child, root)
+  local c = M.path_key(child)
+  local r = M.path_key(root)
+  if c == r then
+    return true
+  end
+  local prefix = r:sub(-1) == "/" and r or (r .. "/")
+  return c:sub(1, #prefix) == prefix
+end
+
 ---Resolve the absolute root directory of this aVim configuration repository.
 ---@return string
 function M.config_root()
@@ -116,9 +138,21 @@ local function build_path_index()
             break
           end
           if typ == "file" or typ == "link" or typ == nil then
+            local full = M.normalize(clean .. "/" .. name)
             local key = M.is_windows and name:lower() or name
-            if not path_index[key] then
-              path_index[key] = clean .. (M.is_windows and "\\" or "/") .. name
+            local is_vscode_copilot_shim = M.is_windows
+              and key:match("^copilot") ~= nil
+              and full:lower():find("copilot%-shim/", 1, false) ~= nil
+            if not is_vscode_copilot_shim and not path_index[key] then
+              if M.is_windows then
+                path_index[key] = full
+              else
+                -- On POSIX, verify regular file (following symlinks) has at least one execute bit (0111 = 0x49)
+                local st = uv.fs_stat(full)
+                if st and st.type == "file" and st.mode and bit.band(st.mode, 0x49) ~= 0 then
+                  path_index[key] = full
+                end
+              end
             end
           end
         end
@@ -129,8 +163,8 @@ local function build_path_index()
 end
 
 ---Check whether an executable exists on PATH (O(1) cached lookup).
----On Windows, prioritizes executable extensions (.exe/.cmd/.bat/.com/.ps1) over extensionless
----POSIX shims (such as `nodejs\npm`) which CreateProcess cannot execute.
+---On Windows, prioritizes directly spawnable extensions (.exe/.cmd/.bat/.com) and skips
+---extensionless POSIX shims (such as `nodejs\npm`) which CreateProcess cannot execute.
 ---@param cmd string
 ---@return string|nil
 function M.resolve_executable(cmd)
@@ -141,7 +175,7 @@ function M.resolve_executable(cmd)
   if cmd:find("[/\\]") then
     if M.is_windows then
       local lower = cmd:lower()
-      local win_exts = { ".exe", ".cmd", ".bat", ".com", ".ps1" }
+      local win_exts = { ".exe", ".cmd", ".bat", ".com" }
       local has_win_ext = false
       for _, ext in ipairs(win_exts) do
         if lower:sub(-#ext) == ext then
@@ -151,20 +185,20 @@ function M.resolve_executable(cmd)
       end
       if not has_win_ext then
         for _, ext in ipairs(win_exts) do
-          if vim.fn.filereadable(cmd .. ext) == 1 then
-            return cmd .. ext
+          if vim.fn.executable(cmd .. ext) == 1 then
+            return M.normalize(cmd .. ext)
           end
         end
       end
     end
-    return vim.fn.executable(cmd) == 1 and vim.fn.exepath(cmd) or nil
+    return vim.fn.executable(cmd) == 1 and M.normalize(vim.fn.exepath(cmd)) or nil
   end
 
   local idx = build_path_index()
   local key = M.is_windows and cmd:lower() or cmd
 
   if M.is_windows then
-    local win_exts = { ".exe", ".cmd", ".bat", ".com", ".ps1" }
+    local win_exts = { ".exe", ".cmd", ".bat", ".com" }
     local has_win_ext = false
     for _, ext in ipairs(win_exts) do
       if key:sub(-#ext) == ext then
@@ -172,18 +206,16 @@ function M.resolve_executable(cmd)
         break
       end
     end
-    -- Always prefer real Windows executable extensions over extensionless POSIX shims (e.g. npm vs npm.cmd)
+    -- Always prefer real Windows executable extensions; never return an unspawnable extensionless POSIX shim
     if not has_win_ext then
       for _, ext in ipairs(win_exts) do
         if idx[key .. ext] then
           return idx[key .. ext]
         end
       end
+      return nil
     end
-    if idx[key] then
-      return idx[key]
-    end
-    return nil
+    return idx[key]
   end
 
   return idx[key]
@@ -194,6 +226,69 @@ end
 ---@return string
 function M.expand_home(path)
   return M.normalize(vim.fn.expand(path))
+end
+
+---Open a file safely in `win` (default current window), reusing an already-open buffer for that path
+---instead of calling `:edit` again (avoids E37 or silent confirm-save on unsaved buffers).
+---@param path string
+---@param win? integer
+---@return integer bufnr
+function M.open_file(path, win)
+  local abs = M.normalize(vim.fn.fnamemodify(path, ":p"))
+  local target_key = M.path_key(abs)
+  local target_win = (win and vim.api.nvim_win_is_valid(win)) and win or vim.api.nvim_get_current_win()
+
+  local existing = nil
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) then
+      local bname = vim.api.nvim_buf_get_name(b)
+      if bname ~= "" and M.path_key(bname) == target_key then
+        existing = b
+        break
+      end
+    end
+  end
+
+  if existing then
+    if not vim.api.nvim_buf_is_loaded(existing) and vim.fn.filereadable(abs) == 1 then
+      pcall(vim.fn.bufload, existing)
+    end
+    if vim.api.nvim_win_get_buf(target_win) ~= existing then
+      local ok_set = pcall(vim.api.nvim_win_set_buf, target_win, existing)
+      if not ok_set then
+        vim.cmd("split")
+        pcall(vim.api.nvim_win_set_buf, vim.api.nvim_get_current_win(), existing)
+      end
+    end
+    return existing
+  end
+
+  vim.api.nvim_win_call(target_win, function()
+    vim.cmd.edit(vim.fn.fnameescape(abs))
+  end)
+  return vim.api.nvim_win_get_buf(target_win)
+end
+
+---Atomically write `lines` (string[] or single string) to `target` via sibling temp file + rename.
+---Verifies `vim.fn.writefile` returns 0 so disk/permission errors are never silently ignored.
+---@param target string
+---@param lines string|string[]
+---@return boolean ok
+function M.write_file_atomic(target, lines)
+  local payload = type(lines) == "table" and lines or { tostring(lines) }
+  local uv = vim.uv or vim.loop
+  local tmp = target .. ".tmp-" .. tostring(uv.hrtime()) .. "-" .. tostring(vim.fn.getpid())
+  local ok_w, wres = pcall(vim.fn.writefile, payload, tmp)
+  if not ok_w or wres ~= 0 then
+    pcall(vim.fn.delete, tmp)
+    return false
+  end
+  if uv.fs_rename(tmp, target) then
+    return true
+  end
+  pcall(vim.fn.delete, tmp)
+  local ok_fb, fb_res = pcall(vim.fn.writefile, payload, target)
+  return ok_fb and fb_res == 0
 end
 
 return M

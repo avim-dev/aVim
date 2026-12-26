@@ -1,8 +1,11 @@
 local agent = require("avim.agent")
+local keymaps = require("avim.core.keymaps")
 local platform = require("avim.core.platform")
 local workspace = require("avim.workspace")
 
 local M = {}
+
+local lsp_enabled_flag = true
 
 local SEVERITY_LABELS = {
   [vim.diagnostic.severity.ERROR] = "ERROR",
@@ -20,6 +23,13 @@ local BUILTIN_LSP_SERVERS = {
     cmd = { "lua-language-server" },
     filetypes = { "lua" },
     root_markers = { ".luarc.json", ".luarc.jsonc", ".stylua.toml", ".git" },
+    settings = {
+      Lua = {
+        runtime = { version = "LuaJIT" },
+        diagnostics = { globals = { "vim" } },
+        telemetry = { enable = false },
+      },
+    },
   },
   basedpyright = {
     cmd = { "basedpyright-langserver", "--stdio" },
@@ -138,6 +148,7 @@ local function setup_builtin_lsp(lsp_opts)
       cmd = resolved_cmd,
       filetypes = spec.filetypes,
       root_markers = spec.root_markers,
+      settings = spec.settings,
     })
     vim.lsp.config(name, merged)
 
@@ -181,9 +192,10 @@ function M.format_diagnostics(bufnr, opts)
   local root = workspace.root()
   local rel_path = full_path ~= "" and full_path or "[No Name]"
   if full_path ~= "" then
-    local norm = full_path:gsub("\\", "/")
-    local prefix = root:gsub("\\", "/") .. "/"
-    if norm:sub(1, #prefix):lower() == prefix:lower() then
+    local norm = platform.normalize(full_path)
+    local norm_root = platform.normalize(root)
+    local prefix = norm_root:sub(-1) == "/" and norm_root or (norm_root .. "/")
+    if platform.path_key(norm):sub(1, #prefix) == platform.path_key(prefix) then
       rel_path = norm:sub(#prefix + 1)
     else
       rel_path = vim.fn.fnamemodify(full_path, ":~:.")
@@ -235,18 +247,29 @@ end
 ---@param opts? { lsp?: boolean|table, diagnostic?: table }
 function M.setup(opts)
   opts = opts or {}
+  lsp_enabled_flag = opts.lsp ~= false
 
-  -- Fill ONLY unset (nil) diagnostic fields — never overwrite explicit user `false` values!
+  -- Apply aVim diagnostic defaults on stock Neovim 0.13 (which defaults to virtual_text=false,
+  -- severity_sort=false, float=true), while honoring explicit opts.diagnostic overrides (including `false`)
+  -- and any non-default customization already set prior to setup().
   local cur_diag = vim.diagnostic.config() or {}
-  local merged_diag = vim.deepcopy(opts.diagnostic or {})
-  if merged_diag.virtual_text == nil and cur_diag.virtual_text == nil then
-    merged_diag.virtual_text = { spacing = 2, prefix = "●" }
+  local user_diag = type(opts.diagnostic) == "table" and opts.diagnostic or {}
+  local merged_diag = vim.deepcopy(user_diag)
+
+  if merged_diag.virtual_text == nil then
+    if cur_diag.virtual_text == nil or cur_diag.virtual_text == false then
+      merged_diag.virtual_text = { spacing = 2, prefix = "●" }
+    end
   end
-  if merged_diag.severity_sort == nil and cur_diag.severity_sort == nil then
-    merged_diag.severity_sort = true
+  if merged_diag.severity_sort == nil then
+    if cur_diag.severity_sort == nil or cur_diag.severity_sort == false then
+      merged_diag.severity_sort = true
+    end
   end
-  if merged_diag.float == nil and cur_diag.float == nil then
-    merged_diag.float = { border = "rounded", source = "if_many" }
+  if merged_diag.float == nil then
+    if cur_diag.float == nil or cur_diag.float == true then
+      merged_diag.float = { border = "rounded", source = "if_many" }
+    end
   end
   if next(merged_diag) ~= nil then
     vim.diagnostic.config(merged_diag)
@@ -284,30 +307,30 @@ function M.setup(opts)
     desc = "Wire minimal read-only LSP navigation without clobbering user buffer maps",
   })
 
-  if not has_global_keymap("n", "]d") then
-    vim.keymap.set("n", "]d", function()
-      vim.diagnostic.jump({ count = 1 })
-    end, { desc = "Next diagnostic" })
-  end
-  if not has_global_keymap("n", "[d") then
-    vim.keymap.set("n", "[d", function()
-      vim.diagnostic.jump({ count = -1 })
-    end, { desc = "Previous diagnostic" })
-  end
-  if not has_global_keymap("n", "<leader>d") then
-    vim.keymap.set("n", "<leader>d", vim.diagnostic.open_float, { desc = "Show line diagnostics" })
-  end
+  keymaps.map_default("n", "]d", function()
+    vim.diagnostic.jump({ count = 1 })
+  end, { desc = "Next diagnostic" })
+  keymaps.map_default("n", "[d", function()
+    vim.diagnostic.jump({ count = -1 })
+  end, { desc = "Previous diagnostic" })
+  keymaps.map_default("n", "<leader>dd", vim.diagnostic.open_float, { desc = "Diagnostics: show line float" })
 
-  vim.keymap.set("n", "<leader>ad", function()
+  keymaps.map_default("n", "<leader>ad", function()
     M.send_to_agent({ all = false, submit = true })
   end, { desc = "Agent: send line diagnostics" })
-  vim.keymap.set("n", "<leader>aD", function()
+  keymaps.map_default("n", "<leader>aD", function()
     M.send_to_agent({ all = true, submit = true })
   end, { desc = "Agent: send all buffer diagnostics" })
 
   vim.api.nvim_create_user_command("AVimSendDiagnostics", function(cmd_opts)
     M.send_to_agent({ all = cmd_opts.bang, submit = true })
   end, { bang = true, desc = "Send line diagnostics (! = whole buffer) to active Agent" })
+end
+
+---Return whether built-in read-only LSP setup is enabled (false when configured with `{ lsp = false }`).
+---@return boolean
+function M.is_lsp_enabled()
+  return lsp_enabled_flag
 end
 
 return M
