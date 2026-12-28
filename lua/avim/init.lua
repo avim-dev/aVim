@@ -6,6 +6,7 @@ M.VERSION = "0.2.0"
 
 local initialized = false
 local enabled_modules = {}
+local enabled_extras = {}
 
 M.user_load_error = nil
 M.module_errors = {}
@@ -15,7 +16,7 @@ local MODULE_SPECS = {
   { name = "updater", mod = "avim.core.updater" },
   { name = "workspace", mod = "avim.workspace" },
   { name = "picker", mod = "avim.picker" },
-  { name = "plan", mod = "avim.plan" },
+  { name = "spec", mod = "avim.spec" },
   { name = "review", mod = "avim.review" },
   { name = "diagnostics", mod = "avim.review.diagnostics" },
   { name = "test", mod = "avim.test" },
@@ -56,10 +57,18 @@ function M.is_enabled(name)
   return enabled_modules[name] == true
 end
 
+---Query whether an opt-in Extra (`extras.<name>`) is enabled in this aVim session.
+---@param name string
+---@return boolean
+function M.is_extra_enabled(name)
+  return enabled_extras[name] == true
+end
+
 ---Reset setup guard (for tests).
 function M._reset_for_test()
   initialized = false
   enabled_modules = {}
+  enabled_extras = {}
   M.user_load_error = nil
   M.module_errors = {}
   if not package.loaded["lazy"] and package.loaded["avim.core.lazy"] then
@@ -128,9 +137,17 @@ function M.setup(opts)
     ["agent-powers"] = ap_opts,
     ["plugin-creator"] = pc_opts,
     ["agent-buffer"] = get_core_plugin_opts("agent-buffer"),
+    ["loong"] = get_core_plugin_opts("loong"),
     ["mini.pick"] = get_core_plugin_opts("mini.pick"),
     ["gitsigns"] = get_core_plugin_opts("gitsigns"),
   }
+
+  enabled_extras = {}
+  for ename, eon in pairs(user_extras) do
+    if eon == true then
+      enabled_extras[tostring(ename)] = true
+    end
+  end
 
   local function run_core(name, fn)
     local ok_core, err_core = pcall(fn)
@@ -140,8 +157,26 @@ function M.setup(opts)
     end
   end
 
+  local known_modules = { gitsigns = true, plugin_creator = true }
+  for _, spec in ipairs(MODULE_SPECS) do
+    known_modules[spec.name] = true
+  end
+  local unknown_mods = {}
+  for mname in pairs(user_modules) do
+    if not known_modules[mname] then
+      unknown_mods[#unknown_mods + 1] = tostring(mname)
+    end
+  end
+  if #unknown_mods > 0 then
+    table.sort(unknown_mods)
+    vim.notify(
+      "aVim: unknown modules key(s) in lua/user/config.lua (ignored): " .. table.concat(unknown_mods, ", "),
+      vim.log.levels.WARN
+    )
+  end
+
   local disabled_plugins = {}
-  for _, pname in ipairs({ "picker", "gitsigns", "plugin_creator" }) do
+  for _, pname in ipairs({ "picker", "gitsigns", "plugin_creator", "theme" }) do
     local pcfg = user_modules[pname]
     if pcfg == false or (type(pcfg) == "table" and pcfg.enabled == false) then
       disabled_plugins[pname] = true

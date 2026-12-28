@@ -2,10 +2,9 @@
 -- Strictly read-only: checks package.loaded and avim.is_enabled() without side-effect require() calls.
 
 local platform = require("avim.core.platform")
+local project = require("avim.core.project")
 
 local M = {}
-
-local DEFAULT_CLI_AGENTS = { "claude", "codex", "opencode", "pi", "copilot", "agy" }
 
 local function module_path_map(avim)
   local map = {}
@@ -130,28 +129,42 @@ function M.check()
   end
 
   health.start("CLI Agents")
-  local agent_mod = package.loaded["avim.agent"]
-  local cli_list = (agent_mod and type(agent_mod.BUILTIN_PROFILES) == "table") and agent_mod.BUILTIN_PROFILES or DEFAULT_CLI_AGENTS
-  local found_any = false
-  for _, name in ipairs(cli_list) do
-    local exe = platform.resolve_executable(name)
-    if exe then
-      found_any = true
-      health.ok(name .. ": " .. exe)
-    else
-      health.info(name .. ": not found")
+  local cli_list = (ab and type(ab.profiles) == "function") and ab.profiles() or {}
+  local has_runtime_resolver = ab ~= nil and type(ab.runnable_profiles) == "function"
+  local runnable_set = {}
+  if has_runtime_resolver then
+    local runnable = ab.runnable_profiles() or {}
+    for _, rname in ipairs(runnable) do
+      runnable_set[rname] = true
     end
   end
-  if not found_any then
-    health.warn("No built-in CLI Agent executables found on PATH (claude/codex/opencode/pi/copilot/agy)")
+  local found_any = false
+  for _, name in ipairs(cli_list) do
+    local prof = (ab and type(ab.profile) == "function") and ab.profile(name) or nil
+    local cmd_bin = (type(prof) == "table" and type(prof.cmd) == "table" and type(prof.cmd[1]) == "string")
+        and prof.cmd[1]
+      or name
+    local exe = platform.resolve_executable(cmd_bin)
+    local is_runnable = has_runtime_resolver and (runnable_set[name] == true) or (exe ~= nil)
+    if is_runnable then
+      found_any = true
+      health.ok(exe and (name .. ": " .. exe) or (name .. ": runnable (" .. cmd_bin .. ")"))
+    else
+      health.info(name .. ": not found (" .. cmd_bin .. ")")
+    end
+  end
+  if #cli_list == 0 then
+    health.info("No CLI Agent profiles loaded from agent-buffer.nvim")
+  elseif not found_any then
+    health.warn("No configured CLI Agent executables found on PATH (" .. table.concat(cli_list, "/") .. ")")
   end
 
   health.start("Workspace, Verification & Configs")
-  local ws = enabled("workspace") and package.loaded["avim.workspace"] or nil
+  local ws = enabled("workspace") and project.workspace() or nil
   local root = ws and ws.root() or platform.normalize(vim.fn.getcwd())
   health.info("project root: " .. root)
   if ws then
-    health.info("plan.md: " .. (vim.fn.filereadable(ws.plan_file(root)) == 1 and "present" or "not present"))
+    health.info("spec.md: " .. (vim.fn.filereadable(ws.spec_file(root)) == 1 and "present" or "not present"))
     health.info("uat.md:  " .. (vim.fn.filereadable(ws.uat_file(root)) == 1 and "present" or "not present"))
     health.info("recent projects recorded: " .. tostring(#ws.recent_projects()))
   else

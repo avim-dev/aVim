@@ -2,7 +2,7 @@ local M = {}
 
 M.is_windows = vim.fn.has("win32") == 1 or vim.fn.has("win64") == 1
 M.is_macos = vim.fn.has("macunix") == 1
-M.is_linux = not M.is_windows and not M.is_macos
+M.is_linux = vim.fn.has("linux") == 1
 
 ---Normalize path separators to forward slashes, preserving UNC roots (//server/share),
 ---POSIX root (/), and Windows drive roots (C:/).
@@ -140,6 +140,7 @@ local function build_path_index()
           if typ == "file" or typ == "link" or typ == nil then
             local full = M.normalize(clean .. "/" .. name)
             local key = M.is_windows and name:lower() or name
+            -- VS Code ships a stub `copilot-shim/copilot.exe` on Windows PATH that is not the standalone GitHub Copilot CLI
             local is_vscode_copilot_shim = M.is_windows
               and key:match("^copilot") ~= nil
               and full:lower():find("copilot%-shim/", 1, false) ~= nil
@@ -228,67 +229,26 @@ function M.expand_home(path)
   return M.normalize(vim.fn.expand(path))
 end
 
----Open a file safely in `win` (default current window), reusing an already-open buffer for that path
----instead of calling `:edit` again (avoids E37 or silent confirm-save on unsaved buffers).
----@param path string
----@param win? integer
----@return integer bufnr
-function M.open_file(path, win)
-  local abs = M.normalize(vim.fn.fnamemodify(path, ":p"))
-  local target_key = M.path_key(abs)
-  local target_win = (win and vim.api.nvim_win_is_valid(win)) and win or vim.api.nvim_get_current_win()
-
-  local existing = nil
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_valid(b) then
-      local bname = vim.api.nvim_buf_get_name(b)
-      if bname ~= "" and M.path_key(bname) == target_key then
-        existing = b
-        break
-      end
+---Resolve the host `lazy.nvim` plugin directory across sibling, explicit env override,
+---isolated `bin/avim` appname (`<data_parent>/<appname>[-data]/lazy`), and standard `stdpath("data")/lazy`.
+---@param avim_root? string
+---@param override? string
+---@return string
+function M.resolve_lazy_root(avim_root, override)
+  if type(override) == "string" and override ~= "" then
+    return M.normalize(override)
+  end
+  local std_data = M.normalize(vim.fn.stdpath("data"))
+  local root = avim_root and M.normalize(avim_root) or M.config_root()
+  local appname = vim.fs.basename(root)
+  local data_parent = vim.fs.dirname(std_data)
+  if appname and appname ~= "" and data_parent and data_parent ~= "" then
+    local isolated = M.normalize(data_parent .. "/" .. (M.is_windows and (appname .. "-data") or appname) .. "/lazy")
+    if vim.fn.isdirectory(isolated) == 1 then
+      return isolated
     end
   end
-
-  if existing then
-    if not vim.api.nvim_buf_is_loaded(existing) and vim.fn.filereadable(abs) == 1 then
-      pcall(vim.fn.bufload, existing)
-    end
-    if vim.api.nvim_win_get_buf(target_win) ~= existing then
-      local ok_set = pcall(vim.api.nvim_win_set_buf, target_win, existing)
-      if not ok_set then
-        vim.cmd("split")
-        pcall(vim.api.nvim_win_set_buf, vim.api.nvim_get_current_win(), existing)
-      end
-    end
-    return existing
-  end
-
-  vim.api.nvim_win_call(target_win, function()
-    vim.cmd.edit(vim.fn.fnameescape(abs))
-  end)
-  return vim.api.nvim_win_get_buf(target_win)
-end
-
----Atomically write `lines` (string[] or single string) to `target` via sibling temp file + rename.
----Verifies `vim.fn.writefile` returns 0 so disk/permission errors are never silently ignored.
----@param target string
----@param lines string|string[]
----@return boolean ok
-function M.write_file_atomic(target, lines)
-  local payload = type(lines) == "table" and lines or { tostring(lines) }
-  local uv = vim.uv or vim.loop
-  local tmp = target .. ".tmp-" .. tostring(uv.hrtime()) .. "-" .. tostring(vim.fn.getpid())
-  local ok_w, wres = pcall(vim.fn.writefile, payload, tmp)
-  if not ok_w or wres ~= 0 then
-    pcall(vim.fn.delete, tmp)
-    return false
-  end
-  if uv.fs_rename(tmp, target) then
-    return true
-  end
-  pcall(vim.fn.delete, tmp)
-  local ok_fb, fb_res = pcall(vim.fn.writefile, payload, target)
-  return ok_fb and fb_res == 0
+  return M.normalize(std_data .. "/lazy")
 end
 
 return M

@@ -1,0 +1,9 @@
+{
+  "agent-buffer.nvim": { "branch": "main", "commit": "e6277d74acd52f8035575cd6b67b3e8762d8ffc8" },
+  "agent-powers.nvim": { "branch": "main", "commit": "5ba9ccc35f505fe9d96d916d8bf02c28d2f4b294" },
+  "gitsigns.nvim": { "branch": "main", "commit": "af9d944f1975414b5642cc189fb80af65f04d547" },
+  "lazy.nvim": { "branch": "main", "commit": "bd97f99410c0297f142a22fed82620876ac78a49" },
+  "loong.nvim": { "branch": "main", "commit": "d1131f1019c3ea5df98a4dd25ebf38d14ef89a4d" },
+  "mini.pick": { "branch": "main", "commit": "da1e0a2ffc88e25a69261624668f11b48268146b" },
+  "plugin-creator.nvim": { "branch": "main", "commit": "f47e4a050465ebf4aca82abb43679ca11790d5b1" }
+}

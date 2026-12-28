@@ -6,12 +6,38 @@ local function is_disabled()
 end
 
 local function wire_keymaps()
-  local map = require("avim.core.keymaps").map_default
-  map("n", "<leader>aN", "<cmd>PluginCreate<cr>", { desc = "Plugin Creator: create Neovim plugin with AI" })
-  map("n", "<leader>aM", "<cmd>PluginList<cr>", { desc = "Plugin Creator: manage local AI plugins" })
+  local actions = require("avim.core.actions")
+  local has_pc = function()
+    return actions.plugin_available("plugin-creator", "plugin_creator")
+  end
+  actions.map("n", "<leader>aN", "<cmd>PluginCreate<cr>", {
+    group = "Settings",
+    module = "plugin_creator",
+    desc = "Plugin Creator: create Neovim plugin with AI",
+    label = "Create new Neovim plugin with AI (:PluginCreate)",
+    cmd = "PluginCreate",
+    when = has_pc,
+  })
+  actions.map("n", "<leader>aM", "<cmd>PluginList<cr>", {
+    group = "Settings",
+    module = "plugin_creator",
+    desc = "Plugin Creator: manage local AI plugins",
+    label = "Manage / verify / reload / export local plugins (:PluginList)",
+    cmd = "PluginList",
+    when = has_pc,
+  })
 end
 
 local local_dir = platform.sibling_dir("plugin-creator.nvim")
+
+local function resolve_opts(base)
+  local base_tbl = type(base) == "function" and base() or base
+  return require("avim.core.lazy").merge_plugin_opts(
+    "plugin-creator",
+    { plugins_dir = platform.user_dir() .. "/local" },
+    base_tbl
+  )
+end
 
 local spec = {
   name = "plugin-creator.nvim",
@@ -24,24 +50,19 @@ local spec = {
   end,
   lazy = false,
   opts = function(_, base)
-    local all = vim.g.avim_plugin_opts
-    local user_opts = (type(all) == "table" and type(all["plugin-creator"]) == "table") and all["plugin-creator"] or {}
-    return vim.tbl_deep_extend(
-      "force",
-      { plugins_dir = platform.user_dir() .. "/local" },
-      type(base) == "table" and base or {},
-      user_opts
-    )
+    return resolve_opts(base)
   end,
   config = function(_, opts)
     local ok, pc = pcall(require, "plugin-creator")
     if ok and type(pc) == "table" and type(pc.setup) == "function" then
-      local all = vim.g.avim_plugin_opts
-      local user_opts = (type(all) == "table" and type(all["plugin-creator"]) == "table") and all["plugin-creator"] or {}
-      local base_opts = type(opts) == "function" and opts() or (type(opts) == "table" and opts or {})
-      local final_opts = vim.tbl_deep_extend("force", { plugins_dir = platform.user_dir() .. "/local" }, base_opts, user_opts)
-      pc.setup(final_opts)
+      local ok_setup, err_setup = pcall(pc.setup, resolve_opts(opts))
+      if not ok_setup then
+        vim.notify("aVim: plugin-creator.nvim setup failed: " .. tostring(err_setup), vim.log.levels.ERROR)
+        return
+      end
       wire_keymaps()
+    else
+      vim.notify("aVim: failed to load plugin-creator.nvim: " .. tostring(pc), vim.log.levels.WARN)
     end
   end,
 }
@@ -49,7 +70,7 @@ local spec = {
 if local_dir then
   spec.dir = local_dir
 else
-  spec[1] = "pyman666/plugin-creator.nvim"
+  spec[1] = "dusk1644/plugin-creator.nvim"
 end
 
 return spec

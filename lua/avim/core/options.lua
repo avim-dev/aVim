@@ -1,12 +1,15 @@
 local M = {}
 
 local SPECIAL_KEYS = {
+  mapleader = true,
+  maplocalleader = true,
   mouse = true,
   clipboard = true,
   clear_search_on_esc = true,
   colorscheme = true,
   treesitter = true,
 }
+M.SPECIAL_KEYS = SPECIAL_KEYS
 
 ---Set a Neovim option default only when the user has not already explicitly configured it.
 ---@param name string
@@ -23,7 +26,17 @@ end
 function M.setup(user_opts)
   user_opts = user_opts or {}
 
-  -- Leader keys (set before plugins and keymaps)
+  -- Leader keys (set before plugins and keymaps; declarative options.mapleader / maplocalleader take effect first)
+  if type(user_opts.mapleader) == "string" and user_opts.mapleader ~= "" then
+    vim.g.mapleader = user_opts.mapleader
+  elseif user_opts.mapleader ~= nil then
+    vim.notify("aVim: invalid options.mapleader value (" .. vim.inspect(user_opts.mapleader) .. "); expected non-empty string", vim.log.levels.WARN)
+  end
+  if type(user_opts.maplocalleader) == "string" and user_opts.maplocalleader ~= "" then
+    vim.g.maplocalleader = user_opts.maplocalleader
+  elseif user_opts.maplocalleader ~= nil then
+    vim.notify("aVim: invalid options.maplocalleader value (" .. vim.inspect(user_opts.maplocalleader) .. "); expected non-empty string", vim.log.levels.WARN)
+  end
   if vim.g.mapleader == nil then
     vim.g.mapleader = " "
   end
