@@ -1,15 +1,67 @@
+local layout = require("avim.agent.layout")
 local platform = require("avim.core.platform")
+local project = require("avim.core.project")
 
 local M = {}
 
-M.BUILTIN_PROFILES = { "claude", "codex", "opencode", "pi", "copilot", "agy" }
+---Return configured CLI Agent profile names from the agent-buffer.nvim runtime (single source of truth).
+---@return string[]
+function M.profiles()
+  local ok, ab = pcall(require, "agent-buffer")
+  if ok and type(ab) == "table" and type(ab.profiles) == "function" then
+    return ab.profiles()
+  end
+  return {}
+end
 
--- Buffers ordered by most recent focus (bufnr -> monotonic timestamp).
-local focus_seq = 0
-local focus_order = {}
+---Return runnable CLI Agent profiles and default profile from the agent-buffer.nvim runtime.
+---@return string[], string|nil
+function M.runnable_profiles()
+  local ab = package.loaded["agent-buffer"]
+  if type(ab) ~= "table" then
+    local ok, loaded = pcall(require, "agent-buffer")
+    if ok and type(loaded) == "table" then
+      ab = loaded
+    end
+  end
+  if type(ab) == "table" and type(ab.runnable_profiles) == "function" then
+    local runnable, default_prof = ab.runnable_profiles()
+    return runnable or {}, default_prof
+  end
+  local found = {}
+  for _, name in ipairs(M.profiles()) do
+    if platform.resolve_executable(name) then
+      found[#found + 1] = name
+    end
+  end
+  return found, nil
+end
+
+---Return runtime status snapshot for an Agent buffer (nil if not an Agent buffer or runtime unloaded).
+---@param bufnr? integer
+---@return table|nil
+function M.status(bufnr)
+  bufnr = bufnr or vim.api.nvim_get_current_buf()
+  if type(bufnr) ~= "number" or not vim.api.nvim_buf_is_valid(bufnr) then
+    return nil
+  end
+  local ab = package.loaded["agent-buffer"]
+  if type(ab) == "table" and type(ab.status) == "function" then
+    return ab.status(bufnr)
+  end
+  return nil
+end
+
+---Single canonical check for whether a buffer is an Agent buffer.
+---@param bufnr? integer
+---@return boolean
+function M.is_agent_buf(bufnr)
+  return M.status(bufnr) ~= nil
+end
 
 -- Cached summaries for statusline (avoids calling ab.list() / disk reads on every redraw).
 local cached_summary = "Agents: 0"
+local cached_running_count = 0
 local cached_wf_summary = nil
 local wired = false
 
@@ -20,14 +72,13 @@ local function refresh_wf_summary()
     return
   end
   -- Never force-require avim.workspace when the user disabled it
-  local ws = package.loaded["avim.workspace"]
-  local root = (ws and type(ws.root) == "function") and ws.root() or nil
-  cached_wf_summary = ap.summary(root)
+  cached_wf_summary = ap.summary(project.workspace_root())
 end
 
 local function refresh_summary()
   local ok, ab = pcall(require, "agent-buffer")
   if not ok or type(ab.list) ~= "function" then
+    cached_running_count = 0
     cached_summary = "Agents: n/a"
     return
   end
@@ -37,6 +88,7 @@ local function refresh_summary()
       running[#running + 1] = item.profile
     end
   end
+  cached_running_count = #running
   if #running == 0 then
     cached_summary = "Agents: 0"
   else
@@ -44,15 +96,12 @@ local function refresh_summary()
   end
 end
 
----Record that an Agent buffer was just focused or opened.
+---Record that an Agent buffer was just focused or targeted, delegating to agent-buffer's authoritative `focused_at`.
 ---@param bufnr integer
 function M.mark_focused(bufnr)
-  if type(bufnr) ~= "number" or not vim.api.nvim_buf_is_valid(bufnr) then
-    return
-  end
-  if type(vim.b[bufnr].agent_buffer) == "table" then
-    focus_seq = focus_seq + 1
-    focus_order[bufnr] = focus_seq
+  local ab = package.loaded["agent-buffer"]
+  if type(ab) == "table" and type(ab.mark_focused) == "function" then
+    ab.mark_focused(bufnr)
   end
 end
 
@@ -60,6 +109,12 @@ end
 ---@return string
 function M.status_summary()
   return cached_summary
+end
+
+---Return cached count of currently running Agent buffers.
+---@return integer
+function M.running_count()
+  return cached_running_count
 end
 
 ---Refresh cached workflow statusline summary (called when agent-powers loads or stage changes).
@@ -87,8 +142,8 @@ function M.running()
     end
   end
   table.sort(items, function(a, b)
-    local fa = focus_order[a.bufnr] or 0
-    local fb = focus_order[b.bufnr] or 0
+    local fa = a.focused_at or 0
+    local fb = b.focused_at or 0
     if fa ~= fb then
       return fa > fb
     end
@@ -127,13 +182,7 @@ end
 ---@return boolean|nil, "sent"|"pending"|"empty"|"cancelled"
 function M.with_target(cb, opts)
   opts = opts or {}
-  local project_root = opts.root
-  if not project_root then
-    local ws = package.loaded["avim.workspace"]
-    if type(ws) == "table" and type(ws.root) == "function" then
-      project_root = ws.root()
-    end
-  end
+  local project_root = opts.root or project.workspace_root()
   local items = project_root and M.running_for(project_root) or {}
   if #items == 0 then
     items = M.running()
@@ -149,7 +198,7 @@ function M.with_target(cb, opts)
   end
   local settled = false
   local picked = false
-  local top_recent_buf = focus_order[items[1].bufnr] and items[1].bufnr or nil
+  local top_recent_buf = ((items[1].focused_at or 0) > 0) and items[1].bufnr or nil
   vim.ui.select(items, {
     prompt = opts.prompt or "Select target Agent:",
     format_item = function(item)
@@ -237,14 +286,7 @@ function M.pick_profile(opts)
     vim.notify("aVim: agent-buffer.nvim is not loaded", vim.log.levels.ERROR)
     return
   end
-  local cfg_ok, cfg = pcall(require, "agent-buffer.config")
-  local names = {}
-  if cfg_ok and cfg.options and type(cfg.options.profiles) == "table" then
-    for name in pairs(cfg.options.profiles) do
-      names[#names + 1] = name
-    end
-    table.sort(names)
-  end
+  local names = M.profiles()
   if #names == 0 then
     ab.open(nil, { smods = opts.smods })
     return
@@ -253,6 +295,30 @@ function M.pick_profile(opts)
     if choice then
       ab.open(choice, { smods = opts.smods })
     end
+  end)
+end
+
+-- Window-layout operations delegated cleanly to avim.agent.layout
+function M.toggle_agent() return layout.toggle_agent(M) end
+function M.toggle_zoom_agent() return layout.toggle_zoom_agent(M) end
+function M.jump_focus() return layout.jump_focus(M) end
+function M.cycle_running(delta) return layout.cycle_running(M, delta) end
+function M.split_running() return layout.split_running(M) end
+
+---Prompt for a message (optionally prefixed with current visual selection) and send to a chosen/active Agent.
+---@param opts? { selection?: string }
+function M.message_agent(opts)
+  opts = opts or {}
+  vim.ui.input({ prompt = "Message to Agent: " }, function(input)
+    if not input or vim.trim(input) == "" then
+      return
+    end
+    local payload = input
+    if type(opts.selection) == "string" and opts.selection ~= "" then
+      payload = opts.selection .. "\n\n" .. input
+    end
+    local running_list = M.running()
+    M.send(payload, { submit = true, prompt_multi = #running_list > 1 })
   end)
 end
 
@@ -279,8 +345,7 @@ end
 
 ---Reset internal state (intended for tests).
 function M._reset_for_test()
-  focus_seq = 0
-  focus_order = {}
+  layout.reset()
   refresh_summary()
   refresh_wf_summary()
 end
@@ -297,18 +362,18 @@ function M.setup()
   vim.api.nvim_create_autocmd({ "BufEnter", "WinEnter", "TermEnter" }, {
     group = group,
     callback = function(ev)
-      M.mark_focused(ev.buf or vim.api.nvim_get_current_buf())
+      local buf = ev.buf or vim.api.nvim_get_current_buf()
+      if not M.is_agent_buf(buf) then
+        layout.track_code_focus(vim.api.nvim_get_current_win(), buf)
+      end
     end,
-    desc = "Track most recently focused Agent buffer",
+    desc = "Track last focused File/Review window for Agent layout toggles",
   })
 
   vim.api.nvim_create_autocmd("User", {
     group = group,
     pattern = "AgentBufferOpen",
-    callback = function(ev)
-      if ev.data and ev.data.bufnr then
-        M.mark_focused(ev.data.bufnr)
-      end
+    callback = function()
       refresh_summary()
       vim.schedule(function()
         pcall(vim.cmd.redrawstatus)
@@ -320,10 +385,7 @@ function M.setup()
   vim.api.nvim_create_autocmd("User", {
     group = group,
     pattern = "AgentBufferExit",
-    callback = function(ev)
-      if ev.data and ev.data.bufnr then
-        focus_order[ev.data.bufnr] = nil
-      end
+    callback = function()
       refresh_summary()
       vim.schedule(function()
         pcall(vim.cmd.redrawstatus)
@@ -335,9 +397,8 @@ function M.setup()
   vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
     group = group,
     callback = function(ev)
-      if focus_order[ev.buf] then
-        focus_order[ev.buf] = nil
-        refresh_summary()
+      if M.is_agent_buf(ev.buf) then
+        vim.schedule(refresh_summary)
       end
     end,
   })
