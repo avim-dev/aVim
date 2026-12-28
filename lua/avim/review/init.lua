@@ -558,12 +558,12 @@ local function register_actions()
     { group = "Review", module = "review", key = ":AVimReviewRefresh", label = "Refresh Git Diff Review (sidebar: R)", cmd = "AVimReviewRefresh" },
     { group = "Review", module = "review", key = ":AVimReviewClose", label = "Close Git Diff Review tab (sidebar: q)", cmd = "AVimReviewClose" },
   })
-  actions.map("n", "<leader>ac", function()
+  actions.map("n", "<leader>amc", function()
     M.send_selection({ ask_comment = true })
-  end, { group = "Review", module = "review", desc = "Review: send line + comment to Agent", label = "Send line/selection + comment to Agent (:AVimReviewComment)", cmd = "AVimReviewComment" })
-  keymaps.map_default("x", "<leader>ac", function()
+  end, { group = "Review", module = "review", desc = "Chat with review comment", label = "Send line/selection + comment to Agent (:AVimReviewComment)", cmd = "AVimReviewComment" })
+  keymaps.map_default("x", "<leader>amc", function()
     comment.send_visual_with_prompt(function() return current_root end)
-  end, { desc = "Review: send selection + comment to Agent" })
+  end, { desc = "Chat with review comment" })
 end
 
 local function wire_autocmds()

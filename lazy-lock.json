@@ -1,9 +1,12 @@
 {
-  "agent-buffer.nvim": { "branch": "main", "commit": "e6277d74acd52f8035575cd6b67b3e8762d8ffc8" },
-  "agent-powers.nvim": { "branch": "main", "commit": "5ba9ccc35f505fe9d96d916d8bf02c28d2f4b294" },
+  "agent-buffer.nvim": { "branch": "main", "commit": "0ddcf14a70b10a32025cf23955fb72a8928f1557" },
+  "agent-powers.nvim": { "branch": "main", "commit": "8999343d3c540320c2d0cff48fb9bffe598818fa" },
   "gitsigns.nvim": { "branch": "main", "commit": "af9d944f1975414b5642cc189fb80af65f04d547" },
   "lazy.nvim": { "branch": "main", "commit": "bd97f99410c0297f142a22fed82620876ac78a49" },
-  "loong.nvim": { "branch": "main", "commit": "d1131f1019c3ea5df98a4dd25ebf38d14ef89a4d" },
+  "loong.nvim": { "branch": "main", "commit": "705f98342bb55e792b4ea59cbbc268c9498b0c59" },
+  "mini.icons": { "branch": "main", "commit": "a1cd71362cf7dbb60dd9cdcfbd3cda9665b2b4a4" },
   "mini.pick": { "branch": "main", "commit": "da1e0a2ffc88e25a69261624668f11b48268146b" },
-  "plugin-creator.nvim": { "branch": "main", "commit": "f47e4a050465ebf4aca82abb43679ca11790d5b1" }
+  "nvim-tree.lua": { "branch": "master", "commit": "db38ab66edea53ca56d85e462b661d889973d607" },
+  "plugin-creator.nvim": { "branch": "main", "commit": "1f5095ebea25f46f8be6168ef59ca140ed5fe307" },
+  "which-key.nvim": { "branch": "main", "commit": "3aab2147e74890957785941f0c1ad87d0a44c15a" }
 }

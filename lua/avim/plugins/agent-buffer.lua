@@ -13,101 +13,121 @@ local function wire_keymaps()
     actions.map("n", lhs, rhs, opts)
   end
 
-  -- Core tri-state workspace switching: Split <-> File-only, Agent-only Zoom, Agent <-> File focus jump
+  -- Quick double-tap: open/toggle default Agent in right vertical split (+ <M-a> from terminal)
   amap("<leader>aa", agent.toggle_agent, {
     key = "<leader>aa / <M-a>",
-    desc = "Agent: toggle split / File-only view",
-    label = "Toggle Agent split <-> File/Review-only (keeps job running)",
+    desc = "Open default Agent",
+    label = "Open / toggle default Agent in right vertical split",
   })
-  map("n", "<M-a>", agent.toggle_agent, { desc = "Agent: toggle split / File-only view" })
+  map("n", "<M-a>", agent.toggle_agent, { desc = "Toggle Agent split" })
   map("t", "<M-a>", function()
     vim.cmd("stopinsert")
     vim.schedule(agent.toggle_agent)
-  end, { desc = "Agent: toggle split / File-only view (from terminal)" })
-  amap("<leader>az", agent.toggle_zoom_agent, {
-    desc = "Agent: zoom Agent-only / restore split",
-    label = "Zoom Agent-only <-> restore Agent + File/Review split",
-  })
-  amap("<leader>aj", agent.jump_focus, {
-    desc = "Agent: jump focus between Agent and File/Review",
-    label = "Jump focus between Agent and File/Review workspace",
-  })
+  end, { desc = "Toggle Agent split (terminal)" })
 
-  -- Multi-Agent orchestration & coordination
-  -- Replace stock Neovim 0.13 arglist defaults (:next / :previous) while still preserving any user mapping on ]a / [a
+  -- Running-Agent cycling without polluting <leader>a menu
   amap("]a", function() agent.cycle_running(1) end, {
-    desc = "Agent: next running Agent buffer",
+    desc = "Next running Agent",
     label = "Cycle to next running Agent buffer",
     replace_builtin_desc = ":next",
   })
   amap("[a", function() agent.cycle_running(-1) end, {
-    desc = "Agent: previous running Agent buffer",
+    desc = "Prev running Agent",
     label = "Cycle to previous running Agent buffer",
     replace_builtin_desc = ":previous",
   })
-  amap("<leader>aA", function() agent.pick_profile({ smods = { vertical = true } }) end, {
-    desc = "Agent: pick profile (vertical)",
-    label = "Pick CLI Agent profile (vertical split)",
+
+  -- Streamlined per-Agent submenus using standard split keys: v (vertical) / s (horizontal) / t (tab) / f (chat with file)
+  local AGENT_KEYS = {
+    { key = "c", profile = "claude", label = "Claude Code" },
+    { key = "x", profile = "codex", label = "Codex" },
+    { key = "o", profile = "opencode", label = "OpenCode" },
+    { key = "a", profile = "agy", label = "Antigravity" },
+    { key = "g", profile = "copilot", label = "Copilot" },
+    { key = "p", profile = "pi", label = "Pi" },
+  }
+  local configured = {}
+  for _, pname in ipairs(agent.profiles()) do
+    configured[pname] = true
+  end
+  local OPEN_MODES = {
+    {
+      key = "v",
+      label = "Vertical split Agent",
+      default_desc = "Default Agent (vsplit)",
+      open = function(prof) require("agent-buffer").open(prof, { smods = { vertical = true } }) end,
+    },
+    {
+      key = "s",
+      label = "Horizontal split Agent",
+      default_desc = "Default Agent (hsplit)",
+      open = function(prof) require("agent-buffer").open(prof, { smods = { horizontal = true } }) end,
+    },
+    {
+      key = "t",
+      label = "New tab Agent",
+      default_desc = "Default Agent (tab)",
+      open = function(prof) require("agent-buffer").open(prof, { smods = { tab = 0 } }) end,
+    },
+    {
+      key = "f",
+      label = "Chat with current file",
+      default_desc = "Default Agent with current file",
+      open = function(prof) require("agent-buffer").open_current_file({ profile = prof }) end,
+    },
+  }
+  for _, om in ipairs(OPEN_MODES) do
+    local prefix = "<leader>a" .. om.key
+    map("n", prefix .. om.key, function() om.open(nil) end, { desc = om.default_desc })
+    for _, ak in ipairs(AGENT_KEYS) do
+      if configured[ak.profile] then
+        map("n", prefix .. ak.key, function() om.open(ak.profile) end, { desc = ak.label })
+      end
+    end
+    actions.register({
+      group = "Agent",
+      key = prefix,
+      label = om.label,
+      cmd = function() om.open(nil) end,
+      when = has_ab,
+    })
+  end
+
+  -- Send / Message to Agent submenu (<leader>am*)
+  amap("<leader>amf", function() agent.send_current_file({ submit = false }) end, {
+    desc = "Chat with current file",
+    label = "Send current file to Agent",
   })
-  amap("<leader>an", function() require("agent-buffer").new(nil, { smods = { vertical = true } }) end, {
-    desc = "Agent: new buffer (vertical)",
-    label = "New CLI Agent buffer (vertical)",
+  amap("<leader>aml", function() agent.send_location({ submit = false }) end, {
+    desc = "Chat with current line",
+    label = "Send current file:line to Agent",
   })
-  amap("<leader>at", function() require("agent-buffer").open(nil, { smods = { tab = 0 } }) end, {
-    desc = "Agent: open in new tab",
-    label = "Open CLI Agent in new tab",
+  map("x", "<leader>amv", function() agent.send_visual({ submit = false }) end, { desc = "Chat with selection" })
+  actions.register({
+    group = "Agent",
+    key = "<leader>amv",
+    label = "Send visual selection to Agent",
+    cmd = function() agent.send_location({ submit = false }) end,
+    when = has_ab,
   })
-  amap("<leader>as", agent.switch_running, {
-    desc = "Agent: switch running buffer",
-    label = "Switch running Agent buffer (picker)",
+  amap("<leader>amm", function() agent.message_agent() end, {
+    desc = "Send custom message",
+    label = "Send custom message to Agent",
   })
-  amap("<leader>aS", agent.split_running, {
-    desc = "Agent: split side-by-side with another running Agent",
-    label = "Split side-by-side with another running Agent",
-  })
-  amap("<leader>am", function() agent.message_agent() end, {
-    desc = "Agent: send message to chosen/active Agent",
-    label = "Send message to chosen/active Agent",
-  })
-  map("x", "<leader>am", function()
+  map("x", "<leader>amm", function()
     local mode = vim.fn.mode()
     local region = vim.fn.getregion(vim.fn.getpos("v"), vim.fn.getpos("."), { type = mode })
     local esc = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
     vim.api.nvim_feedkeys(esc, "nx", false)
     agent.message_agent({ selection = table.concat(region, "\n") })
-  end, { desc = "Agent: send selection + message to chosen/active Agent" })
-  amap("<leader>af", function() require("agent-buffer").open_current_file() end, {
-    desc = "Agent: open with current file",
-    label = "Open Agent with current file",
+  end, { desc = "Send selection + message" })
+
+  -- Keep advanced Agent lifecycle actions searchable in aVim Menu without cluttering <leader>a
+  actions.register_many({
+    { group = "Agent", key = ":AgentBufferRestart", label = "Restart current Agent", cmd = function() require("agent-buffer").restart() end, when = has_ab },
+    { group = "Agent", key = ":AgentBufferKill", label = "Kill current Agent", cmd = function() require("agent-buffer").kill() end, when = has_ab },
+    { group = "Agent", key = ":AVimAgentDock", label = "Toggle CLI Agent Dock", cmd = "AVimAgentDock", when = has_ab },
   })
-  amap("<leader>ar", "<cmd>AgentBufferRestart<cr>", {
-    desc = "Agent: restart current",
-    label = "Restart current Agent buffer",
-    cmd = function() require("agent-buffer").restart() end,
-  })
-  amap("<leader>ak", "<cmd>AgentBufferKill<cr>", {
-    desc = "Agent: kill current",
-    label = "Kill current Agent buffer",
-    cmd = function() require("agent-buffer").kill() end,
-  })
-  amap("<leader>al", "<Plug>(AgentBufferSendLine)", {
-    remap = true,
-    desc = "Agent: send line",
-    label = "Send current line to Agent (Visual: <leader>av)",
-    cmd = function()
-      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Plug>(AgentBufferSendLine)", true, true, true), "m", false)
-    end,
-  })
-  amap("<leader>aL", "<Plug>(AgentBufferSendLineAndSubmit)", {
-    remap = true,
-    desc = "Agent: send line & submit",
-    label = "Send current line & submit to Agent (Visual: <leader>aV)",
-    cmd = function()
-      vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Plug>(AgentBufferSendLineAndSubmit)", true, true, true), "m", false)
-    end,
-  })
-  map("x", "<leader>av", "<Plug>(AgentBufferSendVisual)", { remap = true, desc = "Agent: send selection" })
-  map("x", "<leader>aV", "<Plug>(AgentBufferSendVisualAndSubmit)", { remap = true, desc = "Agent: send selection & submit" })
 end
 
 local local_dir = platform.sibling_dir("agent-buffer.nvim")
@@ -117,6 +137,7 @@ local spec = {
   lazy = false,
   opts = {
     auto_insert = true,
+    close_on_exit = true,
     notify_on_exit = "hidden",
     normal_scroll = true,
     normal_scroll_keys = true,

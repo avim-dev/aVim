@@ -315,11 +315,11 @@ function M.setup()
     end
   end, { nargs = "?", complete = "dir", desc = "Switch active aVim project workspace" })
 
-  require("avim.core.actions").register({
+  require("avim.core.actions").map("n", "<leader>fp", "<cmd>AVimProject<cr>", {
     group = "Project",
     module = "workspace",
-    key = ":AVimProject",
-    label = "Switch project workspace",
+    desc = "Project: switch workspace",
+    label = "Switch project workspace (:AVimProject)",
     cmd = "AVimProject",
   })
 

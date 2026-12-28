@@ -21,11 +21,25 @@ local GROUP_ORDER = {
 
 local LEADER_GROUPS = {
   { "<leader>a", group = "Agent" },
-  { "<leader>aw", group = "Workflow" },
-  { "<leader>f", group = "Project" },
-  { "<leader>g", group = "Review" },
-  { "<leader>t", group = "Test & UAT" },
-  { "<leader>d", group = "Diagnostics & Debug" },
+  { "<leader>av", group = "Vertical split Agent" },
+  { "<leader>as", group = "Horizontal split Agent" },
+  { "<leader>at", group = "New tab Agent" },
+  { "<leader>af", group = "Chat with file" },
+  { "<leader>am", group = "Send to Agent" },
+  { "<leader>p", group = "Workflow" },
+  { "<leader>ps", group = "SDD" },
+  { "<leader>pa", group = "Audit" },
+  { "<leader>pw", group = "Wiki" },
+  { "<leader>f", group = "Files" },
+  { "<leader>s", group = "Search" },
+  { "<leader>b", group = "Buffer" },
+  { "<leader>w", group = "Window" },
+  { "<leader><tab>", group = "Tabs" },
+  { "<leader>u", group = "UI & Settings" },
+  { "<leader>g", group = "Git & Review" },
+  { "<leader>t", group = "Test" },
+  { "<leader>d", group = "Debug & Diagnostics" },
+  { "<leader>q", group = "Quit" },
 }
 
 local registry = {}

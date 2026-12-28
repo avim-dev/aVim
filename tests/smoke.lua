@@ -64,7 +64,7 @@ local ok_test, test_err = pcall(function()
     local pc_ok, pc = pcall(require, "plugin-creator")
     assert_true(pc_ok and type(pc.create) == "function", "plugin-creator.nvim loaded in sibling fallback")
     assert_eq(vim.fn.exists(":PluginCreate"), 2, ":PluginCreate command registered")
-    assert_true(vim.fn.maparg("<leader>aN", "n") ~= "", "<leader>aN mapped for PluginCreate")
+    assert_true(vim.fn.maparg("<leader>sn", "n") ~= "", "<leader>sn mapped for PluginCreate")
   end
 
   -- 2b. Built-in picker commands & zero <leader>f prefix collision + gitsigns/picker specs

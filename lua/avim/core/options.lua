@@ -49,19 +49,20 @@ function M.setup(user_opts)
   -- Native file reload (Neovim 0.13 filewatcher-driven autoread)
   set_default("autoread", true)
 
-  -- Clean, restrained UI
+  -- Clean, restrained UI foundation (surface chrome & highlights live strictly inside lua/avim/ui/)
   set_default("termguicolors", true)
-  set_default("laststatus", 3) -- global statusline
+  set_default("laststatus", 3) -- global statusline flush with window bottom
   set_default("number", true)
   set_default("relativenumber", true)
   set_default("signcolumn", "yes")
   set_default("cursorline", true)
-  set_default("cmdheight", 1)
+  set_default("cmdheight", 0) -- hide empty bottom command bar until typing : or /
   set_default("scrolloff", 6)
   set_default("sidescrolloff", 4)
   set_default("wrap", false)
   set_default("splitright", true)
   set_default("splitbelow", true)
+  set_default("showcmdloc", "statusline")
   local ok_sm, sm_info = pcall(vim.api.nvim_get_option_info2, "shortmess", {})
   if not (ok_sm and type(sm_info) == "table" and sm_info.was_set) then
     opt.shortmess:append("I") -- suppress default Neovim intro in favor of aVim dashboard

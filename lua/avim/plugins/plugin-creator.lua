@@ -10,21 +10,23 @@ local function wire_keymaps()
   local has_pc = function()
     return actions.plugin_available("plugin-creator", "plugin_creator")
   end
-  actions.map("n", "<leader>aN", "<cmd>PluginCreate<cr>", {
-    group = "Settings",
-    module = "plugin_creator",
-    desc = "Plugin Creator: create Neovim plugin with AI",
-    label = "Create new Neovim plugin with AI (:PluginCreate)",
-    cmd = "PluginCreate",
-    when = has_pc,
-  })
-  actions.map("n", "<leader>aM", "<cmd>PluginList<cr>", {
-    group = "Settings",
-    module = "plugin_creator",
-    desc = "Plugin Creator: manage local AI plugins",
-    label = "Manage / verify / reload / export local plugins (:PluginList)",
-    cmd = "PluginList",
-    when = has_pc,
+  actions.register_many({
+    {
+      group = "Settings",
+      module = "plugin_creator",
+      key = ":PluginCreate",
+      label = "Create new Neovim plugin with AI (:PluginCreate)",
+      cmd = "PluginCreate",
+      when = has_pc,
+    },
+    {
+      group = "Settings",
+      module = "plugin_creator",
+      key = ":PluginList",
+      label = "Manage local AI plugins (:PluginList)",
+      cmd = "PluginList",
+      when = has_pc,
+    },
   })
 end
 

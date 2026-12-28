@@ -1,7 +1,8 @@
--- Signature curated colorscheme for aVim (dusk1644/loong.nvim).
--- Defaults to pure `mode = "colorscheme"` so loong's ink-black + cinnabar palette and shichen accent
--- shine out of the box without altering aVim's own Dashboard, Statusline, or window borders.
--- Customize via `lua/user/config.lua`: `core_plugin_opts = { loong = { mode = "theme", variant = "blade" } }`.
+-- Signature curated theme for aVim (dusk1644/loong.nvim).
+-- Defaults to full `mode = "theme"` with the `只此青綠` (song) sub-theme (meander pane borders,
+-- focused-pane frame, shichen accent, dim inactive panes) while keeping `logo = false` so aVim
+-- renders its own Dashboard wordmark.
+-- Customize via `lua/user/config.lua`: `core_plugin_opts = { loong = { theme = "封狼居胥", mode = "colorscheme" } }`.
 
 local platform = require("avim.core.platform")
 
@@ -12,9 +13,22 @@ end
 
 local local_dir = platform.sibling_dir("loong.nvim")
 
+local DEFAULT_LOONG_OPTS = {
+  mode = "theme",
+  theme = "只此青綠",
+  logo = false,
+  border = "meander",
+  flag = "arrow",
+  card_frame = true,
+  frame_corner = "round",
+  pane_frame = true,
+  pane_frame_mode = "flash",
+  pane_frame_edges = "screen",
+}
+
 local function resolve_opts(base)
   local base_tbl = type(base) == "function" and base() or base
-  return require("avim.core.lazy").merge_plugin_opts("loong", { mode = "colorscheme" }, base_tbl)
+  return require("avim.core.lazy").merge_plugin_opts("loong", DEFAULT_LOONG_OPTS, base_tbl)
 end
 
 local spec = {
@@ -39,6 +53,19 @@ local spec = {
     end
     if ok_cmd and type(loong_cmd.setup) == "function" then
       loong_cmd.setup()
+    end
+    -- Register aVim's CLI Agent Dock as a titled sidebar card in loong.card_frame
+    local ok_cf, card_frame = pcall(require, "loong.card_frame")
+    if ok_cf and type(card_frame) == "table" and type(card_frame.register) == "function" then
+      card_frame.register("avim-agent-dock", {
+        title = "CLI Agents",
+        icon = "󰚩",
+        icon_unicode = "◆",
+        anchor = "top",
+        min_height = 10,
+        title_hl = "AVimCardTitleAgent",
+        reserve_left_gutter = false,
+      })
     end
     -- Only activate components-only mode eagerly here; colorscheme application itself is
     -- coordinated by `avim.ui.theme` so explicit `options.colorscheme` and persisted `:AVimTheme` always win.

@@ -106,7 +106,8 @@ function M.check()
   end
 
   health.info(
-    ("Built-in Infra: mini.pick=%s, gitsigns=%s"):format(
+    ("Built-in Infra: nvim-tree=%s, mini.pick=%s, gitsigns=%s"):format(
+      package.loaded["nvim-tree"] and "loaded" or "lazy/fallback",
       package.loaded["mini.pick"] and "loaded" or "lazy/fallback",
       package.loaded["gitsigns"] and "loaded" or "lazy"
     )

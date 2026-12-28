@@ -134,7 +134,12 @@ local ok_test, test_err = pcall(function()
   assert_true(picked_opts ~= nil and picked_opts.source and picked_opts.source.name == "aVim Menu", "mini.pick.start invoked with aVim Menu source")
   assert_true(#picked_opts.source.items >= 1, "mini.pick source populated with matching actions")
 
-  -- 4. Semantic statusline & Dashboard CLI strip
+  -- 4. Semantic statusline activates over Neovim 0.13's built-in default & Dashboard CLI strip
+  assert_eq(
+    vim.o.statusline,
+    "%!v:lua.require('avim.ui.statusline').render()",
+    "statusline.setup() activates aVim statusline over Neovim 0.13 built-in default"
+  )
   local stl_mod = require("avim.ui.statusline")
   local stl = stl_mod.render()
   assert_true(stl:find("%#AVimStatusMode#", 1, true) ~= nil, "statusline uses AVimStatusMode highlight")
@@ -174,6 +179,16 @@ local ok_test, test_err = pcall(function()
   local det_custom = dash.detected_clis()
   ab_d.runnable_profiles = orig_rp
   assert_eq(det_custom[1], "custom_alias", "Dashboard detected_clis() uses agent-buffer runnable_profiles()")
+
+  -- Dashboard startup_decision opens Dashboard for single-directory startup (`avim .`), skips regular files
+  local open_dir, dir_target = dash.startup_decision({ has_ui = true, argc = 1, argv0 = avim_root })
+  assert_eq(open_dir, true, "single-directory startup (`avim <dir>`) opens aVim Dashboard instead of Netrw")
+  assert_true(type(dir_target) == "string" and dir_target ~= "", "single-directory startup resolves target directory")
+  local open_file, file_target = dash.startup_decision({ has_ui = true, argc = 1, argv0 = avim_root .. "/init.lua" })
+  assert_eq(open_file, false, "single-file startup (`avim init.lua`) opens file directly without Dashboard")
+  assert_eq(file_target, nil, "single-file startup returns nil target_dir")
+  local open_multi = dash.startup_decision({ has_ui = true, argc = 2, argv0 = avim_root })
+  assert_eq(open_multi, false, "multi-arg startup skips Dashboard")
 
   -- 5. Closed-loop config restart prompt helper
   local agent_cfg = require("avim.agent_config")
@@ -423,12 +438,14 @@ local ok_test, test_err = pcall(function()
   assert_true(
     lock_tbl["lazy.nvim"]
       and lock_tbl["loong.nvim"]
+      and lock_tbl["mini.icons"]
       and lock_tbl["mini.pick"]
+      and lock_tbl["nvim-tree.lua"]
       and lock_tbl["gitsigns.nvim"]
       and lock_tbl["agent-buffer.nvim"]
       and lock_tbl["agent-powers.nvim"]
       and lock_tbl["plugin-creator.nvim"],
-    "lazy-lock.json pins all 7 bundled core plugins"
+    "lazy-lock.json pins all 9 bundled core plugins"
   )
 
   -- Schema & semantic drift check: top-level keys, special options, module toggles, and extras
@@ -465,7 +482,7 @@ local ok_test, test_err = pcall(function()
     assert_true(setup_doc:find(rel_asset, 1, true) ~= nil, "avim-setup.md references " .. rel_asset)
     assert_eq(vim.fn.filereadable(avim_root .. "/" .. rel_asset), 1, "Setup Kit asset exists: " .. rel_asset)
   end
-  for _, token in ipairs({ ":AVimCustomize", ":AVimCustomizeVerify", "<leader>?", "<leader>aU", '["which-key"]' }) do
+  for _, token in ipairs({ ":AVimCustomize", ":AVimCustomizeVerify", "<leader>?", "<leader>su", '["which-key"]' }) do
     assert_true(setup_doc:find(token, 1, true) ~= nil, "avim-setup.md documents " .. token)
   end
   assert_eq(vim.fn.exists(":AVimCustomizeVerify"), 2, ":AVimCustomizeVerify referenced in avim-setup.md is registered")

@@ -49,8 +49,8 @@ Summarize the JSON result in 2–3 lines (OS, Neovim version, existing Neovim co
 Ask these **4 questions together in one message** (user can reply `defaults` to accept all defaults):
 
 1. **Editor ergonomics** *(Setup Kit starter recipe; mouse support is enabled in both)*:
-   - **Vim-Native** *(default)* — Standard Vim modal editing, relative line numbers, clean UI without proactive chord popups.
-   - **Assisted / Mouse-Friendly** *(recommended if new to Vim)* — Starter recipe that sets `relativenumber = false`, enables `extras["which-key"]` visual `<Space>` chord menu, and adds `<C-s>` save in `lua/user/init.lua`.
+   - **Vim Mode** *(default)* — Standard Vim modal editing, relative line numbers.
+   - **Mouse Mode** *(recommended if new to Vim)* — Starter recipe that sets `relativenumber = false`, adds `<C-s>` save and `<C-z>` undo.
 2. **CLI Agent role assignment** *(from `preflight.lua` `cli_agents.detected`)*:
    - Confirm the suggested `main` / `auditor` pairing *(single detected CLI is used for both; with 2+ CLIs, pre-select a distinct `auditor` for Fresh-Context Audits)*.
 3. **Profile**:
@@ -121,4 +121,4 @@ Then give the user a 5-line completion summary:
 - Launch command (`avim` or `<launcher>` — note first interactive launch downloads pinned plugins via `lazy.nvim`)
 - Configured default `main` & `auditor` CLI Agents
 - Exact verification result (`AVIM_FULL_VERIFY_OK` or `AVIM_STATIC_VERIFY_OK` + next-step `:AVimCustomizeVerify` after first launch)
-- Two keys to remember: **`<leader>?`** (searchable aVim Menu) and **`<leader>aU`** (`:AVimCustomize` to tweak themes, indentation, keymaps, or plugins anytime with AI).
+- Two keys to remember: **`<leader>?`** (searchable aVim Menu) and **`<leader>uu`** (`:AVimCustomize` to tweak themes, indentation, keymaps, or plugins anytime with AI).

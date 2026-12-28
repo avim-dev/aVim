@@ -15,7 +15,9 @@ local MODULE_SPECS = {
   { name = "theme", mod = "avim.ui.theme" },
   { name = "updater", mod = "avim.core.updater" },
   { name = "workspace", mod = "avim.workspace" },
+  { name = "explorer", mod = "avim.explorer" },
   { name = "picker", mod = "avim.picker" },
+  { name = "workflow", mod = "avim.workflow" },
   { name = "spec", mod = "avim.spec" },
   { name = "review", mod = "avim.review" },
   { name = "diagnostics", mod = "avim.review.diagnostics" },
@@ -24,6 +26,7 @@ local MODULE_SPECS = {
   { name = "agent_config", mod = "avim.agent_config" },
   { name = "customize", mod = "avim.customize" },
   { name = "help", mod = "avim.ui.help" },
+  { name = "winbar", mod = "avim.ui.winbar" },
   { name = "statusline", mod = "avim.ui.statusline" },
   { name = "dashboard", mod = "avim.ui.dashboard" },
 }
@@ -106,7 +109,7 @@ function M.setup(opts)
 
   local user_options = ensure_table("options")
   local user_modules = ensure_table("modules")
-  local user_extras = ensure_table("extras")
+  local user_extras = vim.tbl_extend("force", { ["which-key"] = true }, ensure_table("extras"))
   local user_lazy = ensure_table("lazy")
   local user_core_plugin_opts = ensure_table("core_plugin_opts")
   local user_workflows = ensure_table("workflows")
@@ -138,7 +141,9 @@ function M.setup(opts)
     ["plugin-creator"] = pc_opts,
     ["agent-buffer"] = get_core_plugin_opts("agent-buffer"),
     ["loong"] = get_core_plugin_opts("loong"),
+    ["mini.icons"] = get_core_plugin_opts("mini.icons"),
     ["mini.pick"] = get_core_plugin_opts("mini.pick"),
+    ["nvim-tree"] = get_core_plugin_opts("nvim-tree"),
     ["gitsigns"] = get_core_plugin_opts("gitsigns"),
   }
 
@@ -176,7 +181,7 @@ function M.setup(opts)
   end
 
   local disabled_plugins = {}
-  for _, pname in ipairs({ "picker", "gitsigns", "plugin_creator", "theme" }) do
+  for _, pname in ipairs({ "explorer", "picker", "gitsigns", "plugin_creator", "theme" }) do
     local pcfg = user_modules[pname]
     if pcfg == false or (type(pcfg) == "table" and pcfg.enabled == false) then
       disabled_plugins[pname] = true
@@ -188,6 +193,7 @@ function M.setup(opts)
 
   run_core("options", function() require("avim.core.options").setup(user_options) end)
   run_core("keymaps", function() require("avim.core.keymaps").setup(user_options) end)
+  run_core("mode", function() require("avim.core.mode").setup(user_options) end)
   run_core("lazy", function() require("avim.core.lazy").setup(user_lazy, user_extras) end)
   run_core("agent", function() require("avim.agent").setup() end)
 

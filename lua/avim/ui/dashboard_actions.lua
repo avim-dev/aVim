@@ -88,14 +88,27 @@ function M.action_continue()
 end
 
 function M.action_agent(pick)
+  local dock = package.loaded["avim.ui.agent_dock"]
+  local dock_win = (type(dock) == "table" and type(dock.find_win) == "function") and dock.find_win() or nil
   if pick then
+    if dock_win and vim.api.nvim_win_is_valid(dock_win) then
+      vim.api.nvim_set_current_win(dock_win)
+      return
+    end
     agent.pick_profile({ smods = { vertical = true } })
     return
   end
   local ab = get_ab()
-  if ab then
-    ab.open(nil, { smods = { vertical = true } })
+  if not ab then
+    return
   end
+  if dock_win and vim.api.nvim_win_is_valid(dock_win) then
+    vim.api.nvim_set_current_win(dock_win)
+    dock.prepare_win_for_agent(dock_win)
+    ab.open(nil, { smods = {} })
+    return
+  end
+  ab.open(nil, { smods = { vertical = true } })
 end
 
 function M.action_spec(with_agent)
@@ -128,76 +141,14 @@ function M.action_uat()
 end
 
 function M.action_workflow()
-  local ap_ok, ap = pcall(require, "agent-powers")
-  local ws = loaded_workspace()
-  local wf = (ws and type(ws.active_workflow) == "function") and ws.active_workflow()
-    or (ap_ok and type(ap.current) == "function" and ap.current(project.root()) or nil)
-  local board_label = wf
-      and ("0. Workflow Board — %s [%s] (manage stages, audits & gates)"):format(wf.stage, wf.status)
-    or "0. Workflow Board — Start or pick a Spec & Audit workflow"
-
-  local specs = {
-    {
-      when = ap_ok and type(ap.status_panel) == "function",
-      label = board_label,
-      run = function() ap.status_panel() end,
-    },
-    {
-      when = M.mod_enabled("spec"),
-      label = "1. Project Docs — Open truth docs (spec.md / AGENTS / checklist)",
-      run = function()
-        local root = project.root()
-        local docs = (ap_ok and type(ap.discover_docs) == "function") and ap.discover_docs(root) or {}
-        if #docs > 0 then
-          vim.ui.select(docs, { prompt = "Open project truth doc:" }, function(rel)
-            if rel then
-              fs.open_file(root .. "/" .. rel)
-            end
-          end)
-        else
-          M.action_spec(false)
-        end
-      end,
-    },
-    {
-      when = M.mod_enabled("review"),
-      label = "2. Diff Review  — Open side-by-side Git Diff Review workbench",
-      run = M.action_review,
-    },
-    {
-      when = M.mod_enabled("test"),
-      label = "3. Run Tests    — Execute project test command (:AVimTest)",
-      run = function() require("avim.test").run(nil, { open_output = true }) end,
-    },
-    {
-      when = M.mod_enabled("test"),
-      label = "4. Verify / UAT — Open uat.md + Tester/Debug Agent split",
-      run = M.action_uat,
-    },
-    {
-      when = M.mod_enabled("debug"),
-      label = "5. Debug Repro  — Run repro command & capture failure bundle",
-      run = function() require("avim.debug").run_repro(nil, {}) end,
-    },
-  }
-
-  local choices = {}
-  for _, item in ipairs(specs) do
-    if item.when then
-      choices[#choices + 1] = item
-    end
+  if M.mod_enabled("workflow") then
+    require("avim.workflow").next_step()
+    return
   end
-
-  vim.ui.select(choices, {
-    prompt = "Workflow (Specify deeply -> Implement continuously -> Audit independently):",
-    format_item = function(item)
-      return item.label
-    end,
-  }, function(choice)
-    if choice and type(choice.run) == "function" then
-      choice.run()
-    end
-  end)
+  local ap_ok, ap = pcall(require, "agent-powers")
+  if ap_ok and type(ap.pick_and_start) == "function" then
+    ap.pick_and_start({ open_panel = true })
+  end
 end
 
 function M.action_project(on_refresh)
@@ -258,6 +209,14 @@ function M.action_settings()
   end)
 end
 
+function M.action_explorer()
+  if not M.mod_enabled("explorer") then
+    vim.notify("aVim: explorer module is disabled", vim.log.levels.WARN)
+    return
+  end
+  require("avim.explorer").toggle()
+end
+
 function M.action_open_file()
   if M.mod_enabled("picker") then
     require("avim.picker").files()
@@ -274,28 +233,32 @@ end
 ---@return table[]
 function M.entries(on_refresh)
   local list = {
-    { key = "c", label = "Continue", desc = "Resume active agent, spec.md, or recent project", run = M.action_continue },
-    { key = "a", label = "Agent", desc = "Open default CLI Agent  (A: pick profile)", run = function() M.action_agent(false) end },
-    { key = "w", label = "Workflow", desc = "Specify deeply -> Implement continuously -> Audit independently", run = M.action_workflow },
+    { key = "c", icon = "continue", hl = "AVimBrandGreen", section = "start", label = "Continue", desc = "Resume last session", run = M.action_continue },
+    { key = "a", icon = "agent", hl = "AVimBrandGreen", section = "start", label = "Agent", desc = "Open Agent (A: pick)", run = function() M.action_agent(false) end },
+    { key = "w", icon = "workflow", hl = "AVimBrandTeal", section = "start", label = "Workflow", desc = "SDD / Audit / Wiki", run = M.action_workflow },
   }
   if M.mod_enabled("spec") then
-    list[#list + 1] = { key = "e", label = "  ↳ Spec", desc = "Quick-open spec.md  (E: split with Agent)", run = function() M.action_spec(false) end }
+    list[#list + 1] = { key = "e", icon = "spec", hl = "AVimBrandCyan", section = "workbench", label = "Spec", desc = "spec.md (E: +Agent)", run = function() M.action_spec(false) end }
   end
   if M.mod_enabled("review") then
-    list[#list + 1] = { key = "d", label = "  ↳ Diff Review", desc = "Side-by-side Git Diff Review workbench", run = M.action_review }
+    list[#list + 1] = { key = "d", icon = "review", hl = "AVimBrandCyan", section = "workbench", label = "Diff Review", desc = "Side-by-side Git diff", run = M.action_review }
   end
   if M.mod_enabled("test") then
-    list[#list + 1] = { key = "u", label = "  ↳ UAT / Debug", desc = "Open uat.md + Tester/Debug Agent split", run = M.action_uat }
+    list[#list + 1] = { key = "u", icon = "uat", hl = "AVimBrandCyan", section = "workbench", label = "UAT / Debug", desc = "uat.md + Tester Agent", run = M.action_uat }
   end
+  if M.mod_enabled("explorer") then
+    list[#list + 1] = { key = "t", icon = "explorer", hl = "AVimSection", section = "nav", label = "Explorer", desc = "Toggle file tree", run = M.action_explorer }
+  end
+  list[#list + 1] = { key = "f", icon = "files", hl = "AVimSection", section = "nav", label = "Open file", desc = "Fuzzy find files", run = M.action_open_file }
   if M.mod_enabled("workspace") then
-    list[#list + 1] = { key = "r", label = "Project", desc = "Switch project workspace", run = function() M.action_project(on_refresh) end }
+    list[#list + 1] = { key = "r", icon = "project", hl = "AVimSection", section = "nav", label = "Project", desc = "Switch workspace", run = function() M.action_project(on_refresh) end }
   end
-  list[#list + 1] = { key = "s", label = "Settings", desc = "CLI Agent configs, plugins, :checkhealth avim", run = M.action_settings }
-  list[#list + 1] = { key = "f", label = "Open file", desc = "Native file open", subtle = true, run = M.action_open_file }
+  list[#list + 1] = { key = "m", icon = "mode", hl = "AVimMuted", section = "system", label = "Input Mode", desc = "Vim / Mouse mode", subtle = true, run = function() vim.cmd("AVimMode") end }
+  list[#list + 1] = { key = "s", icon = "settings", hl = "AVimMuted", section = "system", label = "Settings", desc = "Theme & CLI configs", subtle = true, run = M.action_settings }
   if M.mod_enabled("help") then
-    list[#list + 1] = { key = "?", label = "aVim Menu", desc = "Search all actions & shortcuts (<leader>?)", subtle = true, run = function() require("avim.ui.help").open() end }
+    list[#list + 1] = { key = "?", icon = "menu", hl = "AVimMuted", section = "system", label = "aVim Menu", desc = "Search all commands", subtle = true, run = function() require("avim.ui.help").open() end }
   end
-  list[#list + 1] = { key = "q", label = "Quit", desc = "Exit aVim", subtle = true, run = function() vim.cmd("confirm qa") end }
+  list[#list + 1] = { key = "qq", icon = "quit", hl = "AVimMuted", section = "system", label = "Quit", desc = "Exit aVim", subtle = true, run = function() vim.cmd("confirm qa") end }
   return list
 end
 

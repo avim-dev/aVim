@@ -77,11 +77,19 @@ function M.user_dir(config_root)
   return base .. "/lua/user"
 end
 
----Find a sibling plugin directory next to aVim (useful for local multi-repo setups).
+---Find a sibling plugin directory next to aVim (resolves symlinks/junctions for local multi-repo setups).
 ---@param name string
 ---@return string|nil
 function M.sibling_dir(name)
   local root = M.config_root()
+  local uv = vim.uv or vim.loop
+  if uv and type(uv.fs_realpath) == "function" then
+    local real = uv.fs_realpath(root)
+    if type(real) == "string" and real ~= "" then
+      real = real:gsub("^\\\\%?\\", "")
+      root = M.normalize(real)
+    end
+  end
   local parent = vim.fs.dirname(root)
   if not parent or parent == "" then
     return nil
