@@ -128,7 +128,7 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 |---|---|
 | `<leader>gr` / `<leader>ac` | Open Side-by-Side Git Diff Review / send selection + review comment (`:AVimReviewComment[!]`) |
 | `:AVimReviewFileComment[!] [msg]` | Send file-level architecture or style review comment to Agent (sidebar: `c`) |
-| `:AVimReviewRefresh` / `:AVimReviewClose` | Refresh Diff Review file list / close Review tab |
+| `:AVimReviewRefresh[!]` / `:AVimReviewClose` | Refresh Diff Review file list (`!` re-anchors cwd) / close Review tab |
 | `:AVimReviewStage` / `:AVimReviewRevert[!]` | Stage / revert reviewed file |
 | `<leader>gs` / `<leader>gu` / `<leader>gx` | Stage / unstage / revert diff hunk at cursor (saved Git files) |
 | `<leader>gb` | Toggle inline Git blame (buffer-local via `gitsigns.nvim`) |
@@ -170,7 +170,19 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 
 All personal customizations live inside `lua/user/` (ignored by git, never touching core `lua/avim/`):
 
-- **`lua/user/config.lua`** — Declarative config table loaded **before** `aVim` initializes (`options`, `modules`, `extras`, `lazy`, `workflows`, `agent_powers`, `plugin_creator`, `core_plugin_opts`):
+- **`lua/user/config.lua`** — Declarative config table loaded **before** `aVim` initializes (`options`, `modules`, `extras`, `lazy`, `workflows`, `agent_powers`, `plugin_creator`, `core_plugin_opts`). Common tweaks take a few lines (or ask `:AVimCustomize`):
+
+```lua
+-- lua/user/config.lua
+return {
+  options = { relativenumber = false }, -- any vim.opt key + aVim specials
+  extras = { ["which-key"] = true },    -- opt-in: test, debug, which-key
+  agent_powers = { roles = { main = "claude", auditor = "codex" } },
+}
+```
+
+<details>
+<summary>Full <code>lua/user/config.lua</code> reference (all options, module toggles, workflows & plugin opts)</summary>
 
 ```lua
 -- lua/user/config.lua
@@ -244,6 +256,8 @@ return {
   },
 }
 ```
+
+</details>
 
 - **`lua/user/init.lua`** — Imperative Lua loaded **after** `aVim` initializes (advanced keymaps, custom autocmds, or dynamic plugin hooks; standard `vim.opt` toggles like `number`, `relativenumber`, `cursorline`, or `wrap` can be set declaratively in `lua/user/config.lua`'s `options` table or here).
 - **`lua/user/plugins/*.lua`** — `lazy.nvim` specs and overrides for additional community plugins (standalone custom Neovim plugins authored with AI live under `lua/user/local/` via `:PluginCreate`).

@@ -126,7 +126,7 @@ cd aVim
 |---|---|
 | `<leader>gr` / `<leader>ac` | 打开左右分栏 Git Diff Review / 发送选区与评论（`:AVimReviewComment[!]`） |
 | `:AVimReviewFileComment[!] [msg]` | 发送文件级架构或风格评论给 Agent（侧栏快捷键：`c`） |
-| `:AVimReviewRefresh` / `:AVimReviewClose` | 刷新 Diff Review 变更列表 / 关闭 Review 标签页 |
+| `:AVimReviewRefresh[!]` / `:AVimReviewClose` | 刷新 Diff Review 变更列表（`!` 重锚定 cwd） / 关闭 Review 标签页 |
 | `:AVimReviewStage` / `:AVimReviewRevert[!]` | 暂存 / 还原当前审阅文件 |
 | `<leader>gs` / `<leader>gu` / `<leader>gx` | 暂存 / 取消暂存 / 还原光标所在 Hunk（已保存的 Git 文件） |
 | `<leader>gb` | 切换行内 Git Blame（Git 缓冲区内由 `gitsigns.nvim` 提供） |
@@ -168,7 +168,19 @@ cd aVim
 
 所有个人定制统一放在 `lua/user/` 目录内（默认由 `.gitignore` 忽略，绝不触碰核心 `lua/avim/`）：
 
-- **`lua/user/config.lua`** — 声明式配置表，在 `aVim` 初始化**之前**自动读取（控制 `options`、`modules`、`extras`、`lazy`、`workflows`、`agent_powers`、`plugin_creator`、`core_plugin_opts`）：
+- **`lua/user/config.lua`** — 声明式配置表，在 `aVim` 初始化**之前**自动读取（控制 `options`、`modules`、`extras`、`lazy`、`workflows`、`agent_powers`、`plugin_creator`、`core_plugin_opts`）。常见调整只需几行（也可直接运行 `:AVimCustomize` 让 AI 代改）：
+
+```lua
+-- lua/user/config.lua
+return {
+  options = { relativenumber = false }, -- 任意 vim.opt 键 + aVim 专属选项
+  extras = { ["which-key"] = true },    -- 按需启用：test、debug、which-key
+  agent_powers = { roles = { main = "claude", auditor = "codex" } },
+}
+```
+
+<details>
+<summary>完整 <code>lua/user/config.lua</code> 参考（全部选项、模块开关、工作流与核心插件参数）</summary>
 
 ```lua
 -- lua/user/config.lua
@@ -242,6 +254,8 @@ return {
   },
 }
 ```
+
+</details>
 
 - **`lua/user/init.lua`** — 命令式配置入口，在 `aVim` 初始化**之后**执行（适合自定义键位、autocmd 或动态插件逻辑；常规 `vim.opt` 选项如 `number`/`relativenumber`/`cursorline`/`wrap` 既可在 `lua/user/config.lua` 的 `options` 中声明，也可在此覆写）。
 - **`lua/user/plugins/*.lua`** — 额外社区插件的 `lazy.nvim` Spec 与覆写（使用 AI 从零创作的独立本地插件统一放在 `lua/user/local/`，通过 `:PluginCreate` 管理）。

@@ -520,6 +520,9 @@ local ok_test, test_err = pcall(function()
     if vim.fn.isdirectory(sib_parent .. "/agent-buffer.nvim/lua") == 1 and vim.fn.isdirectory(sib_parent .. "/agent-powers.nvim/lua") == 1 then
       copy_dir_simple(sib_parent .. "/agent-buffer.nvim/lua", fake_lazy_root .. "/agent-buffer.nvim/lua")
       copy_dir_simple(sib_parent .. "/agent-powers.nvim/lua", fake_lazy_root .. "/agent-powers.nvim/lua")
+      if vim.fn.isdirectory(sib_parent .. "/agent-powers.nvim/prompts") == 1 then
+        copy_dir_simple(sib_parent .. "/agent-powers.nvim/prompts", fake_lazy_root .. "/agent-powers.nvim/prompts")
+      end
       local full_wf_user = vim.fs.dirname(standalone_copy) .. "/wf_user"
       vim.fn.mkdir(full_wf_user, "p")
       vim.fn.writefile({
