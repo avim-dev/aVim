@@ -1,5 +1,7 @@
+local fs = require("avim.core.fs")
 local git = require("avim.core.git")
 local platform = require("avim.core.platform")
+local project = require("avim.core.project")
 
 local M = {}
 
@@ -18,27 +20,14 @@ local function projects_file()
   return platform.state_dir() .. "/projects.json"
 end
 
-local function display_name(p)
-  local base = vim.fs.basename(p)
-  if type(base) == "string" and base ~= "" then
-    return base
-  end
-  return p
-end
-
 local function refresh_cache(cwd)
   cwd = platform.normalize(cwd or vim.fn.getcwd())
   if cached_cwd == cwd and cached_root then
     return cached_root
   end
   cached_cwd = cwd
-  local found = vim.fs.find(".git", { path = cwd, upward = true })
-  if found and found[1] then
-    cached_root = platform.normalize(vim.fs.dirname(found[1]))
-  else
-    cached_root = cwd
-  end
-  cached_name = display_name(cached_root)
+  cached_root = project.find_git_root(cwd)
+  cached_name = project.display_name(cached_root)
   return cached_root
 end
 
@@ -54,11 +43,7 @@ function M.root(start_path)
   if base == cached_cwd and cached_root then
     return cached_root
   end
-  local found = vim.fs.find(".git", { path = base, upward = true })
-  if found and found[1] then
-    return platform.normalize(vim.fs.dirname(found[1]))
-  end
-  return base
+  return project.find_git_root(base)
 end
 
 ---Short display name for a project root.
@@ -69,7 +54,7 @@ function M.name(root_dir)
     refresh_cache(vim.fn.getcwd())
     return cached_name
   end
-  return display_name(platform.normalize(root_dir))
+  return project.display_name(root_dir)
 end
 
 ---Zero-I/O cached name for high-frequency callers such as statusline.
@@ -88,18 +73,18 @@ function M.invalidate_cache()
   cached_name = nil
 end
 
----Path to project's plan.md.
+---Path to project's spec.md.
 ---@param root_dir? string
 ---@return string
-function M.plan_file(root_dir)
-  return (root_dir or M.root()) .. "/plan.md"
+function M.spec_file(root_dir)
+  return project.file("spec", root_dir or M.root())
 end
 
 ---Path to project's uat.md.
 ---@param root_dir? string
 ---@return string
 function M.uat_file(root_dir)
-  return (root_dir or M.root()) .. "/uat.md"
+  return project.file("uat", root_dir or M.root())
 end
 
 ---Read recent projects list from Neovim state dir (strictly read-only, never creates dirs or touches git tree).
@@ -155,7 +140,7 @@ function M.record_project(root_dir, opts)
   local ok_enc, encoded = pcall(vim.json.encode, updated)
   if ok_enc then
     local target = projects_file()
-    if not platform.write_file_atomic(target, { encoded }) then
+    if not fs.write_file_atomic(target, { encoded }) then
       vim.notify("aVim workspace: failed to persist recent projects to " .. target, vim.log.levels.WARN)
     end
   end
@@ -194,50 +179,56 @@ local function cached_branch_lookup(dir)
   return true, entry.branch or nil
 end
 
----Synchronous git branch lookup (cached per project root; negative cache expires after 10s).
----@param root_dir? string
----@param opts? { refresh?: boolean }
----@return string|nil
-function M.git_branch(root_dir, opts)
+local function store_branch(dir, ok, out)
+  local branch = nil
+  if ok then
+    local trimmed = vim.trim(out or "")
+    if trimmed ~= "" then
+      branch = trimmed
+    end
+  end
+  branch_cache[dir] = { branch = branch or false, ts = os.time() }
+  return branch
+end
+
+local function query_git_branch(root_dir, opts, cb)
   opts = opts or {}
   local dir = platform.normalize(root_dir or M.root())
   if not opts.refresh then
     local hit, val = cached_branch_lookup(dir)
     if hit then
+      if cb then
+        cb(val)
+        return nil
+      end
       return val
     end
   end
-  local ok, out = git.run(dir, { "rev-parse", "--abbrev-ref", "HEAD" }, { timeout = 5000 })
-  if not ok then
-    branch_cache[dir] = { branch = false, ts = os.time() }
+  local args = { "rev-parse", "--abbrev-ref", "HEAD" }
+  if cb then
+    git.dispatch(dir, args, { timeout = 5000 }, function(ok, out)
+      cb(store_branch(dir, ok, out))
+    end)
     return nil
   end
-  local branch = vim.trim(out)
-  branch_cache[dir] = { branch = branch ~= "" and branch or false, ts = os.time() }
-  return branch_cache[dir].branch or nil
+  local ok, out = git.dispatch(dir, args, { timeout = 5000 })
+  return store_branch(dir, ok, out)
 end
 
----Non-blocking git branch lookup so startup UI (e.g. Dashboard) never stalls on git.
+---Non-blocking git branch lookup (primary API so UI surfaces never stall on git).
 ---@param root_dir? string
 ---@param cb fun(branch: string|nil)
-function M.git_branch_async(root_dir, cb)
-  local dir = platform.normalize(root_dir or M.root())
-  local hit, val = cached_branch_lookup(dir)
-  if hit then
-    cb(val)
-    return
-  end
-  git.run_async(dir, { "rev-parse", "--abbrev-ref", "HEAD" }, { timeout = 5000 }, function(ok, out)
-    local branch = nil
-    if ok then
-      local trimmed = vim.trim(out)
-      if trimmed ~= "" then
-        branch = trimmed
-      end
-    end
-    branch_cache[dir] = { branch = branch or false, ts = os.time() }
-    cb(branch)
-  end)
+---@param opts? { refresh?: boolean }
+function M.git_branch_async(root_dir, cb, opts)
+  query_git_branch(root_dir, opts, cb)
+end
+
+---Thin synchronous wrapper over `query_git_branch` (cached per project root).
+---@param root_dir? string
+---@param opts? { refresh?: boolean }
+---@return string|nil
+function M.git_branch(root_dir, opts)
+  return query_git_branch(root_dir, opts)
 end
 
 ---Active agent-powers workflow run associated with a project root (or nil).
@@ -265,7 +256,7 @@ function M.context(root_dir)
   return {
     root = root,
     name = M.name(root),
-    plan_exists = vim.fn.filereadable(M.plan_file(root)) == 1,
+    spec_exists = vim.fn.filereadable(M.spec_file(root)) == 1,
     uat_exists = vim.fn.filereadable(M.uat_file(root)) == 1,
     agents = agents,
     workflow = M.active_workflow(root),
@@ -323,6 +314,14 @@ function M.setup()
       M.pick_project()
     end
   end, { nargs = "?", complete = "dir", desc = "Switch active aVim project workspace" })
+
+  require("avim.core.actions").register({
+    group = "Project",
+    module = "workspace",
+    key = ":AVimProject",
+    label = "Switch project workspace",
+    cmd = "AVimProject",
+  })
 
   local group = vim.api.nvim_create_augroup("avim_workspace", { clear = true })
   vim.api.nvim_create_autocmd("DirChanged", {

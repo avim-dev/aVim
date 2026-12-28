@@ -1,7 +1,7 @@
 local agent = require("avim.agent")
 local keymaps = require("avim.core.keymaps")
 local platform = require("avim.core.platform")
-local workspace = require("avim.workspace")
+local project = require("avim.core.project")
 
 local M = {}
 
@@ -67,28 +67,23 @@ local BUILTIN_LSP_SERVERS = {
 
 local active_servers = {}
 
+---Return canonical `{ name, bin }` list of built-in read-only LSP server executables (Single Source of Truth).
+---@return { name: string, bin: string }[]
+function M.builtin_lsp_binaries()
+  local out = {}
+  for _, name in ipairs(BUILTIN_LSP_ORDER) do
+    local spec = BUILTIN_LSP_SERVERS[name]
+    if spec and type(spec.cmd) == "table" and type(spec.cmd[1]) == "string" then
+      out[#out + 1] = { name = name, bin = spec.cmd[1] }
+    end
+  end
+  return out
+end
+
 ---Return names of built-in read-only LSP servers enabled on this machine.
 ---@return string[]
 function M.enabled_servers()
   return vim.deepcopy(active_servers)
-end
-
-local function has_global_keymap(mode, lhs)
-  for _, m in ipairs(vim.api.nvim_get_keymap(mode)) do
-    if m.lhs == lhs then
-      return true
-    end
-  end
-  return false
-end
-
-local function has_user_keymap(bufnr, mode, lhs)
-  for _, m in ipairs(vim.api.nvim_buf_get_keymap(bufnr, mode)) do
-    if m.lhs == lhs then
-      return true
-    end
-  end
-  return has_global_keymap(mode, lhs)
 end
 
 local function setup_builtin_lsp(lsp_opts)
@@ -189,18 +184,7 @@ function M.format_diagnostics(bufnr, opts)
   end
 
   local full_path = vim.api.nvim_buf_get_name(bufnr)
-  local root = workspace.root()
-  local rel_path = full_path ~= "" and full_path or "[No Name]"
-  if full_path ~= "" then
-    local norm = platform.normalize(full_path)
-    local norm_root = platform.normalize(root)
-    local prefix = norm_root:sub(-1) == "/" and norm_root or (norm_root .. "/")
-    if platform.path_key(norm):sub(1, #prefix) == platform.path_key(prefix) then
-      rel_path = norm:sub(#prefix + 1)
-    else
-      rel_path = vim.fn.fnamemodify(full_path, ":~:.")
-    end
-  end
+  local rel_path = project.relative_path(full_path)
 
   local lines = {
     ("Please fix the following diagnostic(s) in `%s`:"):format(rel_path),
@@ -293,34 +277,32 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd("LspAttach", {
     group = group,
     callback = function(ev)
-      local bopts = { buffer = ev.buf, silent = true }
-      if not has_user_keymap(ev.buf, "n", "gd") then
-        vim.keymap.set("n", "gd", vim.lsp.buf.definition, vim.tbl_extend("force", bopts, { desc = "LSP: go to definition" }))
-      end
-      if not has_user_keymap(ev.buf, "n", "gr") then
-        vim.keymap.set("n", "gr", vim.lsp.buf.references, vim.tbl_extend("force", bopts, { desc = "LSP: list references" }))
-      end
-      if not has_user_keymap(ev.buf, "n", "K") then
-        vim.keymap.set("n", "K", vim.lsp.buf.hover, vim.tbl_extend("force", bopts, { desc = "LSP: hover docs" }))
-      end
+      keymaps.map_default("n", "gd", vim.lsp.buf.definition, { buffer = ev.buf, silent = true, desc = "LSP: go to definition" })
+      keymaps.map_default("n", "gr", vim.lsp.buf.references, { buffer = ev.buf, silent = true, desc = "LSP: list references" })
+      keymaps.map_default("n", "K", vim.lsp.buf.hover, { buffer = ev.buf, silent = true, desc = "LSP: hover docs" })
     end,
-    desc = "Wire minimal read-only LSP navigation without clobbering user buffer maps",
+    desc = "Wire minimal read-only LSP navigation without clobbering user buffer or global maps",
   })
 
-  keymaps.map_default("n", "]d", function()
-    vim.diagnostic.jump({ count = 1 })
-  end, { desc = "Next diagnostic" })
-  keymaps.map_default("n", "[d", function()
-    vim.diagnostic.jump({ count = -1 })
-  end, { desc = "Previous diagnostic" })
-  keymaps.map_default("n", "<leader>dd", vim.diagnostic.open_float, { desc = "Diagnostics: show line float" })
-
-  keymaps.map_default("n", "<leader>ad", function()
+  local actions = require("avim.core.actions")
+  actions.map("n", "<leader>ad", function()
     M.send_to_agent({ all = false, submit = true })
-  end, { desc = "Agent: send line diagnostics" })
-  keymaps.map_default("n", "<leader>aD", function()
+  end, { group = "Diagnostics", module = "diagnostics", desc = "Agent: send line diagnostics", label = "Send line diagnostics to Agent", cmd = "AVimSendDiagnostics" })
+  actions.map("n", "<leader>aD", function()
     M.send_to_agent({ all = true, submit = true })
-  end, { desc = "Agent: send all buffer diagnostics" })
+  end, { group = "Diagnostics", module = "diagnostics", desc = "Agent: send all buffer diagnostics", label = "Send all buffer diagnostics to Agent", cmd = "AVimSendDiagnostics!" })
+  actions.map("n", "<leader>dd", vim.diagnostic.open_float, { group = "Diagnostics", module = "diagnostics", desc = "Diagnostics: show line float", label = "Show line diagnostic float" })
+  actions.map("n", "]d", function()
+    vim.diagnostic.jump({ count = 1 })
+  end, { group = "Diagnostics", module = "diagnostics", desc = "Next diagnostic", label = "Jump to next diagnostic" })
+  actions.map("n", "[d", function()
+    vim.diagnostic.jump({ count = -1 })
+  end, { group = "Diagnostics", module = "diagnostics", desc = "Previous diagnostic", label = "Jump to previous diagnostic" })
+  actions.register_many({
+    { group = "Diagnostics", module = "diagnostics", key = "gd", label = "LSP go to definition", cmd = function() vim.lsp.buf.definition() end },
+    { group = "Diagnostics", module = "diagnostics", key = "gr", label = "LSP list references", cmd = function() vim.lsp.buf.references() end },
+    { group = "Diagnostics", module = "diagnostics", key = "K", label = "LSP hover documentation", cmd = function() vim.lsp.buf.hover() end },
+  })
 
   vim.api.nvim_create_user_command("AVimSendDiagnostics", function(cmd_opts)
     M.send_to_agent({ all = cmd_opts.bang, submit = true })

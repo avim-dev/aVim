@@ -1,9 +1,9 @@
 -- Unified thin picker adapter: delegates to mini.pick when installed,
 -- and falls back cleanly to native Neovim pickers when offline or without external plugins.
 
-local keymaps = require("avim.core.keymaps")
+local fs = require("avim.core.fs")
 local platform = require("avim.core.platform")
-local workspace = require("avim.workspace")
+local project = require("avim.core.project")
 
 local M = {}
 
@@ -18,7 +18,7 @@ end
 ---Find and open a file in the project (mini.pick files, or native completion input fallback).
 ---@param root? string
 function M.files(root)
-  root = root or workspace.root()
+  root = root or project.root()
   local pick = get_mini_pick()
   if pick and type(pick.builtin.files) == "function" then
     pick.builtin.files(nil, { source = { cwd = root } })
@@ -30,7 +30,7 @@ function M.files(root)
       if not target:match("^/") and not target:match("^%a:[/\\]") then
         target = root .. "/" .. target
       end
-      platform.open_file(target)
+      fs.open_file(target)
     end
   end)
 end
@@ -38,7 +38,7 @@ end
 ---Search text across the project (mini.pick grep_live, or native :vimgrep Quickfix fallback).
 ---@param root? string
 function M.grep(root)
-  root = root or workspace.root()
+  root = root or project.root()
   local pick = get_mini_pick()
   if pick and type(pick.builtin.grep_live) == "function" then
     pick.builtin.grep_live(nil, { source = { cwd = root } })
@@ -50,10 +50,17 @@ function M.grep(root)
     end
     local escaped_pat = vim.fn.escape(pattern, "/\\")
     local escaped_root = vim.fn.escape(platform.normalize(root), " \t\n*?[{`$\\%#'\"|!<")
-    local ok = pcall(vim.cmd, ("silent! vimgrep /\\V%s/j %s/**"):format(escaped_pat, escaped_root))
-    if ok then
-      vim.cmd("copen")
+    local ok, err = pcall(vim.cmd, ("silent vimgrep /\\V%s/j %s/**"):format(escaped_pat, escaped_root))
+    if not ok then
+      local msg = tostring(err)
+      if msg:find("E480", 1, true) then
+        vim.notify(("aVim grep: no matches for '%s'"):format(pattern), vim.log.levels.INFO)
+      else
+        vim.notify("aVim grep failed: " .. msg, vim.log.levels.WARN)
+      end
+      return
     end
+    vim.cmd("copen")
   end)
 end
 
@@ -103,9 +110,10 @@ function M.setup()
     M.buffers()
   end, { desc = "Switch open buffer" })
 
-  keymaps.map_default("n", "<leader>ff", "<cmd>AVimFiles<cr>", { desc = "Find files" })
-  keymaps.map_default("n", "<leader>fg", "<cmd>AVimGrep<cr>", { desc = "Live grep in project" })
-  keymaps.map_default("n", "<leader>fb", "<cmd>AVimBuffers<cr>", { desc = "Switch buffer" })
+  local actions = require("avim.core.actions")
+  actions.map("n", "<leader>ff", "<cmd>AVimFiles<cr>", { group = "Editor & System", module = "picker", desc = "Find files", label = "Find files in project (:AVimFiles)", cmd = "AVimFiles" })
+  actions.map("n", "<leader>fg", "<cmd>AVimGrep<cr>", { group = "Editor & System", module = "picker", desc = "Live grep in project", label = "Live grep across project (:AVimGrep)", cmd = "AVimGrep" })
+  actions.map("n", "<leader>fb", "<cmd>AVimBuffers<cr>", { group = "Editor & System", module = "picker", desc = "Switch buffer", label = "Switch open buffer (:AVimBuffers)", cmd = "AVimBuffers" })
 end
 
 return M

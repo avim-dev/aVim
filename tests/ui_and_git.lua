@@ -48,15 +48,30 @@ local ok_test, test_err = pcall(function()
   assert_true(vim.api.nvim_win_is_valid(hwin), "help palette floating window valid")
   assert_eq(vim.bo[hbuf].filetype, "avim-help", "help palette filetype")
   local htext = table.concat(vim.api.nvim_buf_get_lines(hbuf, 0, -1, false), "\n")
-  for _, needle in ipairs({ "[Agent]", "[Workflow]", "[Review]", "[Test & UAT]", "[Debug]", "[Settings]", ":AVimReviewStage", ":AVimReviewRevert", "<leader>gs", "<leader>gu", "<leader>gx", "<leader>tx", "<leader>dl", "<leader>an", "]d", "[d", "gd", "gr", "K" }) do
+  for _, needle in ipairs({ "[Agent]", "[Workflow]", "[Review]", "[Test & UAT]", "[Debug]", "[Settings]", ":AVimReviewStage", ":AVimReviewRevert", ":AVimReviewClose", ":AVimTestStop", ":AVimDebugStop", ":AVimCustomizeEdit", ":AVimCustomizeRestore!", "<leader>gs", "<leader>gu", "<leader>gx", "<leader>tx", "<leader>dl", "<leader>an", "]d", "[d", "gd", "gr", "K" }) do
     assert_true(htext:find(needle, 1, true) ~= nil, "help palette contains " .. needle)
+  end
+  -- Every registered AVim* user command (except AVimHelp itself) is discoverable in aVim Menu
+  local menu_cmds = {}
+  for _, item in ipairs(help.actions()) do
+    if type(item.cmd) == "string" then
+      local base = item.cmd:match("^([%w_]+)")
+      if base then
+        menu_cmds[base] = true
+      end
+    end
+  end
+  for cname in pairs(vim.api.nvim_get_commands({})) do
+    if cname:sub(1, 4) == "AVim" and cname ~= "AVimHelp" then
+      assert_true(menu_cmds[cname] == true, "aVim Menu covers registered command :" .. cname)
+    end
   end
   vim.api.nvim_win_close(hwin, true)
 
-  -- 2. Dashboard includes Action Guide entry & double-click mapping
+  -- 2. Dashboard includes aVim Menu entry & double-click mapping
   local dbuf = require("avim.ui.dashboard").open()
   local dtext = table.concat(vim.api.nvim_buf_get_lines(dbuf, 0, -1, false), "\n")
-  assert_true(dtext:find("Action Guide", 1, true) ~= nil, "Dashboard shows Action Guide")
+  assert_true(dtext:find("aVim Menu", 1, true) ~= nil, "Dashboard shows aVim Menu")
   assert_true(dtext:find("double-click", 1, true) ~= nil, "Dashboard hints mouse double-click")
   local has_dbl = false
   for _, m in ipairs(vim.api.nvim_buf_get_keymap(dbuf, "n")) do
@@ -359,14 +374,151 @@ local ok_test, test_err = pcall(function()
   assert_eq(vim.fn.filereadable(avim_root .. "/README.md"), 1, "README.md exists")
   assert_eq(vim.fn.filereadable(avim_root .. "/README.zh-CN.md"), 1, "README.zh-CN.md exists")
 
-  -- 6. Strict help module disabling hides Action Guide from Dashboard
+  -- 6. Strict help module disabling hides aVim Menu row from Dashboard
   local avim = require("avim")
   avim._reset_for_test()
   avim.setup({ modules = { help = false } })
   assert_eq(avim.is_enabled("help"), false, "help module disabled")
   local dbuf2 = require("avim.ui.dashboard").open()
   local dtext2 = table.concat(vim.api.nvim_buf_get_lines(dbuf2, 0, -1, false), "\n")
-  assert_true(dtext2:find("Action Guide", 1, true) == nil, "disabled help hidden from Dashboard")
+  assert_true(dtext2:find("[?]  aVim Menu", 1, true) == nil, "disabled help hidden from Dashboard")
+
+  -- 7. layout.toggle_agent matches monorepo subdirectory agents (is_subpath) and refuses to tear apart Diff Review tab
+  local agent_mod = require("avim.agent")
+  local ab_l = require("agent-buffer")
+  local sub_cwd = tmp_repo .. "/packages/web"
+  vim.fn.mkdir(sub_cwd, "p")
+  local sub_buf = vim.api.nvim_create_buf(true, false)
+  local other_buf = vim.api.nvim_create_buf(true, false)
+  local orig_ab_list, orig_ab_status = ab_l.list, ab_l.status
+  ab_l.status = function(b)
+    if b == sub_buf then
+      return { bufnr = sub_buf, profile = "claude", status = "running", running = true, cwd = sub_cwd }
+    elseif b == other_buf then
+      return { bufnr = other_buf, profile = "codex", status = "running", running = true, cwd = tmp_state }
+    end
+    return orig_ab_status(b)
+  end
+  ab_l.list = function()
+    return {
+      { bufnr = other_buf, profile = "codex", status = "running", cwd = tmp_state, started_at = 200 },
+      { bufnr = sub_buf, profile = "claude", status = "running", cwd = sub_cwd, started_at = 100 },
+    }
+  end
+  local orig_cwd_l = vim.fn.getcwd()
+  vim.cmd.cd(vim.fn.fnameescape(tmp_repo))
+  require("avim.workspace").invalidate_cache()
+  vim.cmd("tabnew")
+  local toggled_mode = agent_mod.toggle_agent()
+  assert_eq(toggled_mode, "split", "toggle_agent opens split with preferred running agent")
+  assert_eq(vim.api.nvim_get_current_buf(), sub_buf, "layout prefers agent running inside project subdirectory over newer unrelated agent")
+  vim.cmd("tabclose!")
+  vim.cmd.cd(vim.fn.fnameescape(orig_cwd_l))
+  ab_l.list, ab_l.status = orig_ab_list, orig_ab_status
+  vim.api.nvim_buf_delete(sub_buf, { force = true })
+  vim.api.nvim_buf_delete(other_buf, { force = true })
+
+  -- Zoom guard inside Diff Review tab preserves all 3 review panes
+  vim.fn.writefile({ "line = 2" }, tmp_repo .. "/multi.lua")
+  assert_eq(review.open(tmp_repo), true, "open Diff Review tab for zoom guard test")
+  local wins_before_zoom = #vim.api.nvim_tabpage_list_wins(0)
+  assert_eq(agent_mod.toggle_zoom_agent(), "split", "toggle_zoom_agent refuses to destroy Diff Review tab")
+  assert_eq(#vim.api.nvim_tabpage_list_wins(0), wins_before_zoom, "Diff Review 3-pane layout stays intact after zoom attempt")
+  review.close()
+
+  -- 8. Multi-tab layout isolation & cycle_running reusing an exited agent window
+  local layout_mod = require("avim.agent.layout")
+  layout_mod.reset()
+  local ab_mt = require("agent-buffer")
+  local run_agent_buf = vim.api.nvim_create_buf(true, false)
+  local exited_agent_buf = vim.api.nvim_create_buf(true, false)
+  local tab1_code_buf = vim.api.nvim_create_buf(true, false)
+  local tab2_code_buf = vim.api.nvim_create_buf(true, false)
+  local orig_mt_list, orig_mt_status = ab_mt.list, ab_mt.status
+  ab_mt.status = function(b)
+    if b == run_agent_buf then
+      return { bufnr = run_agent_buf, profile = "claude", status = "running", running = true, cwd = tmp_repo }
+    elseif b == exited_agent_buf then
+      return { bufnr = exited_agent_buf, profile = "codex", status = "exited", running = false, cwd = tmp_repo }
+    end
+    return orig_mt_status(b)
+  end
+  ab_mt.list = function()
+    return {
+      { bufnr = run_agent_buf, profile = "claude", status = "running", cwd = tmp_repo, started_at = 300 },
+    }
+  end
+
+  vim.cmd("tabnew")
+  local tab1 = vim.api.nvim_get_current_tabpage()
+  vim.api.nvim_set_current_buf(tab1_code_buf)
+  layout_mod.track_code_focus(vim.api.nvim_get_current_win(), tab1_code_buf)
+
+  vim.cmd("tabnew")
+  local tab2 = vim.api.nvim_get_current_tabpage()
+  vim.api.nvim_set_current_buf(tab2_code_buf)
+  assert_eq(agent_mod.toggle_agent(), "split", "Tab 2 opens agent split")
+  assert_eq(agent_mod.toggle_agent(), "code_only", "Tab 2 hides agent split")
+  assert_eq(vim.api.nvim_get_current_tabpage(), tab2, "hiding agent in Tab 2 must not jump back to Tab 1")
+  assert_eq(vim.api.nvim_get_current_buf(), tab2_code_buf, "Tab 2 restores Tab 2 code buffer")
+
+  -- Zoom in Tab 1 then Tab 2: each tab restores its own code buffer independently
+  vim.api.nvim_set_current_tabpage(tab1)
+  assert_eq(agent_mod.toggle_zoom_agent(), "agent_only", "Tab 1 zooms to agent")
+  vim.api.nvim_set_current_tabpage(tab2)
+  assert_eq(agent_mod.toggle_zoom_agent(), "agent_only", "Tab 2 zooms to agent")
+  assert_eq(agent_mod.toggle_zoom_agent(), "split", "Tab 2 unzooms to split")
+  assert_eq(vim.api.nvim_get_current_buf(), tab2_code_buf, "Tab 2 unzoom restores Tab 2 code buffer")
+  vim.api.nvim_set_current_tabpage(tab1)
+  assert_eq(agent_mod.toggle_zoom_agent(), "split", "Tab 1 unzooms to split")
+  assert_eq(vim.api.nvim_get_current_buf(), tab1_code_buf, "Tab 1 unzoom restores Tab 1 code buffer")
+
+  -- cycle_running reuses an existing window showing an exited agent instead of opening a duplicate split
+  vim.api.nvim_set_current_tabpage(tab2)
+  vim.cmd("only")
+  vim.api.nvim_set_current_buf(tab2_code_buf)
+  vim.cmd("botright vertical sbuffer " .. exited_agent_buf)
+  local code_win_t2 = nil
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.api.nvim_win_get_buf(w) == tab2_code_buf then
+      code_win_t2 = w
+      break
+    end
+  end
+  vim.api.nvim_set_current_win(code_win_t2)
+  assert_eq(#vim.api.nvim_tabpage_list_wins(0), 2, "Tab 2 starts with 1 code window + 1 exited agent window")
+  assert_eq(agent_mod.cycle_running(1), run_agent_buf, "cycle_running activates the running agent")
+  assert_eq(#vim.api.nvim_tabpage_list_wins(0), 2, "cycle_running reuses exited agent window without extra split")
+
+  vim.cmd("tabclose!")
+  if vim.api.nvim_tabpage_is_valid(tab1) then
+    vim.api.nvim_set_current_tabpage(tab1)
+    vim.cmd("tabclose!")
+  end
+  ab_mt.list, ab_mt.status = orig_mt_list, orig_mt_status
+  for _, b in ipairs({ run_agent_buf, exited_agent_buf, tab1_code_buf, tab2_code_buf }) do
+    if vim.api.nvim_buf_is_valid(b) then
+      pcall(vim.api.nvim_buf_delete, b, { force = true })
+    end
+  end
+
+  -- Failed ab.open() during toggle_zoom_agent / toggle_agent MUST preserve existing code splits
+  vim.cmd("tabnew")
+  local split_a = vim.api.nvim_create_buf(true, false)
+  local split_b = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_set_current_buf(split_a)
+  vim.cmd("vsplit")
+  vim.api.nvim_set_current_buf(split_b)
+  local orig_fail_list, orig_fail_open = ab_mt.list, ab_mt.open
+  ab_mt.list = function() return {} end
+  ab_mt.open = function() return nil end
+  assert_eq(agent_mod.toggle_zoom_agent(), "code_only", "failed zoom open returns code_only")
+  assert_eq(#vim.api.nvim_tabpage_list_wins(0), 2, "failed zoom open preserves all existing code splits")
+  assert_eq(agent_mod.toggle_agent(), "code_only", "failed toggle_agent open returns code_only")
+  ab_mt.list, ab_mt.open = orig_fail_list, orig_fail_open
+  vim.cmd("tabclose!")
+  pcall(vim.api.nvim_buf_delete, split_a, { force = true })
+  pcall(vim.api.nvim_buf_delete, split_b, { force = true })
 end)
 
 vim.fn.delete(tmp_state, "rf")

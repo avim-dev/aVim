@@ -72,6 +72,24 @@ local ok_test, test_err = pcall(function()
   assert_true(vim.wait(5000, function() return done_rec ~= nil end, 20), "async test run finished")
   assert_eq(done_rec.code, 1, "failing test exit code captured")
 
+  local out_buf = nil
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == "avim-test-output" then
+      out_buf = b
+      break
+    end
+  end
+  assert_true(out_buf ~= nil, "test output scratch buffer created")
+  local out_ns = vim.api.nvim_create_namespace("avim_test_output_hl")
+  local out_marks = vim.api.nvim_buf_get_extmarks(out_buf, out_ns, 0, -1, { details = true })
+  local seen_hls = {}
+  for _, m in ipairs(out_marks) do
+    if m[4] and m[4].hl_group then
+      seen_hls[m[4].hl_group] = true
+    end
+  end
+  assert_true(seen_hls["AVimBadgeError"] and seen_hls["AVimBorder"] and seen_hls["AVimKey"], "test output buffer uses unified AVim* highlights via board.render")
+
   local qf = vim.fn.getqflist()
   assert_true(#qf >= 1, "Quickfix populated from failure output")
   assert_eq(qf[1].lnum, 42, "Quickfix parsed line number 42")
@@ -101,9 +119,14 @@ local ok_test, test_err = pcall(function()
   -- Mock agent-buffer to verify failure & Quickfix handoff reaches focused Agent
   local ab = require("agent-buffer")
   local agent_mod = require("avim.agent")
-  local orig_list, orig_send = ab.list, ab.send
+  local orig_list, orig_send, orig_status = ab.list, ab.send, ab.status
   local target_buf = vim.api.nvim_create_buf(false, true)
-  vim.b[target_buf].agent_buffer = { profile = "claude", status = "running" }
+  ab.status = function(b)
+    if b == target_buf then
+      return { bufnr = target_buf, profile = "claude", status = "running", running = true }
+    end
+    return orig_status(b)
+  end
   ab.list = function()
     return { { bufnr = target_buf, profile = "claude", status = "running", started_at = 100 } }
   end
@@ -251,7 +274,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(debug_mod.stop(tmp_proj), false, "second debug.stop() returns false when idle")
   assert_true(sent_messages[5].text:find("HEAD_MARKER_SHOULD_BE_DROPPED", 1, true) == nil, "big log head dropped by 64KB cap")
 
-  ab.list, ab.send = orig_list, orig_send
+  ab.list, ab.send, ab.status = orig_list, orig_send, orig_status
   agent_mod._reset_for_test()
 
   -- 5. Optional lazy Extras specs are valid, strictly lazy-loaded, and respect explicit adapters = {}

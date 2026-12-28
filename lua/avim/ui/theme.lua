@@ -2,13 +2,18 @@
 -- Zero external visual dependencies: harmonizes Dashboard, Statusline, Action Menu,
 -- Diff Review, and Workflow surfaces with whichever colorscheme is active.
 
-local keymaps = require("avim.core.keymaps")
+local fs = require("avim.core.fs")
 local platform = require("avim.core.platform")
 
 local M = {}
 
+local SIGNATURE_THEMES = {
+  "loong",
+  "loong-blade",
+  "loong-paper",
+}
+
 local CURATED_BUILTINS = {
-  "default",
   "habamax",
   "retrobox",
   "sorbet",
@@ -16,10 +21,10 @@ local CURATED_BUILTINS = {
   "lunaperche",
   "zaibatsu",
   "wildcharm",
+  "default",
 }
 
 local POPULAR_COMMUNITY = {
-  "loong",
   "tokyonight",
   "tokyonight-night",
   "tokyonight-storm",
@@ -71,7 +76,7 @@ function M.save_theme(name)
   if not ok_enc then
     return false
   end
-  return platform.write_file_atomic(theme_state_file(), { encoded })
+  return fs.write_file_atomic(theme_state_file(), { encoded })
 end
 
 ---Apply unified AVim* semantic highlight groups linked to the active colorscheme.
@@ -126,6 +131,9 @@ function M.available_themes()
     end
   end
 
+  for _, name in ipairs(SIGNATURE_THEMES) do
+    add(name)
+  end
   for _, name in ipairs(POPULAR_COMMUNITY) do
     add(name)
   end
@@ -190,6 +198,15 @@ function M.pick()
   end)
 end
 
+local function default_signature_theme()
+  for _, name in ipairs(vim.fn.getcompletion("loong", "color")) do
+    if name == "loong" then
+      return "loong"
+    end
+  end
+  return "habamax"
+end
+
 ---@param opts? { colorscheme?: string }
 function M.setup(opts)
   opts = opts or {}
@@ -207,23 +224,28 @@ function M.setup(opts)
     })
   end
 
-  -- Explicit options.colorscheme always takes precedence over persisted :AVimTheme selection
+  -- Precedence: explicit options.colorscheme > persisted :AVimTheme > pre-existing custom colorscheme > signature default (loong / habamax)
   local explicit = (type(opts.colorscheme) == "string" and opts.colorscheme ~= "") and opts.colorscheme or nil
-  local target = explicit or M.saved_theme()
+  local saved = not explicit and M.saved_theme() or nil
+  local cur_cs = vim.g.colors_name
+  local has_preexisting_custom = type(cur_cs) == "string" and cur_cs ~= "" and cur_cs ~= "default"
+  local target = explicit or saved or (not has_preexisting_custom and default_signature_theme() or nil)
 
   if target and target ~= (vim.g.colors_name or "default") then
     local ok_apply = M.apply(target, { persist = false, silent = true })
     if not ok_apply then
       M.apply_highlights()
-      if not explicit then
+      if saved then
         -- Clear stale saved theme once so subsequent launches do not repeat the warning forever
         pcall(vim.fn.delete, theme_state_file())
       end
-      local label = explicit and "configured options.colorscheme" or "saved colorscheme"
-      vim.notify(
-        ("aVim theme: %s '%s' is unavailable; falling back to default"):format(label, target),
-        vim.log.levels.WARN
-      )
+      if explicit or saved then
+        local label = explicit and "configured options.colorscheme" or "saved colorscheme"
+        vim.notify(
+          ("aVim theme: %s '%s' is unavailable; falling back to default"):format(label, target),
+          vim.log.levels.WARN
+        )
+      end
     end
   else
     M.apply_highlights()
@@ -243,7 +265,8 @@ function M.setup(opts)
     desc = "Switch aVim colorscheme and harmonize semantic UI highlights",
   })
 
-  keymaps.map_default("n", "<leader>aT", "<cmd>AVimTheme<cr>", { desc = "aVim: switch colorscheme theme" })
+  local actions = require("avim.core.actions")
+  actions.map("n", "<leader>aT", "<cmd>AVimTheme<cr>", { group = "Settings", module = "theme", desc = "aVim: switch colorscheme theme", label = "Switch colorscheme theme (:AVimTheme)", cmd = "AVimTheme" })
 end
 
 return M

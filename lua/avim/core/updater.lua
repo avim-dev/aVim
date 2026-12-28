@@ -23,30 +23,39 @@ local function interpret_status(ok, stdout, stderr)
   return true, "clean"
 end
 
----Check whether the given aVim config directory is a clean git repository safe to fast-forward pull.
----@param root? string
----@return boolean safe, string reason
-function M.check_update_safety(root)
+local function check_safety(root, on_done)
   root = platform.normalize(root or platform.config_root())
   if not is_git_dir(root) then
-    return false, "aVim directory is not a git repository: " .. root
+    local reason = "aVim directory is not a git repository: " .. root
+    if on_done then
+      on_done(false, reason)
+      return nil
+    end
+    return false, reason
   end
-  local ok, stdout, stderr = git.run(root, { "status", "--porcelain=v1", "--untracked-files=no" }, { timeout = 15000 })
+  local args = { "status", "--porcelain=v1", "--untracked-files=no" }
+  if on_done then
+    git.dispatch(root, args, { timeout = 15000 }, function(ok, stdout, stderr)
+      on_done(interpret_status(ok, stdout, stderr))
+    end)
+    return nil
+  end
+  local ok, stdout, stderr = git.dispatch(root, args, { timeout = 15000 })
   return interpret_status(ok, stdout, stderr)
 end
 
----Asynchronous safety check so interactive :AVimUpdate never blocks the UI thread on git status.
+---Asynchronous safety check (primary API — never blocks the UI thread).
 ---@param root? string
 ---@param on_done fun(safe: boolean, reason: string)
 function M.check_update_safety_async(root, on_done)
-  root = platform.normalize(root or platform.config_root())
-  if not is_git_dir(root) then
-    on_done(false, "aVim directory is not a git repository: " .. root)
-    return
-  end
-  git.run_async(root, { "status", "--porcelain=v1", "--untracked-files=no" }, { timeout = 15000 }, function(ok, stdout, stderr)
-    on_done(interpret_status(ok, stdout, stderr))
-  end)
+  check_safety(root, on_done)
+end
+
+---Thin synchronous wrapper over `check_safety` for callers/tests needing an immediate boolean.
+---@param root? string
+---@return boolean safe, string reason
+function M.check_update_safety(root)
+  return check_safety(root)
 end
 
 ---Pull latest aVim commits asynchronously using `git pull --ff-only`, then optionally sync lazy.nvim plugins.
@@ -110,6 +119,14 @@ function M.setup()
   vim.api.nvim_create_user_command("AVimUpdate", function(cmd_opts)
     M.update({ sync_plugins = not cmd_opts.bang })
   end, { bang = true, desc = "Update aVim via git pull --ff-only (! = skip :Lazy sync)" })
+
+  require("avim.core.actions").register({
+    group = "Settings",
+    module = "updater",
+    key = ":AVimUpdate",
+    label = "Update aVim & plugins (safe git pull --ff-only)",
+    cmd = "AVimUpdate",
+  })
 end
 
 return M

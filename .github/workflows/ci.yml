@@ -11,6 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        neovim: [v0.13.0, stable]
 
     runs-on: ${{ matrix.os }}
 
@@ -23,27 +24,34 @@ jobs:
       - name: Checkout sibling agent-buffer.nvim
         uses: actions/checkout@v4
         with:
-          repository: pyman666/agent-buffer.nvim
+          repository: dusk1644/agent-buffer.nvim
           path: agent-buffer.nvim
 
       - name: Checkout sibling agent-powers.nvim
         uses: actions/checkout@v4
         with:
-          repository: pyman666/agent-powers.nvim
+          repository: dusk1644/agent-powers.nvim
           path: agent-powers.nvim
 
       - name: Checkout sibling plugin-creator.nvim
         uses: actions/checkout@v4
         continue-on-error: true
         with:
-          repository: pyman666/plugin-creator.nvim
+          repository: dusk1644/plugin-creator.nvim
           path: plugin-creator.nvim
 
-      - name: Setup Neovim 0.13
+      - name: Checkout sibling loong.nvim
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: dusk1644/loong.nvim
+          path: loong.nvim
+
+      - name: Setup Neovim
         uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
-          version: v0.13.0
+          version: ${{ matrix.neovim }}
 
       - name: Run headless test suites
         shell: bash
@@ -53,14 +61,26 @@ jobs:
             echo "=== Running aVim/tests/${suite}.lua ==="
             nvim --headless -u NONE -l "aVim/tests/${suite}.lua"
           done
-          if [ -f "agent-powers.nvim/tests/workflow.lua" ]; then
-            echo "=== Running agent-powers.nvim/tests/workflow.lua ==="
-            nvim --headless -u NONE -l "agent-powers.nvim/tests/workflow.lua"
-          fi
+          (
+            cd agent-buffer.nvim
+            for t in features regressions lifecycle send smoke ux normal_scroll tell; do
+              echo "=== Running agent-buffer.nvim/tests/${t}.lua ==="
+              nvim --headless -u NONE -l "tests/${t}.lua"
+            done
+          )
+          for ap_suite in workflow contracts; do
+            echo "=== Running agent-powers.nvim/tests/${ap_suite}.lua ==="
+            nvim --headless -u NONE -l "agent-powers.nvim/tests/${ap_suite}.lua"
+          done
           if [ -f "plugin-creator.nvim/tests/creator.lua" ]; then
             echo "=== Running plugin-creator.nvim/tests/creator.lua ==="
             nvim --headless -u NONE -l "plugin-creator.nvim/tests/creator.lua"
           fi
+
+      - name: Strict isolated startup verifier gate
+        shell: bash
+        run: |
+          AVIM_VERIFY_STRICT=1 nvim --headless -u NONE -l aVim/scripts/verify-user.lua
 
       - name: Smoke test real lazy.nvim bootstrap path
         shell: bash

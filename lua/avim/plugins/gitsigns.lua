@@ -17,14 +17,11 @@ return {
     end,
     opts = function(_, base)
       local all = vim.g.avim_plugin_opts
-      local base_tbl = type(base) == "table" and vim.deepcopy(base) or {}
-      local user_tbl = (type(all) == "table" and type(all["gitsigns"]) == "table") and vim.deepcopy(all["gitsigns"]) or {}
-      local base_attach = type(base_tbl.on_attach) == "function" and base_tbl.on_attach or nil
-      local user_attach = type(user_tbl.on_attach) == "function" and user_tbl.on_attach or nil
-      base_tbl.on_attach = nil
-      user_tbl.on_attach = nil
+      local user_raw = (type(all) == "table" and type(all["gitsigns"]) == "table") and all["gitsigns"] or {}
+      local base_attach = type(base) == "table" and type(base.on_attach) == "function" and base.on_attach or nil
+      local user_attach = type(user_raw.on_attach) == "function" and user_raw.on_attach or nil
 
-      return vim.tbl_deep_extend("force", {
+      local merged = require("avim.core.lazy").merge_plugin_opts("gitsigns", {
         signs = {
           add = { text = "│" },
           change = { text = "│" },
@@ -33,21 +30,24 @@ return {
           changedelete = { text = "~" },
         },
         current_line_blame = false,
-        on_attach = function(bufnr)
-          local ok_gs, gs = pcall(require, "gitsigns")
-          if ok_gs then
-            require("avim.core.keymaps").map_default("n", "<leader>gb", function()
-              gs.toggle_current_line_blame()
-            end, { buffer = bufnr, desc = "Git: toggle inline line blame" })
-          end
-          if base_attach then
-            base_attach(bufnr)
-          end
-          if user_attach then
-            user_attach(bufnr)
-          end
-        end,
-      }, base_tbl, user_tbl)
+      }, base)
+
+      merged.on_attach = function(bufnr)
+        local ok_gs, gs = pcall(require, "gitsigns")
+        if ok_gs then
+          require("avim.core.keymaps").map_default("n", "<leader>gb", function()
+            gs.toggle_current_line_blame()
+          end, { buffer = bufnr, desc = "Git: toggle inline line blame" })
+        end
+        if base_attach then
+          base_attach(bufnr)
+        end
+        if user_attach then
+          user_attach(bufnr)
+        end
+      end
+
+      return merged
     end,
   },
 }

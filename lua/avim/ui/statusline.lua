@@ -1,15 +1,10 @@
 local agent = require("avim.agent")
+local project = require("avim.core.project")
 
 local M = {}
 
 local function project_name()
-  local ws = package.loaded["avim.workspace"]
-  if ws and type(ws.cached_name) == "function" then
-    return ws.cached_name()
-  end
-  local cwd = vim.fn.getcwd()
-  local base = vim.fn.fnamemodify(cwd, ":t")
-  return base ~= "" and base or cwd
+  return project.cached_name()
 end
 
 local MODE_LABELS = {
@@ -37,7 +32,7 @@ local function buffer_segment()
     return "aVim Dashboard"
   end
 
-  local ab_meta = vim.b[bufnr].agent_buffer
+  local ab_meta = agent.status(bufnr)
   if type(ab_meta) == "table" and ab_meta.profile then
     local status = ab_meta.status or "running"
     if status == "exited" and ab_meta.exit_code ~= nil then
@@ -72,7 +67,7 @@ function M.render()
   local ft = esc_stl(vim.bo.filetype ~= "" and vim.bo.filetype or "plain")
   local wf = agent.workflow_summary()
   local agents_txt = esc_stl(agent.status_summary())
-  local has_active_agent = agents_txt ~= "Agents: 0" and agents_txt ~= "Agents: n/a"
+  local has_active_agent = agent.running_count() > 0
   local parts = {
     "%#AVimStatusMode#",
     mode_segment(),
@@ -121,10 +116,7 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd("DirChanged", {
     group = group,
     callback = function()
-      local ws = package.loaded["avim.workspace"]
-      if ws and type(ws.invalidate_cache) == "function" then
-        ws.invalidate_cache()
-      end
+      project.invalidate_cache()
       pcall(vim.cmd.redrawstatus)
     end,
     desc = "Refresh aVim statusline and project name when cwd changes",

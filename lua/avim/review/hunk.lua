@@ -147,8 +147,11 @@ function M.list_hunks(root, rel_path, mode)
   args[#args + 1] = "--"
   args[#args + 1] = rel_path
 
-  local ok, out = git_run(root, args)
-  if not ok or out == "" then
+  local ok, out, err = git_run(root, args)
+  if not ok then
+    return {}, { binary = false, mode_only = false, rename_only = false, git_error = vim.trim(err ~= "" and err or "git diff failed") }
+  end
+  if out == "" then
     return {}, { binary = false, mode_only = false, rename_only = false }
   end
   return M.parse_diff(out)
@@ -160,6 +163,9 @@ local function is_untracked_file(root, rel_path)
 end
 
 local function missing_hunk_reason(root, rel_path, lnum, label, meta)
+  if meta and meta.git_error then
+    return ("git diff failed for %s: %s"):format(rel_path, tostring(meta.git_error))
+  end
   if meta and meta.binary then
     return ("%s is a binary file — use file-level stage/revert instead of hunk operations"):format(rel_path)
   end

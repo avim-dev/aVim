@@ -37,9 +37,7 @@ return {
     config = function(_, opts)
       local ok, pick = pcall(require, "mini.pick")
       if ok and type(pick) == "table" and type(pick.setup) == "function" then
-        local all = vim.g.avim_plugin_opts
-        local user_opts = (type(all) == "table" and type(all["mini.pick"]) == "table") and all["mini.pick"] or {}
-        pick.setup(vim.tbl_deep_extend("force", type(opts) == "table" and opts or {}, user_opts))
+        pick.setup(require("avim.core.lazy").merge_plugin_opts("mini.pick", nil, opts))
       end
     end,
   },
