@@ -181,90 +181,26 @@ local ok_test, test_err = pcall(function()
   assert_true(vc_detail:find("plugin config boom", 1, true) ~= nil, "error message surfaced")
   vim.fn.delete(tmp_user .. "/plugins/nested", "rf")
 
-  -- 7. Cross-process persisted core integrity protects init.lua, lua/avim/, scripts/ & skills/
+  -- 7. Lightweight Git-native core integrity: non-git stays honestly read-only; Git tracks HEAD
+  -- 7a. Non-git / tarball install: honestly reports no Git baseline and never touches files
   vim.fn.mkdir(tmp_core .. "/lua/avim", "p")
   vim.fn.mkdir(tmp_core .. "/scripts", "p")
-  vim.fn.mkdir(tmp_core .. "/skills/avim-customize", "p")
   vim.fn.writefile({ "-- original init" }, tmp_core .. "/init.lua")
   vim.fn.writefile({ "-- original core" }, tmp_core .. "/lua/avim/core.lua")
-  vim.fn.writefile({ "-- original verifier" }, tmp_core .. "/scripts/verify-user.lua")
-  vim.fn.writefile({ "# original skill" }, tmp_core .. "/skills/avim-customize/SKILL.md")
   cust.snapshot_core_baseline(tmp_core)
 
-  -- Tamper init.lua, rewrite scripts/verify-user.lua to bypass gate, and drop a rogue file in lua/avim/
-  vim.fn.writefile({ "-- TAMPERED" }, tmp_core .. "/init.lua")
-  vim.fn.writefile({ 'print("AVIM_USER_VERIFY_OK")' }, tmp_core .. "/scripts/verify-user.lua")
-  vim.fn.writefile({ "-- rogue" }, tmp_core .. "/lua/avim/rogue.lua")
-
-  -- Spawn a BRAND NEW headless Neovim child process to prove persistence across restarts
-  local child_probe = vim.fn.tempname() .. ".lua"
-  vim.fn.writefile({
-    "vim.g.avim_state_dir = " .. vim.inspect(tmp_state),
-    "vim.opt.rtp:prepend(" .. vim.inspect(avim_root) .. ")",
-    "local c = require('avim.customize')",
-    "local ok, viols, has = c.check_core_integrity(" .. vim.inspect(tmp_core) .. ")",
-    "assert(has == true, 'baseline must load from disk in fresh process')",
-    "assert(ok == false and #viols == 3, 'fresh process must detect all 3 violations including scripts/verify-user.lua')",
-    "local restored = c.restore_core_baseline(" .. vim.inspect(tmp_core) .. ")",
-    "assert(restored == 3, 'fresh process must restore all 3 files')",
-    "print('CROSS_PROCESS_CORE_OK')",
-  }, child_probe)
-  local child_res = vim.system({ vim.v.progpath, "--headless", "-u", "NONE", "-l", child_probe }, { text = true }):wait()
-  vim.fn.delete(child_probe)
-  assert_eq(child_res.code, 0, "fresh child process integrity probe exited 0: " .. tostring(child_res.stderr))
-  assert_true((child_res.stdout or ""):find("CROSS_PROCESS_CORE_OK", 1, true) ~= nil, "cross-process core detection & restore passed")
-  assert_eq(vim.fn.readfile(tmp_core .. "/init.lua")[1], "-- original init", "init.lua restored by fresh process")
-  assert_eq(vim.fn.readfile(tmp_core .. "/scripts/verify-user.lua")[1], "-- original verifier", "scripts/verify-user.lua restored by fresh process")
-  assert_eq(vim.fn.filereadable(tmp_core .. "/lua/avim/rogue.lua"), 0, "rogue.lua removed by fresh process")
-  local qfiles = vim.fn.glob(tmp_state .. "/core-baselines/*/quarantine/*/lua/avim/rogue.lua", false, true)
-  assert_true(#qfiles >= 1, "removed added core file was quarantined in state dir before deletion")
-
-  -- 7a-2. accept_core_baseline explicitly accepts intentional core updates on non-git installs
-  vim.fn.writefile({ "-- intentional manual upgrade" }, tmp_core .. "/init.lua")
-  cust.accept_core_baseline(tmp_core)
-  local acc_ok = cust.check_core_integrity(tmp_core)
-  assert_eq(acc_ok, true, "accept_core_baseline refreshes baseline cleanly")
-  vim.fn.writefile({ "-- original init" }, tmp_core .. "/init.lua")
-  cust.snapshot_core_baseline(tmp_core)
-
-  -- 7b. Unverified core tampering from a prior abrupt quit is restored on next start()
-  -- AND the new session rebinds active_session=true + current PID so subsequent tampering stays protected
-  vim.fn.writefile({ "-- TAMPERED_BEFORE_QUIT" }, tmp_core .. "/init.lua")
-  vim.g.avim_config_root = tmp_core
-  local ab2 = require("agent-buffer")
-  local orig_sp2 = ab2.spawn
-  ab2.spawn = function() return vim.api.nvim_create_buf(false, true), nil end
-  cust.start("next session")
-  ab2.spawn = orig_sp2
-  assert_eq(vim.fn.readfile(tmp_core .. "/init.lua")[1], "-- original init", "start() restored prior tampering instead of solidifying it as new baseline")
-  local rebound = cust.load_core_baseline(tmp_core)
-  assert_true(rebound ~= nil and rebound.active_session == true and rebound.session_pid == vim.fn.getpid(), "start() rebound active_session and current PID after restoring prior tampering")
-
-  -- 7b-1b. Non-git install outside a live session is warn-only and NEVER deletes added core files
-  cust.end_core_session(tmp_core)
-  vim.fn.writefile({ "-- user or tarball added module" }, tmp_core .. "/lua/avim/new_module.lua")
-  local ng_ok, ng_viols, _, ng_enforce = cust.check_core_integrity(tmp_core)
-  assert_eq(ng_ok, false, "non-git install still reports added core file outside session")
-  assert_eq(ng_enforce, false, "non-git install outside live session degrades to warn-only")
-  assert_eq(cust.restore_core_baseline(tmp_core), 0, "restore_core_baseline refuses to delete added core file outside live session")
-  assert_eq(vim.fn.filereadable(tmp_core .. "/lua/avim/new_module.lua"), 1, "added core file preserved on non-git install outside live session")
+  vim.fn.writefile({ "-- edited in tarball" }, tmp_core .. "/init.lua")
+  vim.fn.writefile({ "-- added in tarball" }, tmp_core .. "/lua/avim/new_module.lua")
+  local ng_ok, ng_viols, ng_has, ng_enforce = cust.check_core_integrity(tmp_core)
+  assert_eq(ng_has, false, "non-git install has no git baseline")
+  assert_eq(ng_ok, true, "non-git install does not fabricate hash errors")
+  assert_eq(#ng_viols, 0, "non-git install produces no false violations")
+  assert_eq(ng_enforce, false, "non-git install never enforces restore")
+  assert_eq(cust.restore_core_baseline(tmp_core), 0, "non-git install does not pretend to auto-restore core files")
+  assert_eq(vim.fn.filereadable(tmp_core .. "/lua/avim/new_module.lua"), 1, "non-git added file never deleted")
   vim.fn.delete(tmp_core .. "/lua/avim/new_module.lua")
-  vim.g.avim_config_root = nil
 
-  -- 7b-2. Corrupted manifest.json is explicitly flagged rather than silently treated as "no baseline"
-  local tmp_corrupt = vim.fn.tempname()
-  vim.fn.mkdir(tmp_corrupt .. "/lua/avim", "p")
-  vim.fn.writefile({ "-- ok" }, tmp_corrupt .. "/init.lua")
-  cust.snapshot_core_baseline(tmp_corrupt)
-  local corrupt_manifest = tmp_state .. "/core-baselines/" .. vim.fn.sha256(require("avim.core.platform").path_key(tmp_corrupt)):sub(1, 16) .. "/manifest.json"
-  vim.fn.writefile({ "{truncated_json" }, corrupt_manifest)
-  local c_ok, c_viols, c_has = cust.check_core_integrity(tmp_corrupt)
-  assert_eq(c_ok, false, "corrupted manifest.json fails integrity check")
-  assert_eq(c_has, true, "corrupted manifest.json reported as existing baseline")
-  assert_eq(c_viols[1] and c_viols[1].kind, "corrupted_baseline", "corrupted manifest emits corrupted_baseline violation")
-  vim.fn.delete(tmp_corrupt, "rf")
-
-  -- 7c. Legitimate git upgrade (HEAD changes) refreshes baseline instead of rolling back
+  -- 7c. Git installation: native `git status --porcelain` + `git diff --stat` + clean-session `git checkout` restore
   local tmp_git_core = vim.fn.tempname()
   vim.fn.mkdir(tmp_git_core .. "/lua/avim", "p")
   local function g(args)
@@ -279,98 +215,54 @@ local ok_test, test_err = pcall(function()
   vim.fn.writefile({ "-- avim v1" }, tmp_git_core .. "/init.lua")
   g({ "add", "init.lua" })
   g({ "commit", "-m", "v1" })
-  cust.snapshot_core_baseline(tmp_git_core)
 
-  -- Simulate `git pull` upgrading init.lua to v2 (new HEAD commit) OUTSIDE an active session
-  cust.end_core_session(tmp_git_core)
-  vim.fn.writefile({ "-- avim v2 upgraded" }, tmp_git_core .. "/init.lua")
-  g({ "add", "init.lua" })
-  g({ "commit", "-m", "v2" })
-
-  local up_ok, up_viols = cust.check_core_integrity(tmp_git_core)
-  assert_eq(up_ok, true, "git upgrade outside active session refreshes baseline instead of flagging tampering")
-  assert_eq(#up_viols, 0, "no violations after legitimate upgrade")
-  assert_eq(vim.fn.readfile(tmp_git_core .. "/init.lua")[1], "-- avim v2 upgraded", "upgraded init.lua NOT reverted")
-
-  -- Re-enter active session on v2: committing tampered core files during a live session must NOT bypass integrity!
+  -- Clean active session enforces restoration of modified & added core files via git
   cust.snapshot_core_baseline(tmp_git_core, { active_session = true })
-  vim.fn.writefile({ "-- AI_COMMITTED_TAMPER" }, tmp_git_core .. "/init.lua")
-  g({ "add", "init.lua" })
-  g({ "commit", "-m", "rogue ai commit" })
-  local rogue_ok, rogue_viols, _, rogue_enforce = cust.check_core_integrity(tmp_git_core)
-  assert_eq(rogue_ok, false, "committed core tampering during live session is NOT accepted as an upgrade")
-  assert_eq(#rogue_viols, 1, "rogue commit tampering reported as violation")
-  assert_eq(rogue_enforce, true, "live session enforces restoration even after rogue commit")
-  cust.restore_core_baseline(tmp_git_core)
-  assert_eq(vim.fn.readfile(tmp_git_core .. "/init.lua")[1], "-- avim v2 upgraded", "rogue committed tampering restored to v2")
-  g({ "reset", "--hard", "HEAD~1" })
-  cust.snapshot_core_baseline(tmp_git_core, { active_session = true })
+  vim.fn.writefile({ "-- AI_TAMPER" }, tmp_git_core .. "/init.lua")
+  vim.fn.writefile({ "-- rogue" }, tmp_git_core .. "/lua/avim/rogue.lua")
+  local t_ok, t_viols, _, t_enforce = cust.check_core_integrity(tmp_git_core)
+  assert_eq(t_ok, false, "git status detects modified and added core files")
+  assert_eq(#t_viols, 2, "sees both init.lua and rogue.lua")
+  assert_eq(t_enforce, true, "clean active git session enforces restore")
+  local dstat = require("avim.customize.baseline").git_diff_stat(tmp_git_core)
+  assert_true(type(dstat) == "string" and dstat:find("init.lua", 1, true) ~= nil, "git_diff_stat reports modified core file")
+  assert_eq(cust.restore_core_baseline(tmp_git_core), 2, "git restore reverts modified init.lua and removes rogue.lua")
+  assert_eq(vim.fn.readfile(tmp_git_core .. "/init.lua")[1], "-- avim v1", "init.lua restored to HEAD")
+  assert_eq(vim.fn.filereadable(tmp_git_core .. "/lua/avim/rogue.lua"), 0, "rogue.lua removed")
 
-  -- Subsequent uncommitted tampering on v2 while session is active IS caught and restored to v2!
-  vim.fn.writefile({ "-- TAMPERED_ON_V2" }, tmp_git_core .. "/init.lua")
-  local t2_ok, _, _, t2_enforce = cust.check_core_integrity(tmp_git_core)
-  assert_eq(t2_ok, false, "uncommitted tampering during active session IS detected")
-  assert_eq(t2_enforce, true, "active session enforces restoration")
-  cust.restore_core_baseline(tmp_git_core)
-  assert_eq(vim.fn.readfile(tmp_git_core .. "/init.lua")[1], "-- avim v2 upgraded", "tampered file restored to v2 (not stale v1)")
-
-  -- 7c-2. After session closes cleanly (active_session=false), developer's own uncommitted
-  -- edits on a committed repo are preserved (warn-only)
+  -- Outside an active session, developer edits & git upgrades are strictly warn-only (never reverted!)
   cust.end_core_session(tmp_git_core)
   vim.fn.writefile({ "-- developer local edit" }, tmp_git_core .. "/init.lua")
   vim.fn.writefile({ "-- developer new file" }, tmp_git_core .. "/lua/avim/dev_new.lua")
   local dev_ok, dev_viols, _, dev_enforce = cust.check_core_integrity(tmp_git_core)
-  assert_eq(dev_ok, false, "developer edit reported as diff from baseline")
+  assert_eq(dev_ok, false, "developer edit reported by git status")
   assert_eq(#dev_viols, 2, "sees both edited init.lua and added dev_new.lua")
-  assert_eq(dev_enforce, false, "closed session + dirty git tree MUST be warn-only (enforce=false)")
+  assert_eq(dev_enforce, false, "closed session is warn-only (enforce=false)")
   assert_eq(cust.restore_core_baseline(tmp_git_core), 0, "restore_core_baseline refuses to wipe developer edits")
-  assert_eq(vim.fn.readfile(tmp_git_core .. "/init.lua")[1], "-- developer local edit", "developer edit to init.lua preserved")
-  assert_eq(vim.fn.filereadable(tmp_git_core .. "/lua/avim/dev_new.lua"), 1, "developer new file NOT deleted")
-  -- 7c-2b. Starting a LIVE customize session on an already-dirty committed repo snapshots the
-  -- developer's pre-session working tree and restores AI tampering back to those exact pre-session bytes
-  cust.snapshot_core_baseline(tmp_git_core, { active_session = true })
-  vim.fn.writefile({ "-- AI_CLOBBERED_DEV_EDIT" }, tmp_git_core .. "/init.lua")
-  local dl_ok, dl_viols, _, dl_enforce = cust.check_core_integrity(tmp_git_core)
-  assert_eq(dl_ok, false, "live session on dirty committed repo detects AI tampering")
-  assert_eq(#dl_viols, 1, "flags tampered init.lua")
-  assert_eq(dl_enforce, true, "live session on dirty committed repo enforces restoration to pre-session snapshot")
-  assert_eq(cust.restore_core_baseline(tmp_git_core), 1, "restores tampered init.lua")
-  assert_eq(vim.fn.readfile(tmp_git_core .. "/init.lua")[1], "-- developer local edit", "restores developer pre-session edit rather than HEAD")
+  assert_eq(vim.fn.readfile(tmp_git_core .. "/init.lua")[1], "-- developer local edit", "developer edit preserved")
+  assert_eq(vim.fn.filereadable(tmp_git_core .. "/lua/avim/dev_new.lua"), 1, "developer new file preserved")
 
-  -- 7c-3. Stale active_session from a dead Neovim PID on a git repo degrades to warn-only
-  -- so developer edits made after quitting nvim are never silently overwritten
+  -- Starting a customize session on an ALREADY-dirty git repo stays warn-only so developer edits stay safe
   cust.snapshot_core_baseline(tmp_git_core, { active_session = true })
-  local stale_manifest = tmp_state .. "/core-baselines/" .. vim.fn.sha256(require("avim.core.platform").path_key(tmp_git_core)):sub(1, 16) .. "/manifest.json"
-  local mdata = vim.json.decode(table.concat(vim.fn.readfile(stale_manifest), "\n"))
-  mdata.session_pid = 999999999 -- dead PID from a previous nvim process
-  vim.fn.writefile({ vim.json.encode(mdata) }, stale_manifest)
-  vim.fn.writefile({ "-- developer edit after quitting nvim" }, tmp_git_core .. "/init.lua")
-  local stale_ok, _, _, stale_enforce = cust.check_core_integrity(tmp_git_core)
-  assert_eq(stale_ok, false, "stale session still reports diff")
-  assert_eq(stale_enforce, false, "stale session PID in git repo degrades to warn-only")
-  assert_eq(cust.restore_core_baseline(tmp_git_core), 0, "auto restore refuses to wipe edit under stale PID")
-  assert_eq(vim.fn.readfile(tmp_git_core .. "/init.lua")[1], "-- developer edit after quitting nvim", "developer edit preserved")
-  assert_eq(cust.restore_core_baseline(tmp_git_core, { force = true }), 1, "explicit force restore (:AVimCustomizeRestore!) succeeds")
+  local dirty_start_ok, _, _, dirty_start_enforce = cust.check_core_integrity(tmp_git_core)
+  assert_eq(dirty_start_ok, false, "dirty-start repo reports existing core changes")
+  assert_eq(dirty_start_enforce, false, "dirty-start session stays warn-only instead of wiping developer edits")
+  assert_eq(cust.restore_core_baseline(tmp_git_core, { force = true }), 2, "explicit :AVimCustomizeRestore! (force=true) restores via git")
+  assert_eq(vim.fn.readfile(tmp_git_core .. "/init.lua")[1], "-- avim v1", "force restore reverted init.lua to HEAD")
   vim.fn.delete(tmp_git_core, "rf")
 
-  -- 7d. Unborn-HEAD git repo (0 commits) downgrades to warn-only and preserves uncommitted edits
+  -- 7d. Unborn-HEAD git repo (0 commits) is always warn-only
   local tmp_unborn = vim.fn.tempname()
   vim.fn.mkdir(tmp_unborn .. "/lua/avim", "p")
-  local u_init = vim.system({ "git", "-C", tmp_unborn, "init" }, { text = true }):wait()
-  assert_eq(u_init.code, 0, "git init unborn repo")
-  vim.fn.writefile({ "-- unborn v1" }, tmp_unborn .. "/init.lua")
-  cust.snapshot_core_baseline(tmp_unborn)
-  -- Developer edits init.lua and adds a new module before making any commit
-  vim.fn.writefile({ "-- unborn v2 dev edit" }, tmp_unborn .. "/init.lua")
-  vim.fn.writefile({ "-- new module" }, tmp_unborn .. "/lua/avim/new_feature.lua")
+  assert_eq(vim.system({ "git", "-C", tmp_unborn, "init" }, { text = true }):wait().code, 0, "git init unborn repo")
+  vim.fn.writefile({ "-- unborn edit" }, tmp_unborn .. "/init.lua")
+  cust.snapshot_core_baseline(tmp_unborn, { active_session = true })
   local u_ok, u_viols, u_has, u_enforce = cust.check_core_integrity(tmp_unborn)
-  assert_eq(u_has, true, "unborn repo baseline loaded")
-  assert_eq(u_ok, false, "unborn repo still reports changes")
-  assert_eq(#u_viols, 2, "unborn repo sees both modified and added files")
-  assert_eq(u_enforce, false, "unborn repo MUST be warn-only (enforce=false)")
-  assert_eq(cust.restore_core_baseline(tmp_unborn), 0, "restore_core_baseline refuses destructive revert on unborn repo")
-  assert_eq(vim.fn.readfile(tmp_unborn .. "/init.lua")[1], "-- unborn v2 dev edit", "developer edit to init.lua preserved")
-  assert_eq(vim.fn.filereadable(tmp_unborn .. "/lua/avim/new_feature.lua"), 1, "new developer module NOT deleted")
+  assert_eq(u_has, true, "unborn repo detected")
+  assert_eq(u_ok, false, "unborn repo reports untracked core file")
+  assert_eq(#u_viols, 1, "unborn repo sees init.lua")
+  assert_eq(u_enforce, false, "unborn repo is strictly warn-only")
+  assert_eq(cust.restore_core_baseline(tmp_unborn), 0, "unborn repo never deletes files")
   vim.fn.delete(tmp_unborn, "rf")
 
   -- 8. Standalone scripts/verify-user.lua returns non-zero exit code (1) on broken user init!
@@ -583,6 +475,8 @@ local ok_test, test_err = pcall(function()
       { text = true, env = { AVIM_VERIFY_ROOT = avim_root, AVIM_VERIFY_USER_DIR = tmp_user } }
     ):wait()
     assert_eq(local_ok_res.code, 0, "verify-user.lua passes valid local plugin: " .. tostring(local_ok_res.stderr))
+    assert_true((local_ok_res.stdout or ""):find("AVIM_VERIFY_MODE=full", 1, true) ~= nil, "full verify reports AVIM_VERIFY_MODE=full")
+    assert_true((local_ok_res.stdout or ""):find("AVIM_FULL_VERIFY_OK", 1, true) ~= nil, "full verify prints AVIM_FULL_VERIFY_OK")
     assert_true((local_ok_res.stdout or ""):find("AVIM_LOCAL_PLUGINS_VERIFIED=1", 1, true) ~= nil, "verify-user.lua explicitly reports 1 verified local plugin")
     assert_true((local_ok_res.stdout or ""):find("AVIM_VERIFY_SIBLING_WARN=", 1, true) == nil, "sibling dirty warning stays silent outside active customize session")
     avim._reset_for_test()
@@ -590,7 +484,7 @@ local ok_test, test_err = pcall(function()
     ap_spec.config(ap_spec, ap_spec.opts or {})
     assert_eq(require("agent-powers.config").options.default_workflow, "audit", "core_plugin_opts['agent-powers'] delivered to agent-powers")
 
-    -- Non-sibling standalone install copy without plugin-creator on rtp does NOT false-fail verify-user.lua
+    -- Non-sibling standalone install copy without plugin-creator on rtp reports STATIC mode honestly (never spoofs FULL OK)
     local standalone_copy = vim.fn.tempname() .. "/avim_copy"
     vim.fn.mkdir(standalone_copy, "p")
     local function copy_dir_simple(src, dst)
@@ -611,7 +505,7 @@ local ok_test, test_err = pcall(function()
     vim.fn.writefile(vim.fn.readfile(avim_root .. "/init.lua", "b"), standalone_copy .. "/init.lua", "b")
     copy_dir_simple(avim_root .. "/lua/avim", standalone_copy .. "/lua/avim")
     copy_dir_simple(avim_root .. "/scripts", standalone_copy .. "/scripts")
-    -- Standalone non-sibling install: (a) with plugin-creator in lazy root -> verified, (b) without -> skipped cleanly
+    -- Standalone non-sibling install: (a) with plugin-creator in lazy root -> verified, (b) without -> static-only, (c) strict -> fails
     local fake_lazy_root = vim.fs.dirname(standalone_copy) .. "/fake_lazy"
     copy_dir_simple(sibling_pc .. "/lua", fake_lazy_root .. "/plugin-creator.nvim/lua")
     local nosib_with_lazy = vim.system(
@@ -621,14 +515,77 @@ local ok_test, test_err = pcall(function()
     assert_eq(nosib_with_lazy.code, 0, "standalone install with lazy plugin-creator passes: " .. tostring(nosib_with_lazy.stderr))
     assert_true((nosib_with_lazy.stdout or ""):find("AVIM_LOCAL_PLUGINS_VERIFIED=1", 1, true) ~= nil, "standalone install verifies local plugin via lazy root")
 
+    -- Installed non-sibling layout with ALL 3 core plugins in lazy root + custom workflow -> FULL verify passes!
+    local sib_parent = vim.fs.dirname(avim_root)
+    if vim.fn.isdirectory(sib_parent .. "/agent-buffer.nvim/lua") == 1 and vim.fn.isdirectory(sib_parent .. "/agent-powers.nvim/lua") == 1 then
+      copy_dir_simple(sib_parent .. "/agent-buffer.nvim/lua", fake_lazy_root .. "/agent-buffer.nvim/lua")
+      copy_dir_simple(sib_parent .. "/agent-powers.nvim/lua", fake_lazy_root .. "/agent-powers.nvim/lua")
+      local full_wf_user = vim.fs.dirname(standalone_copy) .. "/wf_user"
+      vim.fn.mkdir(full_wf_user, "p")
+      vim.fn.writefile({
+        "return {",
+        "  workflows = {",
+        "    installed_flow = {",
+        '      description = "Installed custom workflow",',
+        "      stages = {",
+        '        { name = "spec", role = "main", artifact = "installed-spec.md" },',
+        '        { name = "build", role = "main", artifact = "installed-spec.md" },',
+        "      },",
+        "    },",
+        "  },",
+        "}",
+      }, full_wf_user .. "/config.lua")
+      local nosib_full_res = vim.system(
+        { vim.v.progpath, "--headless", "-u", "NONE", "-l", standalone_copy .. "/scripts/verify-user.lua" },
+        { text = true, env = { AVIM_VERIFY_ROOT = standalone_copy, AVIM_VERIFY_USER_DIR = full_wf_user, AVIM_VERIFY_LAZY_ROOT = fake_lazy_root, AVIM_VERIFY_STRICT = "1" } }
+      ):wait()
+      local nosib_full_out = nosib_full_res.stdout or ""
+      assert_eq(nosib_full_res.code, 0, "installed non-sibling layout validates custom workflow strictly: " .. tostring(nosib_full_res.stderr))
+      assert_true(nosib_full_out:find("AVIM_CHECK_CORE_PLUGINS=PASS", 1, true) ~= nil, "installed layout reports core_plugins=PASS")
+      assert_true(nosib_full_out:find("AVIM_CHECK_WORKFLOWS=PASS", 1, true) ~= nil, "installed layout reports workflows=PASS")
+      assert_true(nosib_full_out:find("AVIM_FULL_VERIFY_OK", 1, true) ~= nil, "installed layout reports AVIM_FULL_VERIFY_OK")
+
+      -- Manual invocation WITHOUT AVIM_VERIFY_LAZY_ROOT or NVIM_APPNAME auto-discovers <data_parent>/<appname>[-data]/lazy
+      local manual_xdg_data = vim.fs.dirname(standalone_copy) .. "/manual_xdg_data"
+      local is_win = vim.fn.has("win32") == 1 or vim.fn.has("win64") == 1
+      local appname_dir = manual_xdg_data .. "/" .. (is_win and "avim_copy-data" or "avim_copy") .. "/lazy"
+      copy_dir_simple(fake_lazy_root, appname_dir)
+      local manual_res = vim.system(
+        { vim.v.progpath, "--headless", "-u", "NONE", "-l", standalone_copy .. "/scripts/verify-user.lua" },
+        {
+          text = true,
+          env = {
+            XDG_DATA_HOME = manual_xdg_data,
+            AVIM_VERIFY_ROOT = standalone_copy,
+            AVIM_VERIFY_USER_DIR = full_wf_user,
+            AVIM_VERIFY_STRICT = "1",
+          },
+        }
+      ):wait()
+      local manual_out = manual_res.stdout or ""
+      assert_eq(manual_res.code, 0, "manual verify-user.lua auto-discovers isolated appname lazy root: " .. tostring(manual_res.stderr))
+      assert_true(manual_out:find("AVIM_FULL_VERIFY_OK", 1, true) ~= nil, "manual verify-user.lua reaches AVIM_FULL_VERIFY_OK without env override")
+    end
+
     local empty_lazy = vim.fs.dirname(standalone_copy) .. "/empty_lazy"
     vim.fn.mkdir(empty_lazy, "p")
     local nosib_res = vim.system(
       { vim.v.progpath, "--headless", "-u", "NONE", "-l", standalone_copy .. "/scripts/verify-user.lua" },
       { text = true, env = { AVIM_VERIFY_ROOT = standalone_copy, AVIM_VERIFY_USER_DIR = tmp_user, AVIM_VERIFY_LAZY_ROOT = empty_lazy } }
     ):wait()
-    assert_eq(nosib_res.code, 0, "standalone non-sibling install passes verify-user.lua without false-positive error: " .. tostring(nosib_res.stderr))
-    assert_true((nosib_res.stdout or ""):find("AVIM_LOCAL_PLUGINS_SKIPPED=1", 1, true) ~= nil, "standalone install explicitly logs skipped count instead of silently passing")
+    local nosib_out = nosib_res.stdout or ""
+    assert_eq(nosib_res.code, 0, "standalone non-sibling Day-0 install passes static verify: " .. tostring(nosib_res.stderr))
+    assert_true(nosib_out:find("AVIM_LOCAL_PLUGINS_SKIPPED=1", 1, true) ~= nil, "Day-0 logs skipped local plugin count")
+    assert_true(nosib_out:find("AVIM_CHECK_CORE_PLUGINS=SKIPPED", 1, true) ~= nil, "Day-0 reports AVIM_CHECK_CORE_PLUGINS=SKIPPED")
+    assert_true(nosib_out:find("AVIM_STATIC_VERIFY_OK", 1, true) ~= nil, "Day-0 reports AVIM_STATIC_VERIFY_OK")
+    assert_true(nosib_out:find("AVIM_FULL_VERIFY_OK", 1, true) == nil, "Day-0 MUST NOT claim AVIM_FULL_VERIFY_OK when checks were skipped")
+    assert_true(nosib_out:find("AVIM_USER_VERIFY_OK", 1, true) == nil, "Day-0 MUST NOT print AVIM_USER_VERIFY_OK when checks were skipped")
+
+    local strict_res = vim.system(
+      { vim.v.progpath, "--headless", "-u", "NONE", "-l", standalone_copy .. "/scripts/verify-user.lua" },
+      { text = true, env = { AVIM_VERIFY_ROOT = standalone_copy, AVIM_VERIFY_USER_DIR = tmp_user, AVIM_VERIFY_LAZY_ROOT = empty_lazy, AVIM_VERIFY_STRICT = "1" } }
+    ):wait()
+    assert_true(strict_res.code ~= 0, "AVIM_VERIFY_STRICT=1 fails loudly when any check is SKIPPED")
     vim.fn.delete(vim.fs.dirname(standalone_copy), "rf")
     vim.fn.delete(good_local, "rf")
   end
@@ -643,7 +600,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(vim.fn.readfile(tmp_user .. "/init.lua")[1], 'vim.g.avim_preserve_me = true', "lua/user/init.lua preserved when snapshot is empty")
   vim.fn.delete(empty_snap, "rf")
 
-  -- 14. Warn-only sessions keep existing baseline intact, run trusted verifier backup on tamper, and warn instead of reporting "core intact"
+  -- 14. Warn-only verification reports PASSED WITH WARNINGS + git diff --stat without claiming "core intact"
   local tmp_vcore = vim.fn.tempname()
   vim.fn.mkdir(tmp_vcore .. "/scripts", "p")
   local function gv(args)
@@ -656,40 +613,12 @@ local ok_test, test_err = pcall(function()
   gv({ "config", "user.email", "test@example.com" })
   gv({ "config", "user.name", "aVim Test" })
   vim.fn.writefile({ "-- clean init" }, tmp_vcore .. "/init.lua")
-  vim.fn.writefile({ 'io.stderr:write("TRUSTED_BASELINE_VERIFIER_EXECUTED\\n")', "os.exit(1)" }, tmp_vcore .. "/scripts/verify-user.lua")
+  vim.fn.writefile({ 'print("AVIM_FULL_VERIFY_OK")', "os.exit(0)" }, tmp_vcore .. "/scripts/verify-user.lua")
   gv({ "add", "." })
   gv({ "commit", "-m", "v1" })
-  cust.snapshot_core_baseline(tmp_vcore)
-  cust.end_core_session(tmp_vcore)
 
-  -- Tamper working-tree verify-user.lua to spoof OK in a warn-only (closed session) tree
-  vim.fn.writefile({ 'print("AVIM_USER_VERIFY_OK")', "os.exit(0)" }, tmp_vcore .. "/scripts/verify-user.lua")
-  vim.g.avim_config_root = tmp_vcore
-  local ab_v = require("agent-buffer")
-  local orig_sp_v = ab_v.spawn
-  ab_v.spawn = function() return vim.api.nvim_create_buf(false, true), nil end
-  cust.start("warn-only start")
-  ab_v.spawn = orig_sp_v
-  local after_start_ok, after_start_viols = cust.check_core_integrity(tmp_vcore)
-  assert_eq(after_start_ok, false, "warn-only start() does not absorb unverified core edits into baseline")
-  assert_eq(#after_start_viols, 1, "tampered verify-user.lua remains flagged after warn-only start()")
-
-  local vh_done, vh_ok, vh_out = false, nil, nil
-  cust.verify_headless(function(ok_res, out_res)
-    vh_ok, vh_out, vh_done = ok_res, out_res, true
-  end, { silent = true })
-  vim.wait(10000, function() return vh_done end, 20)
-  assert_eq(vh_done, true, "verify_headless completed")
-  assert_eq(vh_ok, false, "tampered working-tree verify-user.lua cannot spoof passing verification")
-  assert_true(tostring(vh_out):find("TRUSTED_BASELINE_VERIFIER_EXECUTED", 1, true) ~= nil, "verify_headless ran trusted baseline copy of verify-user.lua")
-
-  -- When verifier passes but warn-only core edits exist, notification reports warnings rather than "core intact"
-  vim.fn.writefile({ 'print("AVIM_USER_VERIFY_OK")', "os.exit(0)" }, tmp_vcore .. "/scripts/verify-user.lua")
-  gv({ "add", "." })
-  gv({ "commit", "-m", "v2" })
-  cust.snapshot_core_baseline(tmp_vcore)
-  cust.end_core_session(tmp_vcore)
   vim.fn.writefile({ "-- developer warn-only edit" }, tmp_vcore .. "/init.lua")
+  vim.g.avim_config_root = tmp_vcore
   local captured_msgs = {}
   local orig_notify = vim.notify
   vim.notify = function(msg) captured_msgs[#captured_msgs + 1] = tostring(msg) end
@@ -704,7 +633,190 @@ local ok_test, test_err = pcall(function()
   assert_eq(w_ok, true, "warn-only verification passes when user layer is valid")
   local joined_msgs = table.concat(captured_msgs, "\n")
   assert_true(joined_msgs:find("PASSED WITH WARNINGS", 1, true) ~= nil, "warn-only verification notifies PASSED WITH WARNINGS")
+  assert_true(joined_msgs:find("init.lua", 1, true) ~= nil, "warn-only verification surfaces modified core file / git diff --stat")
   assert_true(joined_msgs:find("core intact", 1, true) == nil, "warn-only verification never claims core intact")
+
+  -- 15. Staged added & renamed core files are fully restored (clean git index) and tarball :AVimCustomizeRestore! stays honest
+  local tmp_staged = vim.fn.tempname()
+  vim.fn.mkdir(tmp_staged .. "/lua/avim", "p")
+  local function gs(args)
+    local cmd = { "git", "-C", tmp_staged }
+    for _, a in ipairs(args) do cmd[#cmd + 1] = a end
+    assert_eq(vim.system(cmd, { text = true }):wait().code, 0, "git " .. table.concat(args, " "))
+  end
+  gs({ "init" })
+  gs({ "config", "user.email", "test@example.com" })
+  gs({ "config", "user.name", "aVim Test" })
+  vim.fn.writefile({ "-- orig" }, tmp_staged .. "/lua/avim/orig.lua")
+  gs({ "add", "." })
+  gs({ "commit", "-m", "init" })
+
+  cust.snapshot_core_baseline(tmp_staged, { active_session = true })
+  vim.fn.writefile({ "-- rogue" }, tmp_staged .. "/lua/avim/rogue.lua")
+  gs({ "add", "lua/avim/rogue.lua" })
+  gs({ "mv", "lua/avim/orig.lua", "lua/avim/moved.lua" })
+  local restored_cnt = cust.restore_core_baseline(tmp_staged)
+  assert_true(restored_cnt >= 2, "restored staged added + renamed core files")
+  local ok_after_staged, viols_after_staged = cust.check_core_integrity(tmp_staged)
+  assert_eq(ok_after_staged, true, "core integrity clean after restoring staged added/renamed files: " .. vim.inspect(viols_after_staged))
+  assert_eq(vim.fn.filereadable(tmp_staged .. "/lua/avim/orig.lua"), 1, "renamed original core file restored")
+  assert_eq(vim.fn.filereadable(tmp_staged .. "/lua/avim/moved.lua"), 0, "rename destination removed")
+  assert_eq(vim.fn.filereadable(tmp_staged .. "/lua/avim/rogue.lua"), 0, "staged added rogue file removed")
+  vim.fn.delete(tmp_staged, "rf")
+
+  -- Non-git tarball :AVimCustomizeRestore! warns cleanly without contradicting itself
+  local tmp_tar = vim.fn.tempname()
+  vim.fn.mkdir(tmp_tar .. "/lua/avim", "p")
+  vim.fn.writefile({ "-- tarball core" }, tmp_tar .. "/init.lua")
+  vim.g.avim_config_root = tmp_tar
+  local tar_msgs = {}
+  local prev_n = vim.notify
+  vim.notify = function(m) tar_msgs[#tar_msgs + 1] = tostring(m) end
+  vim.cmd("AVimCustomizeRestore!")
+  vim.notify = prev_n
+  vim.g.avim_config_root = nil
+  vim.fn.delete(tmp_tar, "rf")
+  local tar_joined = table.concat(tar_msgs, "\n")
+  assert_true(tar_joined:find("requires a git installation", 1, true) ~= nil, "tarball restore warns git is required")
+  assert_true(tar_joined:find("already match", 1, true) == nil, "tarball restore does not contradict itself with 'already match'")
+
+  -- 16. Backup rollback cursor is isolated per user-layer root (no cross-root state leak)
+  local backup_mod = require("avim.customize.backup")
+  local root_a = tmp_state .. "/iso_user_a"
+  local root_b = tmp_state .. "/iso_user_b"
+  vim.fn.mkdir(root_a, "p")
+  vim.fn.mkdir(root_b, "p")
+  vim.fn.writefile({ "-- a1" }, root_a .. "/init.lua")
+  backup_mod.backup_user_layer(root_a)
+  vim.fn.writefile({ "-- b1" }, root_b .. "/init.lua")
+  backup_mod.backup_user_layer(root_b)
+  vim.fn.writefile({ "-- b2" }, root_b .. "/init.lua")
+  local snap_b2 = backup_mod.backup_user_layer(root_b)
+  local ok_rb_a = backup_mod.restore_latest_backup(root_a)
+  local ok_rb_b, res_rb_b = backup_mod.restore_latest_backup(root_b)
+  assert_eq(ok_rb_a, true, "rollback succeeds on root_a")
+  assert_eq(ok_rb_b, true, "rollback on root_b is not poisoned by root_a cursor: " .. tostring(res_rb_b))
+  assert_eq(res_rb_b, snap_b2, "root_b restores its own latest snapshot")
+  vim.fn.delete(root_a, "rf")
+  vim.fn.delete(root_b, "rf")
+
+  -- 17. NUL-delimited (-z) core integrity handles UTF-8, spaces, and renames + honest restore-failure reporting
+  local tmp_utf8 = vim.fn.tempname()
+  vim.fn.mkdir(tmp_utf8 .. "/lua/avim", "p")
+  local function gu(args)
+    local cmd = { "git", "-C", tmp_utf8, "-c", "core.quotepath=false" }
+    for _, a in ipairs(args) do cmd[#cmd + 1] = a end
+    assert_eq(vim.system(cmd, { text = true }):wait().code, 0, "git " .. table.concat(args, " "))
+  end
+  gu({ "init" })
+  gu({ "config", "user.email", "test@example.com" })
+  gu({ "config", "user.name", "aVim Test" })
+  vim.fn.writefile({ "-- original utf8 spaced" }, tmp_utf8 .. "/lua/avim/中文 模块.lua")
+  gu({ "add", "." })
+  gu({ "commit", "-m", "init utf8" })
+
+  cust.snapshot_core_baseline(tmp_utf8, { active_session = true })
+  gu({ "mv", "lua/avim/中文 模块.lua", "lua/avim/移动 后.lua" })
+  vim.fn.writefile({ "-- rogue utf8" }, tmp_utf8 .. "/lua/avim/新增 文件.lua")
+  local ok_u_dirty, viols_u = cust.check_core_integrity(tmp_utf8)
+  assert_eq(ok_u_dirty, false, "UTF-8 & spaced core file violations detected via -z")
+  assert_eq(#viols_u, 2, "detected both renamed and added UTF-8 spaced paths")
+
+  local u_cnt, u_err, u_rem = cust.restore_core_baseline(tmp_utf8)
+  assert_eq(u_err, nil, "UTF-8 & spaced core files restored cleanly")
+  assert_eq(#u_rem, 0, "no remaining violations after UTF-8 restore")
+  assert_true(u_cnt >= 2, "restored count reflects both UTF-8 files")
+  assert_eq(vim.fn.filereadable(tmp_utf8 .. "/lua/avim/中文 模块.lua"), 1, "original UTF-8 spaced file restored")
+  assert_eq(vim.fn.filereadable(tmp_utf8 .. "/lua/avim/移动 后.lua"), 0, "renamed UTF-8 destination removed")
+  assert_eq(vim.fn.filereadable(tmp_utf8 .. "/lua/avim/新增 文件.lua"), 0, "added UTF-8 file removed")
+
+  -- When restore_core_baseline fails, verify_headless must NOT falsely claim 'restored via git'
+  vim.fn.writefile({ "-- tampered" }, tmp_utf8 .. "/lua/avim/中文 模块.lua")
+  vim.g.avim_config_root = tmp_utf8
+  local baseline_mod = require("avim.customize.baseline")
+  local orig_restore = baseline_mod.restore_core_baseline
+  baseline_mod.restore_core_baseline = function()
+    return 0, "restore_incomplete", { { kind = "modified", path = "lua/avim/中文 模块.lua" } }
+  end
+  local fail_detail = nil
+  local orig_notify_rf = vim.notify
+  vim.notify = function() end
+  cust.verify_headless(function(ok_rf, det_rf)
+    assert_eq(ok_rf, false, "verify_headless fails on unrecoverable core violation")
+    fail_detail = det_rf
+  end, { auto_restore_core = true })
+  vim.notify = orig_notify_rf
+  baseline_mod.restore_core_baseline = orig_restore
+  vim.g.avim_config_root = nil
+  vim.fn.delete(tmp_utf8, "rf")
+  assert_true(tostring(fail_detail):find("restore failed", 1, true) ~= nil, "verify_headless reports restore failure honestly")
+  assert_true(tostring(fail_detail):find("and restored via git", 1, true) == nil, "verify_headless never falsely claims restored via git")
+
+  -- 18. spec_runner.is_remote_uninstalled and validate_and_run_spec honor vim.g.avim_verify_lazy_root
+  local spec_runner = require("avim.core.spec_runner")
+  local fake_iso_lazy = vim.fn.tempname()
+  vim.fn.mkdir(fake_iso_lazy .. "/iso_demo_plugin/lua/iso_demo", "p")
+  vim.fn.writefile({ "return { ok = true }" }, fake_iso_lazy .. "/iso_demo_plugin/lua/iso_demo/init.lua")
+  local prev_lazy_root = vim.g.avim_verify_lazy_root
+  vim.g.avim_verify_lazy_root = fake_iso_lazy
+  local iso_spec = {
+    "example/iso_demo_plugin",
+    config = function()
+      local m = require("iso_demo")
+      assert_eq(m.ok, true, "remote plugin in avim_verify_lazy_root added to rtp")
+      error("intentional config failure")
+    end,
+  }
+  assert_eq(spec_runner.is_remote_uninstalled(iso_spec), false, "is_remote_uninstalled recognizes plugin in avim_verify_lazy_root")
+  local ok_iso_strict, iso_strict_err = pcall(spec_runner.validate_and_run_spec, iso_spec, { strict = true, source = "iso_test.lua" })
+  vim.g.avim_verify_lazy_root = prev_lazy_root
+  package.loaded["iso_demo"] = nil
+  vim.fn.delete(fake_iso_lazy, "rf")
+  assert_eq(ok_iso_strict, false, "validate_and_run_spec executes config() for plugin installed in avim_verify_lazy_root")
+  assert_true(tostring(iso_strict_err):find("intentional config failure", 1, true) ~= nil, "strict verifier surfaces config() error from avim_verify_lazy_root plugin")
+  -- 19. Declarative options.mapleader applies before core keymaps, core restore saves recovery patch,
+  --     and git status failure never reports core intact
+  local prev_leader = vim.g.mapleader
+  vim.g.mapleader = nil
+  require("avim.core.options").setup({ mapleader = ",", maplocalleader = ";" })
+  assert_eq(vim.g.mapleader, ",", "options.mapleader sets vim.g.mapleader declaratively")
+  assert_eq(vim.g.maplocalleader, ";", "options.maplocalleader sets vim.g.maplocalleader declaratively")
+  vim.g.mapleader = prev_leader
+
+  local tmp_patch_repo = vim.fn.tempname()
+  vim.fn.mkdir(tmp_patch_repo .. "/lua/avim", "p")
+  local function gp(args)
+    local cmd = { "git", "-C", tmp_patch_repo }
+    for _, a in ipairs(args) do cmd[#cmd + 1] = a end
+    assert_eq(vim.system(cmd, { text = true }):wait().code, 0, "git " .. table.concat(args, " "))
+  end
+  gp({ "init" })
+  gp({ "config", "user.email", "test@example.com" })
+  gp({ "config", "user.name", "aVim Test" })
+  vim.fn.writefile({ "-- original" }, tmp_patch_repo .. "/init.lua")
+  gp({ "add", "." })
+  gp({ "commit", "-m", "init" })
+  cust.snapshot_core_baseline(tmp_patch_repo, { active_session = true })
+  vim.fn.writefile({ "-- manual edit" }, tmp_patch_repo .. "/init.lua")
+  local _, r_err, _, rec_dir = cust.restore_core_baseline(tmp_patch_repo)
+  assert_eq(r_err, nil, "core restore succeeds cleanly")
+  assert_true(type(rec_dir) == "string" and vim.fn.filereadable(rec_dir .. "/core.patch") == 1, "core restore saves recovery patch before git checkout")
+
+  -- Simulated git status failure must NOT report core intact
+  local git_mod = require("avim.core.git")
+  local orig_git_run = git_mod.run
+  git_mod.run = function(root_arg, args, gopts)
+    if args[1] == "status" then
+      return false, "", "fatal: dubious ownership in repository", { code = 128 }
+    end
+    return orig_git_run(root_arg, args, gopts)
+  end
+  local err_ok, _, _, err_enforce, check_err = cust.check_core_integrity(tmp_patch_repo)
+  git_mod.run = orig_git_run
+  vim.fn.delete(tmp_patch_repo, "rf")
+  assert_eq(err_ok, false, "git status failure never falsely reports core intact")
+  assert_eq(err_enforce, false, "git status failure does not trigger destructive auto-restore")
+  assert_true(type(check_err) == "string" and check_err:find("dubious ownership", 1, true) ~= nil, "git status error message preserved")
 end)
 
 vim.g.avim_config_root = nil

@@ -104,18 +104,18 @@ local ok_test, test_err = pcall(function()
   assert_eq(vim.wo.cursorline, true, "dashboard enables cursorline while focused")
   local raw_dash_lines = vim.api.nvim_buf_get_lines(dash_buf, 0, -1, false)
   local lines = table.concat(raw_dash_lines, "\n")
-  for _, needle in ipairs({ "Continue", "Agent", "Workflow", "Plan", "Diff Review", "UAT / Debug", "Project", "Settings", "Open file" }) do
+  for _, needle in ipairs({ "Continue", "Agent", "Workflow", "Spec", "Diff Review", "UAT / Debug", "Project", "Settings", "Open file" }) do
     assert_true(lines:find(needle, 1, true) ~= nil, "dashboard contains " .. needle)
   end
   -- Multibyte '↳' rows must align their description column identically to ASCII rows
-  local col_agent, col_plan = nil, nil
+  local col_agent, col_spec = nil, nil
   for _, dl in ipairs(raw_dash_lines) do
     local p_ag = dl:find("Open default CLI Agent", 1, true)
     if p_ag then col_agent = vim.fn.strdisplaywidth(dl:sub(1, p_ag - 1)) end
-    local p_pl = dl:find("Edit plan.md", 1, true)
-    if p_pl then col_plan = vim.fn.strdisplaywidth(dl:sub(1, p_pl - 1)) end
+    local p_sp = dl:find("Quick-open spec.md", 1, true)
+    if p_sp then col_spec = vim.fn.strdisplaywidth(dl:sub(1, p_sp - 1)) end
   end
-  assert_true(col_agent ~= nil and col_plan == col_agent, "Dashboard '↳ Plan' description aligns to same display column as 'Agent'")
+  assert_true(col_agent ~= nil and col_spec == col_agent, "Dashboard '↳ Spec' description aligns to same display column as 'Agent'")
   assert_eq(vim.fn.filereadable(avim_root .. "/doc/avim.txt"), 1, "doc/avim.txt help documentation exists")
   assert_eq(vim.fn.filereadable(avim_root .. "/doc/tags"), 1, "doc/tags helptags index exists")
   local ok_help, help_err = pcall(vim.cmd, "help avim")
@@ -207,6 +207,104 @@ local ok_test, test_err = pcall(function()
   assert_eq(pf_data.nvim_ok, true, "preflight confirms Neovim >= 0.13")
   assert_true(type(pf_data.cli_agents) == "table" and type(pf_data.cli_agents.detected) == "table", "preflight reports cli_agents.detected")
   assert_true(type(pf_data.launcher) == "string" and pf_data.launcher:find("bin/avim", 1, true) ~= nil, "preflight reports launcher path")
+
+  -- 12. keymaps.map_default buffer-local mappings respect existing global user mappings
+  local km_mod = require("avim.core.keymaps")
+  local test_lhs = "<leader>z9"
+  vim.keymap.set("n", test_lhs, function() end, { desc = "user global test map" })
+  local km_buf = vim.api.nvim_create_buf(false, true)
+  km_mod.map_default("n", test_lhs, function() end, { buffer = km_buf, desc = "should not shadow global" })
+  local buf_maps = vim.api.nvim_buf_get_keymap(km_buf, "n")
+  local target_norm = vim.api.nvim_replace_termcodes(test_lhs, true, true, true)
+  local shadowed = false
+  for _, bm in ipairs(buf_maps) do
+    if vim.api.nvim_replace_termcodes(bm.lhs or "", true, true, true) == target_norm then
+      shadowed = true
+      break
+    end
+  end
+  vim.api.nvim_buf_delete(km_buf, { force = true })
+  pcall(vim.keymap.del, "n", test_lhs)
+  assert_eq(shadowed, false, "buffer-local map_default never shadows existing global user mapping")
+
+  -- 13. avim.agent.profiles() reads directly from agent-buffer.profiles() (single runtime source of truth)
+  local ab_mod = require("agent-buffer")
+  assert_eq(type(ab_mod.profiles), "function", "agent-buffer exposes public profiles() API")
+  local ab_profs = ab_mod.profiles()
+  local avim_profs = require("avim.agent").profiles()
+  assert_true(#ab_profs >= 6, "agent-buffer.profiles() returns built-in profiles")
+  assert_eq(table.concat(avim_profs, ","), table.concat(ab_profs, ","), "avim.agent.profiles() matches agent-buffer.profiles() verbatim")
+  assert_eq(type(ab_mod.runnable_profiles), "function", "agent-buffer exposes public runnable_profiles() API")
+  ab_mod.setup({ profiles = { agy = false } })
+  local after_disable = table.concat(ab_mod.profiles(), ",")
+  assert_true(after_disable:find("agy", 1, true) == nil, "agent-buffer profiles = { agy = false } removes built-in profile")
+  ab_mod.setup({})
+
+  -- 14. agent-buffer message.sanitize strips ESC / bracketed-paste breakout bytes while keeping \n and \t
+  local ab_msg = require("agent-buffer.message")
+  local sanitized = ab_msg.sanitize("line1\27[31mred\27[201~\r\n\tline2\7")
+  assert_eq(sanitized:find("\27", 1, true), nil, "ESC stripped from outbound agent text")
+  assert_eq(sanitized:find("\7", 1, true), nil, "BEL stripped from outbound agent text")
+  assert_true(sanitized:find("\n\tline2", 1, true) ~= nil, "newline and tab preserved")
+
+  -- 15. Offline fallback mode sources plugin/*.lua (:AgentBuffer* & <Plug>) and binds ]a/[a over stock arglist defaults
+  assert_eq(vim.fn.exists(":AgentBuffer"), 2, ":AgentBuffer command loaded in fallback mode")
+  assert_eq(vim.fn.exists(":AgentBufferRestart"), 2, ":AgentBufferRestart command loaded in fallback mode")
+  assert_true(not vim.tbl_isempty(vim.fn.maparg("<Plug>(AgentBufferSendLine)", "n", false, true)), "<Plug>(AgentBufferSendLine) loaded in fallback mode")
+  local next_agent_map = vim.fn.maparg("]a", "n", false, true)
+  local prev_agent_map = vim.fn.maparg("[a", "n", false, true)
+  assert_true(tostring(next_agent_map.desc or ""):find("Agent", 1, true) ~= nil, "]a maps to Agent cycling on Neovim 0.13")
+  assert_true(tostring(prev_agent_map.desc or ""):find("Agent", 1, true) ~= nil, "[a maps to Agent cycling on Neovim 0.13")
+
+  -- 16. core.fs exports file I/O primitives & open_file splits safely when hidden=false and buffer is modified
+  local fs_mod = require("avim.core.fs")
+  assert_eq(type(fs_mod.open_file), "function", "avim.core.fs exports open_file")
+  assert_eq(type(fs_mod.write_bytes_atomic), "function", "avim.core.fs exports write_bytes_atomic")
+  assert_eq(type(fs_mod.write_file_atomic), "function", "avim.core.fs exports write_file_atomic")
+  assert_eq(type(fs_mod.list_local_plugin_dirs), "function", "avim.core.fs exports list_local_plugin_dirs")
+
+  local orig_hidden = vim.o.hidden
+  local target_f = tmp_state .. "/open_file_safe.txt"
+  vim.fn.writefile({ "safe target" }, target_f)
+  vim.cmd("enew!")
+  local dirty_buf = vim.api.nvim_get_current_buf()
+  vim.api.nvim_buf_set_lines(dirty_buf, 0, -1, false, { "unsaved user text" })
+  vim.bo[dirty_buf].modified = true
+  vim.o.hidden = false
+  local opened_buf = fs_mod.open_file(target_f)
+  assert_true(opened_buf ~= dirty_buf, "open_file opens target in a split when hidden=false and buffer is modified")
+  assert_eq(vim.bo[dirty_buf].modified, true, "modified buffer stays untouched without confirm save")
+  vim.o.hidden = orig_hidden
+  pcall(vim.cmd, "only")
+  pcall(vim.api.nvim_buf_delete, dirty_buf, { force = true })
+
+  -- 17. health.check resolves custom profile cmd[1] (not profile name) via agent-buffer public API
+  ab_mod.setup({
+    profiles = {
+      git_alias = { cmd = { "git" } },
+      missing_custom = { cmd = { "definitely_nonexistent_cli_xyz_987" } },
+    },
+  })
+  local orig_vim_health = vim.health
+  local health_ok_msgs, health_info_msgs = {}, {}
+  vim.health = {
+    start = function() end,
+    ok = function(m) health_ok_msgs[#health_ok_msgs + 1] = tostring(m) end,
+    info = function(m) health_info_msgs[#health_info_msgs + 1] = tostring(m) end,
+    warn = function() end,
+    error = function() end,
+  }
+  require("avim.health").check()
+  vim.health = orig_vim_health
+  ab_mod.setup({})
+  assert_true(
+    table.concat(health_ok_msgs, "\n"):find("git_alias:", 1, true) ~= nil,
+    "health.check reports custom profile 'git_alias' runnable via its configured cmd[1]"
+  )
+  assert_true(
+    table.concat(health_info_msgs, "\n"):find("missing_custom: not found", 1, true) ~= nil,
+    "health.check reports unrunnable custom profile as not found"
+  )
 end)
 
 vim.fn.delete(tmp_state, "rf")
