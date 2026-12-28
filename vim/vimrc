@@ -1,6 +1,6 @@
 " Minimal classic Vim fallback subset for aVim.
-" Keeps core muscle memory consistent when editing plain-text workflow files
-" (plan.md, review.md, uat.md) outside Neovim 0.13+.
+" Keeps core muscle memory consistent when editing plain-text project artifacts
+" (Markdown specs, checklists, and audit notes) outside Neovim 0.13+.
 
 set nocompatible
 syntax on
