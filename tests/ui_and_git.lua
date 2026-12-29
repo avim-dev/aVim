@@ -48,7 +48,7 @@ local ok_test, test_err = pcall(function()
   assert_true(vim.api.nvim_win_is_valid(hwin), "help palette floating window valid")
   assert_eq(vim.bo[hbuf].filetype, "avim-help", "help palette filetype")
   local htext = table.concat(vim.api.nvim_buf_get_lines(hbuf, 0, -1, false), "\n")
-  for _, needle in ipairs({ "[Agent]", "[Workflow]", "[Review]", "[Test & UAT]", "[Debug]", "[Settings]", ":AVimReviewStage", ":AVimReviewRevert", ":AVimReviewClose", ":AVimTestStop", ":AVimDebugStop", ":AVimCustomizeEdit", ":AVimCustomizeRestore!", "<leader>gs", "<leader>gu", "<leader>gx", "<leader>tx", "<leader>dl", "<leader>an", "]d", "[d", "gd", "gr", "K" }) do
+  for _, needle in ipairs({ "[Agent]", "[Workflow]", "[Review]", "[Test & UAT]", "[Debug]", "[Settings]", ":AVimReviewStage", ":AVimReviewRevert", ":AVimReviewClose", ":AVimTestStop", ":AVimDebugStop", ":AVimCustomizeEdit", ":AVimCustomizeRestore!", "<leader>gs", "<leader>gu", "<leader>gx", "<leader>tx", "<leader>dl", "<leader>aa", "<leader>A", "<leader>W", "]d", "[d", "gd", "gr", "K" }) do
     assert_true(htext:find(needle, 1, true) ~= nil, "help palette contains " .. needle)
   end
   -- Every registered AVim* user command (except AVimHelp itself) is discoverable in aVim Menu
@@ -68,17 +68,17 @@ local ok_test, test_err = pcall(function()
   end
   vim.api.nvim_win_close(hwin, true)
 
-  -- 2. Dashboard includes aVim Menu entry & double-click mapping
+  -- 2. Dashboard includes help hint & double-click mapping (and leaves <Space> free for <leader>)
   local dbuf = require("avim.ui.dashboard").open()
   local dtext = table.concat(vim.api.nvim_buf_get_lines(dbuf, 0, -1, false), "\n")
-  assert_true(dtext:find("aVim Menu", 1, true) ~= nil, "Dashboard shows aVim Menu")
-  assert_true(dtext:find("double-click", 1, true) ~= nil, "Dashboard hints mouse double-click")
+  assert_true(dtext:find("? help", 1, true) ~= nil, "Dashboard shows ? help hint")
+  assert_true(dtext:find("Enter select", 1, true) ~= nil, "Dashboard hints keyboard entry")
   local has_dbl = false
   for _, m in ipairs(vim.api.nvim_buf_get_keymap(dbuf, "n")) do
     if m.lhs == "<2-LeftMouse>" then
       has_dbl = true
-      break
     end
+    assert_true(m.lhs ~= " " and m.lhs ~= "<Space>", "Dashboard leaves <Space> free for <leader>")
   end
   assert_true(has_dbl, "Dashboard binds <2-LeftMouse> for mouse-first discovery")
 

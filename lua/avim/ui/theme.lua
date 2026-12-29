@@ -3,6 +3,7 @@
 -- Diff Review, and Workflow surfaces with whichever colorscheme is active.
 
 local fs = require("avim.core.fs")
+local palette = require("avim.ui.palette")
 local platform = require("avim.core.platform")
 
 local M = {}
@@ -79,39 +80,10 @@ function M.save_theme(name)
   return fs.write_file_atomic(theme_state_file(), { encoded })
 end
 
----Apply unified AVim* semantic highlight groups linked to the active colorscheme.
----Called on startup and automatically on every ColorScheme change.
+---Apply unified AVim* semantic highlight groups harmonized with the active colorscheme.
+---Delegates all highlight definitions to `avim.ui.palette` so theme switching stays decoupled from skin styling.
 function M.apply_highlights()
-  local links = {
-    AVimBrand = "Title",
-    AVimTitle = "Title",
-    AVimSubtitle = "Comment",
-    AVimSection = "Directory",
-    AVimKey = "Constant",
-    AVimLabel = "Normal",
-    AVimMuted = "Comment",
-    AVimBorder = "FloatBorder",
-    AVimBadgeActive = "DiagnosticOk",
-    AVimBadgeGate = "DiagnosticWarn",
-    AVimBadgeError = "DiagnosticError",
-    AVimStatusMode = "IncSearch",
-    AVimStatusProject = "Directory",
-    AVimStatusAgent = "DiagnosticOk",
-    AVimStatusWorkflow = "DiagnosticWarn",
-    AVimStatusMuted = "Comment",
-  }
-
-  for group, target in pairs(links) do
-    -- default = true preserves any explicit user highlight overrides across ColorScheme events
-    vim.api.nvim_set_hl(0, group, { link = target, default = true })
-  end
-
-  -- Signature aVim wordmark palette (Neovim mint-green -> emerald-teal -> cyan chevron + crisp white/ink word)
-  local word_fg = vim.o.background == "light" and "#111827" or "#FFFFFF"
-  vim.api.nvim_set_hl(0, "AVimBrandGreen", { fg = "#54E884", default = true })
-  vim.api.nvim_set_hl(0, "AVimBrandTeal", { fg = "#24D198", default = true })
-  vim.api.nvim_set_hl(0, "AVimBrandCyan", { fg = "#06B4CF", default = true })
-  vim.api.nvim_set_hl(0, "AVimBrandWord", { fg = word_fg, bold = true, default = true })
+  palette.apply()
 end
 
 ---Discover curated + installed colorschemes (community/personal themes first, then curated built-ins).
@@ -228,7 +200,9 @@ function M.setup(opts)
   local explicit = (type(opts.colorscheme) == "string" and opts.colorscheme ~= "") and opts.colorscheme or nil
   local saved = not explicit and M.saved_theme() or nil
   local cur_cs = vim.g.colors_name
-  local has_preexisting_custom = type(cur_cs) == "string" and cur_cs ~= "" and cur_cs ~= "default"
+  local from_lazy_install = vim.g.avim_lazy_fallback_cs == true
+  vim.g.avim_lazy_fallback_cs = nil
+  local has_preexisting_custom = not from_lazy_install and type(cur_cs) == "string" and cur_cs ~= "" and cur_cs ~= "default"
   local target = explicit or saved or (not has_preexisting_custom and default_signature_theme() or nil)
 
   if target and target ~= (vim.g.colors_name or "default") then
@@ -266,7 +240,7 @@ function M.setup(opts)
   })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>aT", "<cmd>AVimTheme<cr>", { group = "Settings", module = "theme", desc = "aVim: switch colorscheme theme", label = "Switch colorscheme theme (:AVimTheme)", cmd = "AVimTheme" })
+  actions.map("n", "<leader>uC", "<cmd>AVimTheme<cr>", { group = "Settings", module = "theme", desc = "Theme", label = "Switch colorscheme theme (:AVimTheme)", cmd = "AVimTheme" })
 end
 
 return M

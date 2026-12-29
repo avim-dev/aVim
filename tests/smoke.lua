@@ -64,7 +64,7 @@ local ok_test, test_err = pcall(function()
     local pc_ok, pc = pcall(require, "plugin-creator")
     assert_true(pc_ok and type(pc.create) == "function", "plugin-creator.nvim loaded in sibling fallback")
     assert_eq(vim.fn.exists(":PluginCreate"), 2, ":PluginCreate command registered")
-    assert_true(vim.fn.maparg("<leader>aN", "n") ~= "", "<leader>aN mapped for PluginCreate")
+    assert_eq(vim.fn.exists(":PluginList"), 2, ":PluginList command registered")
   end
 
   -- 2b. Built-in picker commands & zero <leader>f prefix collision + gitsigns/picker specs
@@ -91,7 +91,7 @@ local ok_test, test_err = pcall(function()
   local configs = require("avim.agent_config").discover(root)
   assert_true(#configs >= 10, "agent_config discovery returns known entries")
 
-  -- 5. Dashboard renders 5 main entries + quick shortcuts and restores window options on leave
+  -- 5. Minimalist Dashboard renders 4 modes, timeline & quote, and restores window options on leave
   local dash = require("avim.ui.dashboard")
   vim.wo.number = true
   vim.wo.relativenumber = true
@@ -101,21 +101,21 @@ local ok_test, test_err = pcall(function()
   assert_true(vim.api.nvim_buf_is_valid(dash_buf), "dashboard buffer valid")
   assert_eq(vim.bo[dash_buf].filetype, "avim-dashboard", "dashboard filetype")
   assert_eq(vim.wo.number, false, "dashboard hides line numbers while focused")
-  assert_eq(vim.wo.cursorline, true, "dashboard enables cursorline while focused")
+  assert_eq(vim.wo.cursorline, false, "dashboard disables cursorline (uses rounded selection box)")
   local raw_dash_lines = vim.api.nvim_buf_get_lines(dash_buf, 0, -1, false)
   local lines = table.concat(raw_dash_lines, "\n")
-  for _, needle in ipairs({ "Continue", "Agent", "Workflow", "Spec", "Diff Review", "UAT / Debug", "Project", "Settings", "Open file" }) do
+  for _, needle in ipairs({ "Coding", "Agent", "Workflow", "Settings", "the feature has arrived. it commences now." }) do
     assert_true(lines:find(needle, 1, true) ~= nil, "dashboard contains " .. needle)
   end
-  -- Multibyte '↳' rows must align their description column identically to ASCII rows
-  local col_agent, col_spec = nil, nil
+  -- Dashboard mode descriptions align to the same display column across rows
+  local col_code, col_agent = nil, nil
   for _, dl in ipairs(raw_dash_lines) do
-    local p_ag = dl:find("Open default CLI Agent", 1, true)
+    local p_cd = dl:find("Browse, edit & review", 1, true)
+    if p_cd then col_code = vim.fn.strdisplaywidth(dl:sub(1, p_cd - 1)) end
+    local p_ag = dl:find("Manage agents & conversations", 1, true)
     if p_ag then col_agent = vim.fn.strdisplaywidth(dl:sub(1, p_ag - 1)) end
-    local p_sp = dl:find("Quick-open spec.md", 1, true)
-    if p_sp then col_spec = vim.fn.strdisplaywidth(dl:sub(1, p_sp - 1)) end
   end
-  assert_true(col_agent ~= nil and col_spec == col_agent, "Dashboard '↳ Spec' description aligns to same display column as 'Agent'")
+  assert_true(col_code ~= nil and col_agent == col_code, "Dashboard 'Agent' description aligns to same display column as 'Code'")
   assert_eq(vim.fn.filereadable(avim_root .. "/doc/avim.txt"), 1, "doc/avim.txt help documentation exists")
   assert_eq(vim.fn.filereadable(avim_root .. "/doc/tags"), 1, "doc/tags helptags index exists")
   local ok_help, help_err = pcall(vim.cmd, "help avim")
@@ -207,6 +207,21 @@ local ok_test, test_err = pcall(function()
   assert_eq(pf_data.nvim_ok, true, "preflight confirms Neovim >= 0.13")
   assert_true(type(pf_data.cli_agents) == "table" and type(pf_data.cli_agents.detected) == "table", "preflight reports cli_agents.detected")
   assert_true(type(pf_data.launcher) == "string" and pf_data.launcher:find("bin/avim", 1, true) ~= nil, "preflight reports launcher path")
+
+  -- 11b. Setup Kit mandatory skill installer (scripts/install-skills.lua) links sdd/audit/wiki/engineering-principles/buffer
+  local tmp_skill_dest = vim.fn.tempname()
+  local sk_res = vim.system(
+    { vim.v.progpath, "--headless", "-u", "NONE", "-l", avim_root .. "/scripts/install-skills.lua" },
+    { text = true, timeout = 10000, env = { AVIM_SKILL_TARGET_DIR = tmp_skill_dest } }
+  ):wait()
+  assert_eq(sk_res.code, 0, "scripts/install-skills.lua exited 0: " .. tostring(sk_res.stderr))
+  local ok_sk, sk_data = pcall(vim.json.decode, vim.trim(sk_res.stdout or ""))
+  assert_true(ok_sk and type(sk_data) == "table" and sk_data.status == "ok", "install-skills.lua emits ok JSON")
+  assert_eq(sk_data.linked + sk_data.fallback_copied, 5, "install-skills.lua installs all 5 mandatory skills (sdd, audit, wiki, engineering-principles, buffer)")
+  for _, sname in ipairs({ "sdd", "audit", "wiki", "engineering-principles", "buffer" }) do
+    assert_eq(vim.fn.filereadable(tmp_skill_dest .. "/" .. sname .. "/SKILL.md"), 1, "mandatory skill installed: " .. sname)
+  end
+  vim.fn.delete(tmp_skill_dest, "rf")
 
   -- 12. keymaps.map_default buffer-local mappings respect existing global user mappings
   local km_mod = require("avim.core.keymaps")

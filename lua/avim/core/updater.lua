@@ -120,10 +120,10 @@ function M.setup()
     M.update({ sync_plugins = not cmd_opts.bang })
   end, { bang = true, desc = "Update aVim via git pull --ff-only (! = skip :Lazy sync)" })
 
-  require("avim.core.actions").register({
+  require("avim.core.actions").map("n", "<leader>SU", "<cmd>AVimUpdate<cr>", {
     group = "Settings",
     module = "updater",
-    key = ":AVimUpdate",
+    desc = "Update",
     label = "Update aVim & plugins (safe git pull --ff-only)",
     cmd = "AVimUpdate",
   })

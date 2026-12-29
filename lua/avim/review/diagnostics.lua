@@ -252,7 +252,7 @@ function M.setup(opts)
   end
   if merged_diag.float == nil then
     if cur_diag.float == nil or cur_diag.float == true then
-      merged_diag.float = { border = "rounded", source = "if_many" }
+      merged_diag.float = { border = "single", source = "if_many" }
     end
   end
   if next(merged_diag) ~= nil then
@@ -285,13 +285,10 @@ function M.setup(opts)
   })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>ad", function()
+  actions.map("n", "<leader>amd", function()
     M.send_to_agent({ all = false, submit = true })
-  end, { group = "Diagnostics", module = "diagnostics", desc = "Agent: send line diagnostics", label = "Send line diagnostics to Agent", cmd = "AVimSendDiagnostics" })
-  actions.map("n", "<leader>aD", function()
-    M.send_to_agent({ all = true, submit = true })
-  end, { group = "Diagnostics", module = "diagnostics", desc = "Agent: send all buffer diagnostics", label = "Send all buffer diagnostics to Agent", cmd = "AVimSendDiagnostics!" })
-  actions.map("n", "<leader>dd", vim.diagnostic.open_float, { group = "Diagnostics", module = "diagnostics", desc = "Diagnostics: show line float", label = "Show line diagnostic float" })
+  end, { group = "Diagnostics", module = "diagnostics", desc = "Diagnostics", label = "Send line diagnostics to Agent (:AVimSendDiagnostics)", cmd = "AVimSendDiagnostics" })
+  actions.map("n", "<leader>dd", vim.diagnostic.open_float, { group = "Diagnostics", module = "diagnostics", desc = "Line float", label = "Show line diagnostic float" })
   actions.map("n", "]d", function()
     vim.diagnostic.jump({ count = 1 })
   end, { group = "Diagnostics", module = "diagnostics", desc = "Next diagnostic", label = "Jump to next diagnostic" })

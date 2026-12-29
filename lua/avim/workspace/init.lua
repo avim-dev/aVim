@@ -231,17 +231,28 @@ function M.git_branch(root_dir, opts)
   return query_git_branch(root_dir, opts)
 end
 
----Active agent-powers workflow run associated with a project root (or nil).
+---Active native-Skill workflow session associated with a project root (or nil).
 ---@param root_dir? string
----@return table|nil
+---@return { workflow: string, mode?: string, role?: string, bufnr: integer, profile: string }|nil
 function M.active_workflow(root_dir)
-  local ok, ap = pcall(require, "agent-powers")
-  if not ok or type(ap.current) ~= "function" then
+  local ok_ag, agent = pcall(require, "avim.agent")
+  if not ok_ag or type(agent.running_for) ~= "function" then
     return nil
   end
-  local run = ap.current(root_dir or M.root())
-  if run and (run.status == "active" or run.status == "paused") then
-    return run
+  local root = platform.normalize(root_dir or M.root())
+  for _, item in ipairs(agent.running_for(root)) do
+    if item.bufnr and vim.api.nvim_buf_is_valid(item.bufnr) then
+      local wf = vim.b[item.bufnr].avim_workflow
+      if type(wf) == "string" and wf ~= "" then
+        return {
+          workflow = wf,
+          mode = vim.b[item.bufnr].avim_workflow_mode,
+          role = vim.b[item.bufnr].avim_agent_role,
+          bufnr = item.bufnr,
+          profile = item.profile,
+        }
+      end
+    end
   end
   return nil
 end
@@ -315,11 +326,11 @@ function M.setup()
     end
   end, { nargs = "?", complete = "dir", desc = "Switch active aVim project workspace" })
 
-  require("avim.core.actions").register({
+  require("avim.core.actions").map("n", "<leader>fp", "<cmd>AVimProject<cr>", {
     group = "Project",
     module = "workspace",
-    key = ":AVimProject",
-    label = "Switch project workspace",
+    desc = "Projects",
+    label = "Switch project workspace (:AVimProject)",
     cmd = "AVimProject",
   })
 

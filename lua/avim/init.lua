@@ -13,9 +13,12 @@ M.module_errors = {}
 
 local MODULE_SPECS = {
   { name = "theme", mod = "avim.ui.theme" },
+  { name = "dialogs", mod = "avim.ui.dialogs" },
   { name = "updater", mod = "avim.core.updater" },
   { name = "workspace", mod = "avim.workspace" },
+  { name = "explorer", mod = "avim.explorer" },
   { name = "picker", mod = "avim.picker" },
+  { name = "workflow", mod = "avim.workflow" },
   { name = "spec", mod = "avim.spec" },
   { name = "review", mod = "avim.review" },
   { name = "diagnostics", mod = "avim.review.diagnostics" },
@@ -24,6 +27,7 @@ local MODULE_SPECS = {
   { name = "agent_config", mod = "avim.agent_config" },
   { name = "customize", mod = "avim.customize" },
   { name = "help", mod = "avim.ui.help" },
+  { name = "winbar", mod = "avim.ui.winbar" },
   { name = "statusline", mod = "avim.ui.statusline" },
   { name = "dashboard", mod = "avim.ui.dashboard" },
 }
@@ -106,10 +110,9 @@ function M.setup(opts)
 
   local user_options = ensure_table("options")
   local user_modules = ensure_table("modules")
-  local user_extras = ensure_table("extras")
+  local user_extras = vim.tbl_extend("force", { ["which-key"] = true }, ensure_table("extras"))
   local user_lazy = ensure_table("lazy")
   local user_core_plugin_opts = ensure_table("core_plugin_opts")
-  local user_workflows = ensure_table("workflows")
   local user_ap = ensure_table("agent_powers")
   local user_pc = ensure_table("plugin_creator")
 
@@ -126,19 +129,17 @@ function M.setup(opts)
   end
 
   -- Unified runtime contract: merge declarative user opts so core plugin specs always receive them
-  local ap_opts = vim.tbl_deep_extend(
-    "force",
-    get_core_plugin_opts("agent-powers"),
-    user_ap,
-    next(user_workflows) ~= nil and { workflows = user_workflows } or {}
-  )
+  local ap_opts = vim.tbl_deep_extend("force", get_core_plugin_opts("agent-powers"), user_ap)
   local pc_opts = vim.tbl_deep_extend("force", get_core_plugin_opts("plugin-creator"), user_pc)
   vim.g.avim_plugin_opts = {
     ["agent-powers"] = ap_opts,
     ["plugin-creator"] = pc_opts,
     ["agent-buffer"] = get_core_plugin_opts("agent-buffer"),
     ["loong"] = get_core_plugin_opts("loong"),
+    ["im-switch"] = get_core_plugin_opts("im-switch"),
+    ["mini.icons"] = get_core_plugin_opts("mini.icons"),
     ["mini.pick"] = get_core_plugin_opts("mini.pick"),
+    ["nvim-tree"] = get_core_plugin_opts("nvim-tree"),
     ["gitsigns"] = get_core_plugin_opts("gitsigns"),
   }
 
@@ -157,7 +158,7 @@ function M.setup(opts)
     end
   end
 
-  local known_modules = { gitsigns = true, plugin_creator = true }
+  local known_modules = { gitsigns = true, im_switch = true, plugin_creator = true }
   for _, spec in ipairs(MODULE_SPECS) do
     known_modules[spec.name] = true
   end
@@ -176,7 +177,7 @@ function M.setup(opts)
   end
 
   local disabled_plugins = {}
-  for _, pname in ipairs({ "picker", "gitsigns", "plugin_creator", "theme" }) do
+  for _, pname in ipairs({ "explorer", "picker", "gitsigns", "im_switch", "plugin_creator", "theme" }) do
     local pcfg = user_modules[pname]
     if pcfg == false or (type(pcfg) == "table" and pcfg.enabled == false) then
       disabled_plugins[pname] = true
@@ -184,10 +185,12 @@ function M.setup(opts)
   end
   vim.g.avim_disabled_plugins = disabled_plugins
   enabled_modules["gitsigns"] = not disabled_plugins.gitsigns
+  enabled_modules["im_switch"] = not disabled_plugins.im_switch
   enabled_modules["plugin_creator"] = not disabled_plugins.plugin_creator
 
   run_core("options", function() require("avim.core.options").setup(user_options) end)
   run_core("keymaps", function() require("avim.core.keymaps").setup(user_options) end)
+  run_core("mode", function() require("avim.core.mode").setup(user_options) end)
   run_core("lazy", function() require("avim.core.lazy").setup(user_lazy, user_extras) end)
   run_core("agent", function() require("avim.agent").setup() end)
 

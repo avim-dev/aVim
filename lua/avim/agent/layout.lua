@@ -38,6 +38,10 @@ local function is_floating_win(win)
   return ok and type(cfg) == "table" and cfg.relative ~= nil and cfg.relative ~= ""
 end
 
+local function is_sidebar_ft(ft)
+  return ft == "NvimTree" or ft == "neo-tree" or ft == "avim-agent-dock" or ft == "avim-workflow-dock" or ft == "avim-spacer"
+end
+
 local function partition_tab_wins()
   local agent_wins, code_wins = {}, {}
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
@@ -45,7 +49,7 @@ local function partition_tab_wins()
       local b = vim.api.nvim_win_get_buf(w)
       if M.is_agent_buf(b) then
         agent_wins[#agent_wins + 1] = w
-      else
+      elseif not is_sidebar_ft(vim.bo[b].filetype) then
         code_wins[#code_wins + 1] = w
       end
     end
@@ -72,7 +76,8 @@ function M.track_code_focus(win, buf)
   if not buf or not vim.api.nvim_buf_is_valid(buf) or M.is_agent_buf(buf) then
     return
   end
-  if vim.bo[buf].filetype == "avim-help" then
+  local ft = vim.bo[buf].filetype
+  if ft == "avim-help" or ft == "avim-dashboard" or is_sidebar_ft(ft) then
     return
   end
   local ok_tab, tab = pcall(vim.api.nvim_win_get_tabpage, win)
@@ -177,10 +182,26 @@ function M.toggle_agent(agent)
   end
 
   M.track_code_focus(vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf())
+  local dock = package.loaded["avim.ui.agent_dock"]
+  local dock_win = (type(dock) == "table" and type(dock.find_win) == "function") and dock.find_win() or nil
   local pref = preferred_running(agent)
   if pref and vim.api.nvim_buf_is_valid(pref.bufnr) then
+    if dock_win and vim.api.nvim_win_is_valid(dock_win) then
+      vim.api.nvim_set_current_win(dock_win)
+      dock.prepare_win_for_agent(dock_win)
+      activate_agent_buf(agent, pref.bufnr)
+      return "split"
+    end
     activate_agent_buf(agent, pref.bufnr, "botright vertical sbuffer")
     return "split"
+  end
+  if dock_win and vim.api.nvim_win_is_valid(dock_win) then
+    vim.api.nvim_set_current_win(dock_win)
+    dock.prepare_win_for_agent(dock_win)
+    if open_default_agent({ smods = {} }) then
+      return "split"
+    end
+    return "code_only"
   end
   if open_default_agent({ smods = { vertical = true } }) then
     return "split"
@@ -342,7 +363,7 @@ function M.split_running(agent)
   end
   if #others == 0 then
     vim.notify(
-      "aVim: no other running agent to split side-by-side (press <leader>an or <leader>aA to start one)",
+      "aVim: no other running agent to split side-by-side (press <leader>av or <leader>aa to start one)",
       vim.log.levels.INFO
     )
     return false

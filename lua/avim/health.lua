@@ -106,7 +106,8 @@ function M.check()
   end
 
   health.info(
-    ("Built-in Infra: mini.pick=%s, gitsigns=%s"):format(
+    ("Built-in Infra: nvim-tree=%s, mini.pick=%s, gitsigns=%s"):format(
+      package.loaded["nvim-tree"] and "loaded" or "lazy/fallback",
       package.loaded["mini.pick"] and "loaded" or "lazy/fallback",
       package.loaded["gitsigns"] and "loaded" or "lazy"
     )
@@ -185,11 +186,24 @@ function M.check()
     health.info("test module disabled")
   end
 
+  local function extra_status(extra_name, mod_name)
+    if package.loaded[mod_name] then
+      return "loaded"
+    end
+    if avim and type(avim.is_extra_enabled) == "function" then
+      if avim.is_extra_enabled(extra_name) then
+        return "enabled (lazy)"
+      end
+      return extra_name == "which-key" and "disabled" or "opt-in"
+    end
+    return "opt-in"
+  end
+
   health.info(
-    ("Optional Extras: neotest=%s, dap=%s, which-key=%s"):format(
-      package.loaded["neotest"] and "loaded" or "opt-in",
-      package.loaded["dap"] and "loaded" or "opt-in",
-      package.loaded["which-key"] and "loaded" or "opt-in"
+    ("Extras: neotest=%s, dap=%s, which-key=%s"):format(
+      extra_status("test", "neotest"),
+      extra_status("debug", "dap"),
+      extra_status("which-key", "which-key")
     )
   )
 

@@ -27,9 +27,10 @@ local function resolve_installed_lazy_dir(repo_name)
   end
   local candidates = {}
   if type(vim.g.avim_verify_lazy_root) == "string" and vim.g.avim_verify_lazy_root ~= "" then
-    candidates[#candidates + 1] = platform.normalize(vim.g.avim_verify_lazy_root .. "/" .. repo_name)
+    candidates[1] = platform.normalize(vim.g.avim_verify_lazy_root .. "/" .. repo_name)
+  else
+    candidates[1] = platform.normalize(vim.fn.stdpath("data") .. "/lazy/" .. repo_name)
   end
-  candidates[#candidates + 1] = platform.normalize(vim.fn.stdpath("data") .. "/lazy/" .. repo_name)
   for _, dir in ipairs(candidates) do
     if vim.fn.isdirectory(dir) == 1 then
       return dir
@@ -190,6 +191,7 @@ end
 function M.fallback_load_local_plugins(extras)
   local local_plugins = {
     { dir_name = "loong.nvim", spec = "avim.plugins.loong", disable_key = "theme" },
+    { dir_name = "im-switch.nvim", spec = "avim.plugins.im-switch", disable_key = "im_switch" },
     { dir_name = "agent-buffer.nvim", spec = "avim.plugins.agent-buffer" },
     { dir_name = "agent-powers.nvim", spec = "avim.plugins.agent-powers" },
     { dir_name = "plugin-creator.nvim", spec = "avim.plugins.plugin-creator", disable_key = "plugin_creator" },

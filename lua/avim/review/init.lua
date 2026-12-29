@@ -531,15 +531,15 @@ end
 
 local function register_actions()
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>gr", "<cmd>AVimReview<cr>", { group = "Review", module = "review", desc = "Review: open Git Diff workbench", label = "Open Git Diff Review workbench (sidebar: c/s/X/R/q)", cmd = "AVimReview" })
+  actions.map("n", "<leader>gr", "<cmd>AVimReview<cr>", { group = "Review", module = "review", desc = "Diff review", label = "Open Git Diff Review workbench (sidebar: c/s/X/R/q)", cmd = "AVimReview" })
   actions.register_many({
     { group = "Review", module = "review", key = ":AVimReviewFileComment", label = "Send file-level review comment to Agent (sidebar: c)", cmd = "AVimReviewFileComment" },
     { group = "Review", module = "review", key = ":AVimReviewStage", label = "Stage current reviewed file (sidebar: s)", cmd = "AVimReviewStage" },
     { group = "Review", module = "review", key = ":AVimReviewRevert", label = "Revert current reviewed file (sidebar: X)", cmd = "AVimReviewRevert" },
   })
-  actions.map("n", "<leader>gs", "<cmd>AVimReviewStageHunk<cr>", { group = "Review", module = "review", desc = "Review: stage hunk at cursor", label = "Stage diff hunk under cursor (:AVimReviewStageHunk)", cmd = "AVimReviewStageHunk" })
-  actions.map("n", "<leader>gu", "<cmd>AVimReviewUnstageHunk<cr>", { group = "Review", module = "review", desc = "Review: unstage hunk at cursor", label = "Unstage diff hunk under cursor (:AVimReviewUnstageHunk)", cmd = "AVimReviewUnstageHunk" })
-  actions.map("n", "<leader>gx", "<cmd>AVimReviewRevertHunk<cr>", { group = "Review", module = "review", desc = "Review: revert hunk at cursor", label = "Revert diff hunk under cursor (:AVimReviewRevertHunk)", cmd = "AVimReviewRevertHunk" })
+  actions.map("n", "<leader>gs", "<cmd>AVimReviewStageHunk<cr>", { group = "Review", module = "review", desc = "Stage hunk", label = "Stage diff hunk under cursor (:AVimReviewStageHunk)", cmd = "AVimReviewStageHunk" })
+  actions.map("n", "<leader>gu", "<cmd>AVimReviewUnstageHunk<cr>", { group = "Review", module = "review", desc = "Unstage hunk", label = "Unstage diff hunk under cursor (:AVimReviewUnstageHunk)", cmd = "AVimReviewUnstageHunk" })
+  actions.map("n", "<leader>gx", "<cmd>AVimReviewRevertHunk<cr>", { group = "Review", module = "review", desc = "Revert hunk", label = "Revert diff hunk under cursor (:AVimReviewRevertHunk)", cmd = "AVimReviewRevertHunk" })
   actions.register_many({
     {
       group = "Review",
@@ -558,12 +558,12 @@ local function register_actions()
     { group = "Review", module = "review", key = ":AVimReviewRefresh", label = "Refresh Git Diff Review (sidebar: R)", cmd = "AVimReviewRefresh" },
     { group = "Review", module = "review", key = ":AVimReviewClose", label = "Close Git Diff Review tab (sidebar: q)", cmd = "AVimReviewClose" },
   })
-  actions.map("n", "<leader>ac", function()
+  actions.map("n", "<leader>amc", function()
     M.send_selection({ ask_comment = true })
-  end, { group = "Review", module = "review", desc = "Review: send line + comment to Agent", label = "Send line/selection + comment to Agent (:AVimReviewComment)", cmd = "AVimReviewComment" })
-  keymaps.map_default("x", "<leader>ac", function()
+  end, { group = "Review", module = "review", desc = "Comment", label = "Send line/selection + comment to Agent (:AVimReviewComment)", cmd = "AVimReviewComment" })
+  keymaps.map_default("x", "<leader>amc", function()
     comment.send_visual_with_prompt(function() return current_root end)
-  end, { desc = "Review: send selection + comment to Agent" })
+  end, { desc = "Comment" })
 end
 
 local function wire_autocmds()

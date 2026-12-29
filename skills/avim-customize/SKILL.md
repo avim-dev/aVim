@@ -15,14 +15,14 @@ You are helping the user customize or extend their **aVim** Neovim distribution 
      - `modules` (enable/disable or pass opts to built-in modules, including `picker`, `gitsigns`, `plugin_creator`)
      - `extras` (`test`, `debug`, `["which-key"]`)
      - `lazy` — optional table merged into `lazy.setup(spec, opts)`
-     - `workflows` / `agent_powers` — declarative custom linear workflows and role/artifact opts passed directly to `agent-powers.nvim`
+     - `agent_powers` — declarative workflow options (`default_workflow`, `mode`, `profile`, `audit_storage`, `roles`, `role_notes`) passed directly to `agent-powers.nvim`
      - `plugin_creator` — opts for `plugin-creator.nvim` (including `plugin_opts = { <mod> = { ... } }` for locally authored plugins)
      - `core_plugin_opts` — optional opts overrides keyed by core bundled plugin name (`"loong"`, `"agent-buffer"`, `"agent-powers"`, `"plugin-creator"`, `"mini.pick"`, `"gitsigns"`); never put community plugin spec lists here (those belong in `lua/user/plugins/*.lua`)
    - `lua/user/init.lua` — imperative personal options, keymaps, colorscheme, autocmds (loaded **after** `avim.setup()`)
    - `lua/user/plugins/*.lua` — `lazy.nvim` specs for additional community plugins (must return a Lua `table`)
 2. **NEVER modify `init.lua`, `lua/avim/`, `scripts/`, `skills/`, `bin/`, `vim/`, or sibling plugin repositories** — core files are checked via Git (`git status --porcelain` / `git diff --stat`).
 3. **Single canonical path for custom plugins**:
-   - Prefer built-in toggles, `workflows` declarations in `lua/user/config.lua`, or lightweight community plugins.
+   - Prefer built-in toggles, `agent_powers` role/mode declarations in `lua/user/config.lua`, or lightweight community plugins.
    - If the user asks to author a brand-new standalone Neovim plugin (with its own module, headless tests, hot-reload, and export), guide them to run `:PluginCreate <name>` instead of hand-creating files under `lua/user/local/`.
 
 ## Mandatory Verification Before Finishing
