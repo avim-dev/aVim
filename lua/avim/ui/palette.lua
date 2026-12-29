@@ -10,11 +10,7 @@ local M = {}
 local SEMANTIC_LINKS = {
   AVimBrand = "Title",
   AVimTitle = "Title",
-  AVimSubtitle = "Comment",
-  AVimSection = "Directory",
-  AVimKey = "Constant",
   AVimLabel = "Normal",
-  AVimMuted = "Comment",
   AVimBorder = "FloatBorder",
   AVimBadgeActive = "DiagnosticOk",
   AVimBadgeGate = "DiagnosticWarn",
@@ -62,13 +58,13 @@ function M.apply_chrome()
   -- When loong's component layer is active, preserve its meander/lattice/ice/gap split separators.
   if not loong_components_active() then
     local border_defaults = {
-      vert = "│",
-      horiz = "─",
-      horizup = "┴",
-      horizdown = "┬",
-      vertleft = "┤",
-      vertright = "├",
-      verthoriz = "┼",
+      vert = "║",
+      horiz = "═",
+      horizup = "╩",
+      horizdown = "╦",
+      vertleft = "╣",
+      vertright = "╠",
+      verthoriz = "╬",
     }
     for k, v in pairs(border_defaults) do
       if merged[k] == nil or merged[k] == "" then
@@ -81,7 +77,7 @@ function M.apply_chrome()
   if vim.fn.exists("+winborder") == 1 then
     local ok_info, info = pcall(vim.api.nvim_get_option_info2, "winborder", {})
     if not (ok_info and type(info) == "table" and info.was_set) then
-      vim.opt.winborder = "rounded"
+      vim.opt.winborder = "single"
     end
   end
 end
@@ -110,16 +106,70 @@ function M.apply()
   end
   set_default_hl("AVimCardBorder", { fg = border_fg })
 
-  -- Signature aVim wordmark matching assets/logo.svg (mint-green -> teal -> cyan A + crisp VIM)
+  -- Signature aVim wordmark matching assets/logo.svg (accessible dark/light contrast pairs)
   local word_fg = (lp and lp.fg) or normal_hl.fg or (is_light and "#111827" or "#F8FAFC")
   local accent_fg = (lp and (lp.ui_primary or lp.gold or lp.accent)) or title_hl.fg or (is_light and "#0F766E" or "#34D17F")
-  local shadow_fg = (lp and lp.muted2) or (is_light and "#94A3B8" or "#3B4252")
-  set_default_hl("AVimBrandGreen", { fg = "#5CF086", bold = true })
-  set_default_hl("AVimBrandTeal", { fg = "#24D198", bold = true })
-  set_default_hl("AVimBrandCyan", { fg = "#06B4CF", bold = true })
+  local shadow_fg = (lp and lp.muted2) or (is_light and "#94A3B8" or "#525C70")
+  local brand_green = is_light and "#15803D" or "#5CF086"
+  local brand_teal = is_light and "#0F766E" or "#24D198"
+  local brand_cyan = is_light and "#0369A1" or "#06B4CF"
+  local future_purple = is_light and "#6D28D9" or "#A78BFA"
+  local quote_muted = (lp and lp.muted) or (is_light and "#475569" or "#8B95A8")
+
+  -- Clean upright UI typography hierarchy (never inherit italic Comment for panel labels/metadata)
+  set_default_hl("AVimSection", { fg = brand_teal, bold = true, italic = false })
+  set_default_hl("AVimKey", { fg = brand_teal, bold = true, italic = false })
+  set_default_hl("AVimMuted", { fg = quote_muted, italic = false })
+  set_default_hl("AVimSubtle", { fg = shadow_fg, italic = false })
+
+  set_default_hl("AVimBrandGreen", { fg = brand_green, bold = true })
+  set_default_hl("AVimBrandTeal", { fg = brand_teal, bold = true })
+  set_default_hl("AVimBrandCyan", { fg = brand_cyan, bold = true })
   set_default_hl("AVimBrandAccent", { fg = accent_fg, bold = true })
   set_default_hl("AVimBrandShadow", { fg = shadow_fg })
   set_default_hl("AVimBrandWord", { fg = word_fg, bold = true })
+
+  -- Bold-italic slogan highlights echoing the A (green->teal->cyan) + Vim (crisp foreground) wordmark
+  set_default_hl("AVimSubtitle", { fg = brand_teal, bold = true, italic = true })
+  set_default_hl("AVimSubtitleGreen", { fg = brand_green, bold = true, italic = true })
+  set_default_hl("AVimSubtitleTeal", { fg = brand_teal, bold = true, italic = true })
+  set_default_hl("AVimSubtitleCyan", { fg = brand_cyan, bold = true, italic = true })
+  set_default_hl("AVimSubtitleWord", { fg = word_fg, bold = true, italic = true })
+  set_default_hl("AVimSubtitleSlash", { fg = shadow_fg, italic = true })
+
+  -- Editorial Dashboard selection box, restrained AI timeline, subtle sleeping cat & footer quote
+  local select_bg = (lp and lp.bg_alt) or (is_light and "#F1F5F9" or "#151922")
+  local timeline_stem = is_light and "#5E9E9A" or "#1E5F5C"
+  local timeline_year = is_light and "#0F766E" or "#2BA69B"
+  local cat_dim = is_light and "#64748B" or "#3F6A6A"
+
+  set_default_hl("AVimSelectBorder", { fg = brand_teal })
+  set_default_hl("AVimSelectBg", { bg = select_bg })
+  set_default_hl("AVimSelectKey", { fg = brand_green, bg = select_bg, bold = true })
+  set_default_hl("AVimSelectSep", { fg = brand_teal, bg = select_bg })
+  set_default_hl("AVimSelectLabel", { fg = brand_cyan, bg = select_bg, bold = true })
+  set_default_hl("AVimSelectDesc", { fg = quote_muted, bg = select_bg })
+
+  set_default_hl("AVimTimelineTitle", { fg = timeline_year, bold = true })
+  set_default_hl("AVimTimelineLine", { fg = timeline_stem })
+  set_default_hl("AVimTimelineDot", { fg = brand_teal })
+  set_default_hl("AVimTimelineYear", { fg = timeline_year, bold = true })
+  set_default_hl("AVimTimelineFuture", { fg = future_purple, bold = true })
+  set_default_hl("AVimTimelineFutureItalic", { fg = future_purple, italic = true })
+  set_default_hl("AVimQuoteMuted", { fg = quote_muted, italic = true })
+  set_default_hl("AVimQuoteAccent", { fg = brand_cyan, italic = true })
+  set_default_hl("AVimCatMuted", { fg = cat_dim })
+  set_default_hl("AVimCatZzz", { fg = shadow_fg, italic = true })
+
+  -- LazyVim-inspired Settings Center tab pills & restrained value highlights
+  local tab_pill_bg = (lp and (lp.surface or lp.surface2)) or (is_light and "#E2E8F0" or "#1A2226")
+  local tab_active_fg = (lp and lp.bg) or (is_light and "#FFFFFF" or "#0F1117")
+  local value_fg = (lp and lp.fg_dim) or (is_light and "#334155" or "#CBD5E1")
+  set_default_hl("AVimSettingsTabActive", { fg = tab_active_fg, bg = brand_teal, bold = true, italic = false })
+  set_default_hl("AVimSettingsTab", { fg = quote_muted, bg = tab_pill_bg, italic = false })
+  set_default_hl("AVimSettingsTabKey", { fg = brand_teal, bg = tab_pill_bg, bold = true, italic = false })
+  set_default_hl("AVimSettingsValue", { fg = value_fg, italic = false })
+  set_default_hl("AVimSettingsValueAccent", { fg = brand_green, bold = true, italic = false })
 
   -- Grounded 3-tier statusline matching loong.lualine (`a` emblem -> `b` surface -> `c` bg_alt)
   local stl_bg = (lp and lp.bg_alt) or stl_hl.bg or (is_light and "#E2E8F0" or "#121114")
@@ -193,7 +243,9 @@ function M.apply()
     set_default_hl("AVimDockNormal", { fg = word_fg, bg = canvas_bg })
     set_default_hl("AVimDockNormalNC", { fg = stl_muted, bg = canvas_bg })
     set_default_hl("AVimDockEndOfBuffer", { fg = canvas_bg, bg = canvas_bg })
+    set_default_hl("AVimCardTitleExplorer", { fg = (lp and (lp.cyan or lp.blue)) or "#06B4CF", bg = canvas_bg, bold = true })
     set_default_hl("AVimCardTitleAgent", { fg = (lp and lp.green_bright) or "#5CF086", bg = canvas_bg, bold = true })
+    set_default_hl("AVimCardTitleWorkflow", { fg = (lp and (lp.gold or lp.cyan)) or "#24D198", bg = canvas_bg, bold = true })
 
     vim.api.nvim_set_hl(0, "NvimTreeNormal", { fg = word_fg, bg = canvas_bg })
     vim.api.nvim_set_hl(0, "NvimTreeNormalNC", { fg = stl_muted, bg = canvas_bg })
@@ -203,7 +255,9 @@ function M.apply()
     set_default_hl("AVimDockNormal", { link = "Normal" })
     set_default_hl("AVimDockNormalNC", { link = "NormalNC" })
     set_default_hl("AVimDockEndOfBuffer", { link = "EndOfBuffer" })
+    set_default_hl("AVimCardTitleExplorer", { fg = "#06B4CF", bold = true })
     set_default_hl("AVimCardTitleAgent", { fg = "#5CF086", bold = true })
+    set_default_hl("AVimCardTitleWorkflow", { fg = "#24D198", bold = true })
   end
 end
 

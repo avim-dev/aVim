@@ -54,7 +54,7 @@ end
 local function buffer_segment(bufnr)
   local label = winbar.buffer_label(bufnr)
   local ft = vim.bo[bufnr].filetype
-  if vim.bo[bufnr].buftype == "" and ft ~= "avim-dashboard" and ft ~= "NvimTree" and ft ~= "avim-agent-dock" then
+  if vim.bo[bufnr].buftype == "" and ft ~= "avim-dashboard" and ft ~= "NvimTree" and ft ~= "avim-agent-dock" and ft ~= "avim-workflow-dock" then
     local glyph = icons.file_icon(vim.api.nvim_buf_get_name(bufnr), ft)
     if glyph ~= "" then
       return glyph .. " " .. label

@@ -107,7 +107,7 @@ local function wire_keymaps()
     group = "Agent",
     key = "<leader>amv",
     label = "Send visual selection to Agent",
-    cmd = function() agent.send_location({ submit = false }) end,
+    cmd = function() agent.send_visual({ submit = false }) end,
     when = has_ab,
   })
   amap("<leader>amm", function() agent.message_agent() end, {
@@ -144,7 +144,11 @@ local spec = {
   },
   config = function(_, opts)
     local merged = require("avim.core.lazy").merge_plugin_opts("agent-buffer", nil, opts)
-    require("agent-buffer").setup(merged)
+    local ab = require("agent-buffer")
+    if merged.default_profile == nil and ab.resolve_cmd("agy") then
+      merged.default_profile = "agy"
+    end
+    ab.setup(merged)
     wire_keymaps()
   end,
 }

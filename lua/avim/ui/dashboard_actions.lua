@@ -34,21 +34,18 @@ function M.action_continue()
   local root = project.root()
   local ctx = (ws and type(ws.context) == "function") and ws.context() or {
     root = root,
-    workflow = package.loaded["agent-powers"] and require("agent-powers").current(root) or nil,
     agents = agent.running_for(root),
   }
-  if ctx.workflow then
-    local ok, ap = pcall(require, "agent-powers")
-    if ok and type(ap.status_panel) == "function" then
-      ap.status_panel(ctx.root)
-      return
-    end
+  -- Scope Continue strictly to the current project's running agents (including active SDD/Audit/Wiki sessions)
+  local target_buf = nil
+  if type(ctx.workflow) == "table" and type(ctx.workflow.bufnr) == "number" and vim.api.nvim_buf_is_valid(ctx.workflow.bufnr) then
+    target_buf = ctx.workflow.bufnr
+  elseif type(ctx.agents) == "table" and #ctx.agents > 0 and vim.api.nvim_buf_is_valid(ctx.agents[1].bufnr) then
+    target_buf = ctx.agents[1].bufnr
   end
-  -- Scope Continue strictly to the current project's running agents (never jump silently into another project)
-  local active = ctx.agents or {}
-  if #active > 0 and vim.api.nvim_buf_is_valid(active[1].bufnr) then
-    vim.cmd.buffer(active[1].bufnr)
-    agent.mark_focused(active[1].bufnr)
+  if target_buf then
+    vim.cmd.buffer(target_buf)
+    agent.mark_focused(target_buf)
     if #vim.api.nvim_list_uis() > 0 then
       pcall(vim.cmd, "startinsert")
     end
@@ -102,13 +99,8 @@ function M.action_agent(pick)
   if not ab then
     return
   end
-  if dock_win and vim.api.nvim_win_is_valid(dock_win) then
-    vim.api.nvim_set_current_win(dock_win)
-    dock.prepare_win_for_agent(dock_win)
-    ab.open(nil, { smods = {} })
-    return
-  end
-  ab.open(nil, { smods = { vertical = true } })
+  -- Open default Agent directly in the center workspace (Dashboard + transient Tree/Dock fold automatically)
+  ab.open(nil, { smods = {}, cwd = project.workspace_root() or project.root() })
 end
 
 function M.action_spec(with_agent)
@@ -142,12 +134,12 @@ end
 
 function M.action_workflow()
   if M.mod_enabled("workflow") then
-    require("avim.workflow").next_step()
+    require("avim.workflow").presets()
     return
   end
   local ap_ok, ap = pcall(require, "agent-powers")
-  if ap_ok and type(ap.pick_and_start) == "function" then
-    ap.pick_and_start({ open_panel = true })
+  if ap_ok and type(ap.presets_panel) == "function" then
+    ap.presets_panel()
   end
 end
 
@@ -165,48 +157,7 @@ function M.action_project(on_refresh)
 end
 
 function M.action_settings()
-  local items = {
-    { label = "Run :checkhealth avim", cmd = "checkhealth avim" },
-  }
-  if package.loaded["agent-powers"] then
-    items[#items + 1] = { label = "Sync agent-powers built-in skills (:AgentPowersSyncSkills)", cmd = "AgentPowersSyncSkills" }
-    items[#items + 1] = { label = "Run :checkhealth agent-powers", cmd = "checkhealth agent-powers" }
-  end
-  -- Consume canonical Settings actions from the single Action Registry (respects module toggles & exact command flags)
-  for _, act in ipairs(actions_mod.list()) do
-    if act.group == "Settings" then
-      items[#items + 1] = {
-        label = ("%s  (%s)"):format(act.label, act.key),
-        cmd = act.cmd,
-      }
-    end
-  end
-  items[#items + 1] = {
-    label = "Open plugin manager (:Lazy)",
-    cmd = function()
-      if package.loaded["lazy"] then
-        vim.cmd("Lazy")
-      else
-        vim.notify("aVim: lazy.nvim is not loaded", vim.log.levels.WARN)
-      end
-    end,
-  }
-
-  vim.ui.select(items, {
-    prompt = "aVim Settings:",
-    format_item = function(item)
-      return item.label
-    end,
-  }, function(choice)
-    if not choice then
-      return
-    end
-    if type(choice.cmd) == "function" then
-      choice.cmd()
-    elseif type(choice.cmd) == "string" then
-      vim.cmd(choice.cmd)
-    end
-  end)
+  require("avim.ui.settings").open()
 end
 
 function M.action_explorer()
@@ -232,33 +183,34 @@ end
 ---@param on_refresh? fun()
 ---@return table[]
 function M.entries(on_refresh)
+  local modes = require("avim.ui.modes")
   local list = {
-    { key = "c", icon = "continue", hl = "AVimBrandGreen", section = "start", label = "Continue", desc = "Resume last session", run = M.action_continue },
-    { key = "a", icon = "agent", hl = "AVimBrandGreen", section = "start", label = "Agent", desc = "Open Agent (A: pick)", run = function() M.action_agent(false) end },
-    { key = "w", icon = "workflow", hl = "AVimBrandTeal", section = "start", label = "Workflow", desc = "SDD / Audit / Wiki", run = M.action_workflow },
+    {
+      key = "c",
+      alias = "r",
+      label = "Code",
+      desc = "Browse, edit & review",
+      run = function() modes.open_code() end,
+    },
+    {
+      key = "a",
+      label = "Agent",
+      desc = "Manage agents & conversations",
+      run = function() modes.open_agent() end,
+    },
+    {
+      key = "w",
+      label = "Workflow",
+      desc = "Run & manage workflows",
+      run = function() modes.open_workflow() end,
+    },
+    {
+      key = "s",
+      label = "Settings",
+      desc = "Appearance & configuration",
+      run = M.action_settings,
+    },
   }
-  if M.mod_enabled("spec") then
-    list[#list + 1] = { key = "e", icon = "spec", hl = "AVimBrandCyan", section = "workbench", label = "Spec", desc = "spec.md (E: +Agent)", run = function() M.action_spec(false) end }
-  end
-  if M.mod_enabled("review") then
-    list[#list + 1] = { key = "d", icon = "review", hl = "AVimBrandCyan", section = "workbench", label = "Diff Review", desc = "Side-by-side Git diff", run = M.action_review }
-  end
-  if M.mod_enabled("test") then
-    list[#list + 1] = { key = "u", icon = "uat", hl = "AVimBrandCyan", section = "workbench", label = "UAT / Debug", desc = "uat.md + Tester Agent", run = M.action_uat }
-  end
-  if M.mod_enabled("explorer") then
-    list[#list + 1] = { key = "t", icon = "explorer", hl = "AVimSection", section = "nav", label = "Explorer", desc = "Toggle file tree", run = M.action_explorer }
-  end
-  list[#list + 1] = { key = "f", icon = "files", hl = "AVimSection", section = "nav", label = "Open file", desc = "Fuzzy find files", run = M.action_open_file }
-  if M.mod_enabled("workspace") then
-    list[#list + 1] = { key = "r", icon = "project", hl = "AVimSection", section = "nav", label = "Project", desc = "Switch workspace", run = function() M.action_project(on_refresh) end }
-  end
-  list[#list + 1] = { key = "m", icon = "mode", hl = "AVimMuted", section = "system", label = "Input Mode", desc = "Vim / Mouse mode", subtle = true, run = function() vim.cmd("AVimMode") end }
-  list[#list + 1] = { key = "s", icon = "settings", hl = "AVimMuted", section = "system", label = "Settings", desc = "Theme & CLI configs", subtle = true, run = M.action_settings }
-  if M.mod_enabled("help") then
-    list[#list + 1] = { key = "?", icon = "menu", hl = "AVimMuted", section = "system", label = "aVim Menu", desc = "Search all commands", subtle = true, run = function() require("avim.ui.help").open() end }
-  end
-  list[#list + 1] = { key = "qq", icon = "quit", hl = "AVimMuted", section = "system", label = "Quit", desc = "Exit aVim", subtle = true, run = function() vim.cmd("confirm qa") end }
   return list
 end
 

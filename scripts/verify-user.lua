@@ -156,14 +156,13 @@ local ok_all, err_all = pcall(function()
         error("invalid default_workflow in lua/user/config.lua: " .. tostring(werr))
       end
     end
-    if type(ap_user_opts.workflows) == "table" then
-      for wf_name, _ in pairs(ap_user_opts.workflows) do
-        local wf, werr = ap_cfg.get_workflow(wf_name)
-        if not wf then
-          check_status.workflows = "FAIL"
-          error("invalid custom workflow '" .. tostring(wf_name) .. "' in lua/user/config.lua: " .. tostring(werr))
-        end
-      end
+    if ap_user_opts.mode ~= nil and ap_user_opts.mode ~= "preset" and ap_user_opts.mode ~= "simple" then
+      check_status.workflows = "FAIL"
+      error("invalid agent_powers.mode in lua/user/config.lua (expected 'preset' or 'simple'): " .. tostring(ap_user_opts.mode))
+    end
+    if ap_user_opts.profile ~= nil and type(ap_cfg.PROFILES) == "table" and not ap_cfg.PROFILES[ap_user_opts.profile] then
+      check_status.workflows = "FAIL"
+      error("invalid agent_powers.profile in lua/user/config.lua: " .. tostring(ap_user_opts.profile))
     end
   else
     check_status.workflows = "SKIPPED"

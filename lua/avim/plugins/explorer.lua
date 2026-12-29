@@ -7,10 +7,69 @@ local function is_disabled()
   return type(d) == "table" and d.explorer == true
 end
 
+local function explorer_on_attach(bufnr)
+  local ok_api, api = pcall(require, "nvim-tree.api")
+  if not ok_api or type(api) ~= "table" then
+    return
+  end
+  -- Keep all built-in nvim-tree file operations (a create, d delete, r rename, x/c/p cut/copy/paste, y/Y/gy yank, H/I/R/E/W/g?/q)
+  api.config.mappings.default_on_attach(bufnr)
+
+  local function bopts(desc)
+    return { desc = "Explorer: " .. desc, buffer = bufnr, noremap = true, silent = true, nowait = true }
+  end
+
+  local function open_or_expand()
+    local node = api.tree.get_node_under_cursor()
+    if not node then
+      return
+    end
+    if node.type == "directory" then
+      if node.open then
+        local cur = vim.api.nvim_win_get_cursor(0)
+        local last = vim.api.nvim_buf_line_count(bufnr)
+        if cur[1] < last then
+          pcall(vim.api.nvim_win_set_cursor, 0, { cur[1] + 1, cur[2] })
+        end
+      else
+        api.node.open.edit()
+      end
+    else
+      api.node.open.edit()
+    end
+  end
+
+  local function collapse_or_parent()
+    local node = api.tree.get_node_under_cursor()
+    if not node then
+      return
+    end
+    if node.type == "directory" and node.open then
+      api.node.open.edit()
+    else
+      api.node.navigate.parent_close()
+    end
+  end
+
+  -- LazyVim-style h/l/<Left>/<Right> directory navigation, v/s/t split/tab open, K info, and ? keymap help
+  vim.keymap.set("n", "l", open_or_expand, bopts("Open file or expand folder"))
+  vim.keymap.set("n", "<Right>", open_or_expand, bopts("Open file or expand folder"))
+  vim.keymap.set("n", "h", collapse_or_parent, bopts("Collapse folder or jump to parent"))
+  vim.keymap.set("n", "<Left>", collapse_or_parent, bopts("Collapse folder or jump to parent"))
+  vim.keymap.set("n", "v", api.node.open.vertical, bopts("Open in vertical split"))
+  vim.keymap.set("n", "s", api.node.open.horizontal, bopts("Open in horizontal split"))
+  vim.keymap.set("n", "t", api.node.open.tab, bopts("Open in new tab"))
+  vim.keymap.set("n", "K", api.node.show_info_popup, bopts("Inspect node details"))
+  vim.keymap.set("n", "?", function()
+    require("avim.explorer").show_help()
+  end, bopts("Show Explorer keymaps"))
+end
+
 local function build_default_opts()
   local icons = require("avim.ui.icons")
   local nerd = icons.use_nerd()
   return {
+    on_attach = explorer_on_attach,
     hijack_netrw = false,
     sync_root_with_cwd = true,
     respect_buf_cwd = false,
@@ -75,6 +134,9 @@ local function build_default_opts()
       enable = true,
       ignore = false,
     },
+    experimental = {
+      git_async_load = true,
+    },
     filters = {
       dotfiles = false,
       custom = { "^\\.git$" },
@@ -86,7 +148,7 @@ local function build_default_opts()
         window_picker = {
           enable = false,
           exclude = {
-            filetype = { "avim-agent-dock", "notify", "qf", "diff", "fugitive", "fugitiveblame" },
+            filetype = { "avim-agent-dock", "avim-workflow-dock", "avim-spacer", "notify", "qf", "diff", "fugitive", "fugitiveblame" },
             buftype = { "terminal", "help" },
           },
         },

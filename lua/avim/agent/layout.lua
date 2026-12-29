@@ -39,7 +39,7 @@ local function is_floating_win(win)
 end
 
 local function is_sidebar_ft(ft)
-  return ft == "NvimTree" or ft == "neo-tree" or ft == "avim-agent-dock"
+  return ft == "NvimTree" or ft == "neo-tree" or ft == "avim-agent-dock" or ft == "avim-workflow-dock" or ft == "avim-spacer"
 end
 
 local function partition_tab_wins()
@@ -77,7 +77,7 @@ function M.track_code_focus(win, buf)
     return
   end
   local ft = vim.bo[buf].filetype
-  if ft == "avim-help" or is_sidebar_ft(ft) then
+  if ft == "avim-help" or ft == "avim-dashboard" or is_sidebar_ft(ft) then
     return
   end
   local ok_tab, tab = pcall(vim.api.nvim_win_get_tabpage, win)
@@ -363,7 +363,7 @@ function M.split_running(agent)
   end
   if #others == 0 then
     vim.notify(
-      "aVim: no other running agent to split side-by-side (press <leader>an or <leader>aA to start one)",
+      "aVim: no other running agent to split side-by-side (press <leader>av or <leader>aa to start one)",
       vim.log.levels.INFO
     )
     return false

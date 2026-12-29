@@ -130,13 +130,24 @@ function M.setup(user_opts)
     end
   end
 
+  -- Subtle highlight flash on yank (LazyVim / Neovim 0.13 native polish)
+  local yank_group = vim.api.nvim_create_augroup("avim_highlight_yank", { clear = true })
+  vim.api.nvim_create_autocmd("TextYankPost", {
+    group = yank_group,
+    callback = function()
+      pcall(vim.hl.on_yank)
+    end,
+    desc = "Highlight yanked text briefly",
+  })
+
   -- Enable Neovim built-in Treesitter highlighting automatically when a parser is installed
   local ts_group = vim.api.nvim_create_augroup("avim_native_treesitter", { clear = true })
   if user_opts.treesitter ~= false then
     vim.api.nvim_create_autocmd("FileType", {
       group = ts_group,
       callback = function(ev)
-        if vim.bo[ev.buf].buftype == "" then
+        local ft = ev.match or ""
+        if vim.bo[ev.buf].buftype == "" and ft ~= "" and ft ~= "directory" and ft ~= "netrw" and not ft:match("^avim%-") then
           pcall(vim.treesitter.start, ev.buf)
         end
       end,

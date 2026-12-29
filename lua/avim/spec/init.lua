@@ -1,5 +1,4 @@
 local fs = require("avim.core.fs")
-local platform = require("avim.core.platform")
 local project = require("avim.core.project")
 
 local M = {}
@@ -7,7 +6,7 @@ local M = {}
 local SPEC_TEMPLATE = {
   "# Spec",
   "",
-  "<!-- Save (:w) to launch SDD with Agent, co-author in split, or return to Dashboard (<leader>h). -->",
+  "<!-- Save (:w) to open SDD Workspace (<leader>ps), co-author with Agent (:AVimSpecAgent), or return to Dashboard (<leader>h). -->",
   "",
   "## Goal",
   "",
@@ -22,7 +21,7 @@ local SPEC_TEMPLATE = {
   "- ",
 }
 
----Extract the first non-empty bullet under `## Goal` / `## Why & Goal` to pre-fill SDD workflow goal.
+---Extract the first non-empty bullet under `## Goal` / `## Why & Goal` to pre-fill SDD request.
 ---@param buf integer
 ---@return string
 local function extract_goal_from_buf(buf)
@@ -57,48 +56,21 @@ local function wire_spec_save_loop(buf, root)
         return
       end
       local target_root = root or project.root()
-      local ap_ok, ap = pcall(require, "agent-powers")
-      local active_run = (ap_ok and type(ap.current) == "function") and ap.current(target_root) or nil
-      local is_spec_stage = active_run and active_run.status == "active" and active_run.stage == "spec"
-
       local choices = {}
-      if is_spec_stage then
-        choices[#choices + 1] = {
-          id = "approve_impl",
-          label = "Approve spec & launch Implement Agent",
-          run = function()
-            local ok_mr = ap.mark_ready({ root = target_root })
-            if ok_mr then
-              ap.approve({ root = target_root, auto_run = true })
-            end
-          end,
-        }
-        choices[#choices + 1] = {
-          id = "board",
-          label = "Open Workflow Board (:AgentPowersStatus)",
-          run = function() ap.status_panel(target_root) end,
-        }
-      elseif ap_ok and type(ap.start) == "function" then
+      local ok_wf, wf = pcall(require, "avim.workflow")
+      if ok_wf and type(wf.sdd) == "function" then
         choices[#choices + 1] = {
           id = "start_sdd",
-          label = "Start SDD Workflow with Agent (using this spec.md)",
+          label = "Open SDD Workspace with this spec.md (<leader>ps)",
           run = function()
             local goal = extract_goal_from_buf(buf)
-            if goal ~= "" then
-              ap.start(goal, { root = target_root, open_panel = true })
-            else
-              vim.ui.input({ prompt = "SDD Workflow goal: " }, function(input)
-                if input ~= nil then
-                  ap.start(input, { root = target_root, open_panel = true })
-                end
-              end)
-            end
+            wf.sdd({ root = target_root, args = goal ~= "" and goal or nil })
           end,
         }
       end
       choices[#choices + 1] = {
         id = "coauthor",
-        label = "Co-author spec.md with Agent split (<leader>psa)",
+        label = "Co-author spec.md with Agent split (:AVimSpecAgent)",
         run = function() M.open_with_agent({ root = target_root }) end,
       }
       choices[#choices + 1] = {
@@ -128,7 +100,7 @@ local function wire_spec_save_loop(buf, root)
         end)
       end)
     end,
-    desc = "Offer SDD workflow launch, Agent co-authoring, or Dashboard return after saving spec.md",
+    desc = "Offer SDD workspace launch, Agent co-authoring, or Dashboard return after saving spec.md",
   })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = group,
@@ -140,22 +112,11 @@ local function wire_spec_save_loop(buf, root)
   })
 end
 
----Resolve the active spec artifact path (active workflow's spec artifact when running, else `<root>/spec.md`).
+---Resolve the project spec file path (`<root>/spec.md`).
 ---@param root? string
 ---@return string
 function M.spec_path(root)
-  local target_root = root or project.root()
-  local ap = package.loaded["agent-powers"]
-  if type(ap) == "table" and type(ap.current) == "function" and type(ap.artifact_path) == "function" then
-    local run = ap.current(target_root)
-    if type(run) == "table" and type(run.stages) == "table" and run.stages.spec ~= nil then
-      local p = ap.artifact_path("spec", target_root, run)
-      if type(p) == "string" and p ~= "" then
-        return platform.normalize(p)
-      end
-    end
-  end
-  return project.file("spec", target_root)
+  return project.file("spec", root or project.root())
 end
 
 ---Open the current project's spec.md in a native buffer with closed-loop save guidance.
@@ -177,7 +138,7 @@ function M.open(opts)
   wire_spec_save_loop(buf, opts.root)
   if #vim.api.nvim_list_uis() > 0 then
     vim.notify(
-      "aVim spec: save (:w) to launch SDD · <leader>psa discuss +Agent · <leader>pn Next Step · <leader>h Dashboard",
+      "aVim spec: save (:w) to open SDD (<leader>ps) · :AVimSpecAgent co-author · <leader>h Dashboard",
       vim.log.levels.INFO
     )
   end

@@ -1,45 +1,23 @@
--- AI-Native Dashboard surface for aVim (:AVimDashboard).
--- Centered, card-framed landing screen styled with sculpted Unicode typography,
--- dynamic window-resize re-centering, and mouse + keyboard ergonomics.
--- Delegates action dispatch and pickers to `avim.ui.dashboard_actions`.
+-- Minimalist Editorial Dashboard for aVim (:AVimDashboard).
+-- Pure single-buffer landing canvas (zero startup splits or git subprocesses):
+--   Left   : Sculpted AVIM wordmark, slanted slogan, and 4 focused mode selectors
+--            (Code / Agent / Workflow / Settings) with a live rounded selection box.
+--   Right  : Tongue-in-cheek "A BRIEF HISTORY OF AI" decorative vertical timeline.
+--   Bottom : Balanced editorial quote ("the feature has arrived, it commences now") + sleeping cat.
 
 local agent = require("avim.agent")
 local agent_dock = require("avim.ui.agent_dock")
 local board = require("avim.ui.board")
 local dash_actions = require("avim.ui.dashboard_actions")
-local icons = require("avim.ui.icons")
 local project = require("avim.core.project")
+local workflow_dock = require("avim.ui.workflow_dock")
 
 local M = {}
 
-local cockpit_opts = {
-  tree = true,
-  agent_dock = true,
-}
+local SPACER_FT = "avim-spacer"
 
--- Per-tabpage record of transient sidebars auto-opened by Dashboard (never auto-closes user-toggled sidebars).
--- tabpage_id -> { tree = boolean, dock = boolean, dash_buf = integer|nil }
-local cockpit_auto = {}
-local opening_cockpit = false
-
-local function get_cockpit_state(tab)
-  tab = tab or vim.api.nvim_get_current_tabpage()
-  for tid in pairs(cockpit_auto) do
-    if not vim.api.nvim_tabpage_is_valid(tid) then
-      cockpit_auto[tid] = nil
-    end
-  end
-  return cockpit_auto[tab]
-end
-
----Mark a sidebar ("tree" | "dock") as explicitly managed by the user so Dashboard will not auto-close it.
----@param which "tree"|"dock"
----@param tab? integer
-function M.mark_sidebar_manual(which, tab)
-  local st = get_cockpit_state(tab)
-  if st and (which == "tree" or which == "dock") then
-    st[which] = false
-  end
+local function is_sidebar_ft(ft)
+  return ft == "NvimTree" or ft == "neo-tree" or ft == agent_dock.FILETYPE or ft == workflow_dock.FILETYPE or ft == SPACER_FT
 end
 
 local function close_tree_in_tab(tab)
@@ -60,40 +38,60 @@ local function close_tree_in_tab(tab)
   end
 end
 
----Dismiss transient sidebars (and optionally the landing Dashboard split) auto-opened for the cockpit.
----@param opts? { tab?: integer, keep_win?: integer, close_dashboard?: boolean, only?: "tree"|"dock" }
+---Backwards-compatible no-op hook kept for sidebar toggle callers.
+function M.mark_sidebar_manual() end
+
+---Backwards-compatible sidebar cleanup helper used by workflow/agent launchers.
+---@param opts? { tab?: integer, keep_win?: integer, close_dashboard?: boolean, only?: string|string[], force_sidebars?: boolean }
 function M.dismiss_cockpit(opts)
   opts = opts or {}
-  if opening_cockpit then
-    return
-  end
   local tab = opts.tab or vim.api.nvim_get_current_tabpage()
   if not vim.api.nvim_tabpage_is_valid(tab) then
-    cockpit_auto[tab] = nil
     return
   end
-  local st = cockpit_auto[tab]
-  if not st then
-    return
-  end
-
   local keep_win = opts.keep_win
   if not (keep_win and vim.api.nvim_win_is_valid(keep_win)) then
     keep_win = vim.api.nvim_get_current_win()
   end
 
-  if (not opts.only or opts.only == "tree") and st.tree then
-    st.tree = false
-    close_tree_in_tab(tab)
+  local function want_only(name)
+    if not opts.only then
+      return true
+    end
+    if type(opts.only) == "string" then
+      return opts.only == name
+    end
+    if type(opts.only) == "table" then
+      for _, v in ipairs(opts.only) do
+        if v == name then
+          return true
+        end
+      end
+    end
+    return false
   end
 
-  if (not opts.only or opts.only == "dock") and st.dock then
-    st.dock = false
-    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
-      if w ~= keep_win and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
-        local b = vim.api.nvim_win_get_buf(w)
-        if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == agent_dock.FILETYPE and #vim.api.nvim_tabpage_list_wins(tab) > 1 then
-          pcall(vim.api.nvim_win_close, w, true)
+  if opts.force_sidebars then
+    if want_only("workflow_dock") then
+      for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+        if w ~= keep_win and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
+          local b = vim.api.nvim_win_get_buf(w)
+          if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == workflow_dock.FILETYPE and #vim.api.nvim_tabpage_list_wins(tab) > 1 then
+            pcall(vim.api.nvim_win_close, w, true)
+          end
+        end
+      end
+    end
+    if want_only("tree") then
+      close_tree_in_tab(tab)
+    end
+    if want_only("dock") then
+      for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+        if w ~= keep_win and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
+          local b = vim.api.nvim_win_get_buf(w)
+          if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == agent_dock.FILETYPE and #vim.api.nvim_tabpage_list_wins(tab) > 1 then
+            pcall(vim.api.nvim_win_close, w, true)
+          end
         end
       end
     end
@@ -110,10 +108,6 @@ function M.dismiss_cockpit(opts)
     end
   end
 
-  if not st.tree and not st.dock then
-    cockpit_auto[tab] = nil
-  end
-
   if keep_win and vim.api.nvim_win_is_valid(keep_win) then
     pcall(vim.api.nvim_set_current_win, keep_win)
   end
@@ -123,24 +117,12 @@ function M.dismiss_cockpit(opts)
   end
 end
 
-local function is_sidebar_ft(ft)
-  return ft == "NvimTree" or ft == "neo-tree" or ft == agent_dock.FILETYPE
+---Backwards-compatible export (the minimalist Dashboard no longer opens sidebars on startup).
+function M.open_cockpit()
+  return false
 end
 
-local function is_sole_content_win(target_win)
-  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    if w ~= target_win and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
-      local b = vim.api.nvim_win_get_buf(w)
-      local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
-      if not is_sidebar_ft(ft) then
-        return false
-      end
-    end
-  end
-  return true
-end
-
----Detect runnable CLI coding Agents via avim.agent's runtime facade (respects custom profile cmd/cwd).
+---Detect runnable CLI coding Agents via avim.agent's runtime facade.
 ---@return string[]
 function M.detected_clis()
   return (agent.runnable_profiles())
@@ -157,13 +139,21 @@ local LOGO_LINES = {
   "▀▀     ▀▀   ▀▀▀▀   ▀▀  ▀▀   ▀▀",
 }
 local LOGO_WIDTH = 30
-local A_COL_LIMIT = 9 -- first 9 display cells belong to the upright rounded 'A'
+local A_COL_LIMIT = 9
 
-local function logo_segments(raw_line, left_pad, row_idx)
+-- Restrained "A BRIEF HISTORY OF THE AI BOOM" timeline (chronological order; muted unified spine)
+local AI_TIMELINE = {
+  { year = "1986", label = "Backpropagation",  dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2012", label = "AlexNet",          dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2022", label = "ChatGPT moment",   dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2025", label = "DeepSeek moment",  dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2025", label = "Claude Code",      dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2026", label = "aVim released",    dot_hl = "AVimBrandGreen",     year_hl = "AVimBrandGreen",     label_hl = "AVimBrandWord" },
+  { year = "????", label = "AGI is coming...", dot_hl = "AVimTimelineFuture", year_hl = "AVimTimelineFuture", label_hl = "AVimTimelineFutureItalic" },
+}
+
+local function logo_segments(raw_line, row_idx)
   local segs = {}
-  if left_pad > 0 then
-    segs[#segs + 1] = { string.rep(" ", left_pad) }
-  end
   local cell = 0
   local run_txt = ""
   local run_hl = nil
@@ -181,7 +171,6 @@ local function logo_segments(raw_line, left_pad, row_idx)
     if ch == " " then
       hl = nil
     elseif cell <= A_COL_LIMIT then
-      -- Match assets/logo.svg gradient: left leg mint-green (#5CF086) -> arch teal (#24D198) -> right leg cyan (#06B4CF)
       if cell <= 4 then
         hl = row_idx <= 4 and "AVimBrandGreen" or "AVimBrandTeal"
       elseif cell == 5 then
@@ -225,25 +214,226 @@ local function truncate_display(text, max_w)
   return out .. "…"
 end
 
-local function build_project_bar(pad, bar_w, project_label, branch, active_count, wf_summary)
-  local left_txt = icons.get("project") .. " " .. project_label
-  if branch and branch ~= "" then
-    left_txt = left_txt .. ("  %s %s"):format(icons.get("branch"), branch)
+---Pad a list of `{ text, hl }` segments to an exact display width so two-column rows align to the cell.
+---@param segs table[]
+---@param target_w integer
+---@return table[]
+local function pad_segments(segs, target_w)
+  local out = {}
+  local w = 0
+  for _, s in ipairs(segs) do
+    local txt = tostring(s[1] or "")
+    out[#out + 1] = { txt, s[2] }
+    w = w + vim.fn.strdisplaywidth(txt)
   end
-  local right_parts = { ("%s %d agent(s)"):format(active_count > 0 and icons.get("agent_on") or icons.get("agent_off"), active_count) }
-  if wf_summary then
-    right_parts[#right_parts + 1] = "Workflow: " .. wf_summary
+  if w < target_w then
+    out[#out + 1] = { string.rep(" ", target_w - w) }
   end
-  local right_txt = table.concat(right_parts, " · ")
-  local left_max = math.max(12, bar_w - vim.fn.strdisplaywidth(right_txt) - 2)
-  left_txt = truncate_display(left_txt, left_max)
-  local gap = math.max(2, bar_w - vim.fn.strdisplaywidth(left_txt) - vim.fn.strdisplaywidth(right_txt))
-  return board.build_row({
-    { pad },
-    { left_txt, "AVimSection" },
-    { string.rep(" ", gap) },
-    { right_txt, (active_count > 0 or wf_summary) and "AVimBadgeActive" or "AVimMuted" },
+  return out
+end
+
+---Build the 24-row Left Column: Wordmark + Slanted Slogan + Hairline + 4 Boxed Mode Items.
+---@param left_w integer
+---@param items table[]
+---@param selected_idx integer
+---@return table[] rows, table<integer, integer> rel_row_to_idx
+local function build_left_column(left_w, items, selected_idx)
+  local rows = {}
+  local rel_row_to_idx = {}
+
+  local function push_centered(segs, content_w)
+    local lp = math.max(0, math.floor((left_w - content_w) / 2))
+    local full = {}
+    if lp > 0 then
+      full[#full + 1] = { string.rep(" ", lp) }
+    end
+    for _, s in ipairs(segs) do
+      full[#full + 1] = s
+    end
+    rows[#rows + 1] = pad_segments(full, left_w)
+  end
+
+  local function push_blank()
+    rows[#rows + 1] = { { string.rep(" ", left_w) } }
+  end
+
+  -- 1. Logo (6 rows)
+  if left_w >= LOGO_WIDTH then
+    for r, raw in ipairs(LOGO_LINES) do
+      push_centered(logo_segments(raw, r), LOGO_WIDTH)
+    end
+  else
+    local compact = "aVim"
+    push_centered({ { "a", "AVimBrandGreen" }, { "Vim", "AVimBrandWord" } }, #compact)
+  end
+
+  push_blank()
+
+  -- 2. Larger bold-italic fullwidth brand mark echoing the 30-cell AVIM wordmark (no divider rule below)
+  if left_w >= 32 then
+    push_centered({
+      { "╱ ", "AVimSubtitleSlash" },
+      { "ＡＧ", "AVimSubtitleGreen" },
+      { "ＥＮＴ", "AVimSubtitleTeal" },
+      { "ＩＣ", "AVimSubtitleCyan" },
+      { "  " },
+      { "ＮＥＯＶＩＭ", "AVimSubtitleWord" },
+      { " ╱", "AVimSubtitleSlash" },
+    }, 32)
+  else
+    local sub = "AGENTIC NEOVIM"
+    push_centered({ { sub, "AVimSubtitle" } }, vim.fn.strdisplaywidth(sub))
+  end
+
+  push_blank()
+  push_blank()
+  push_blank()
+
+  -- 4. 4 Mode entries (3 rows each = 12 rows total; active row displays a restrained cyan frame + subtle tint)
+  local box_w = left_w
+  local inner_w = math.max(24, box_w - 2)
+  local key_pad_l = 2
+  local label_w = 10
+  local desc_w = math.max(8, inner_w - key_pad_l - 1 - 5 - label_w - 2 - 1)
+
+  for idx, item in ipairs(items) do
+    local active = (idx == selected_idx)
+    local desc_txt = truncate_display(item.desc, desc_w)
+    local label_pad = math.max(0, label_w - vim.fn.strdisplaywidth(item.label))
+    local desc_pad = math.max(0, desc_w - vim.fn.strdisplaywidth(desc_txt))
+
+    if active then
+      rows[#rows + 1] = { { "╭" .. string.rep("─", inner_w) .. "╮", "AVimSelectBorder" } }
+      rel_row_to_idx[#rows] = idx
+      rows[#rows + 1] = pad_segments({
+        { "│", "AVimSelectBorder" },
+        { string.rep(" ", key_pad_l), "AVimSelectBg" },
+        { item.key, "AVimSelectKey" },
+        { "  │  ", "AVimSelectSep" },
+        { item.label .. string.rep(" ", label_pad), "AVimSelectLabel" },
+        { "  ", "AVimSelectBg" },
+        { desc_txt .. string.rep(" ", desc_pad), "AVimSelectDesc" },
+        { " ", "AVimSelectBg" },
+        { "│", "AVimSelectBorder" },
+      }, left_w)
+      rel_row_to_idx[#rows] = idx
+      rows[#rows + 1] = { { "╰" .. string.rep("─", inner_w) .. "╯", "AVimSelectBorder" } }
+      rel_row_to_idx[#rows] = idx
+    else
+      push_blank()
+      rel_row_to_idx[#rows] = idx
+      rows[#rows + 1] = pad_segments({
+        { " " },
+        { string.rep(" ", key_pad_l) },
+        { item.key, "AVimBrandTeal" },
+        { "  │  ", "AVimCardBorder" },
+        { item.label .. string.rep(" ", label_pad), "AVimLabel" },
+        { "  " },
+        { desc_txt .. string.rep(" ", desc_pad), "AVimMuted" },
+        { "  " },
+      }, left_w)
+      rel_row_to_idx[#rows] = idx
+      push_blank()
+      rel_row_to_idx[#rows] = idx
+    end
+  end
+
+  return rows, rel_row_to_idx
+end
+
+---Build the matching 24-row Right Column: restrained "A BRIEF HISTORY OF THE AI BOOM" vertical timeline.
+---@param right_w integer
+---@return table[] rows
+local function build_timeline_column(right_w)
+  local rows = {}
+  local function push(segs)
+    rows[#rows + 1] = pad_segments(segs, right_w)
+  end
+  local function push_blank()
+    rows[#rows + 1] = { { string.rep(" ", right_w) } }
+  end
+
+  push_blank()
+  local title = "A BRIEF HISTORY OF THE AI BOOM"
+  push({
+    { truncate_display(title, right_w), "AVimTimelineTitle" },
   })
+  push_blank()
+
+  -- Unified dark-cyan vertical spine above first milestone
+  push({ { "  │", "AVimTimelineLine" } })
+
+  for i, node in ipairs(AI_TIMELINE) do
+    local lbl = truncate_display(node.label, math.max(8, right_w - 12))
+    push({
+      { "  " },
+      { "●", node.dot_hl },
+      { "   " },
+      { node.year, node.year_hl },
+      { "  " },
+      { lbl, node.label_hl },
+    })
+    if i < #AI_TIMELINE then
+      push({ { "  │", "AVimTimelineLine" } })
+      push({ { "  │", "AVimTimelineLine" } })
+    end
+  end
+
+  push_blank()
+  return rows
+end
+
+---Build the 4-row bottom editorial counterweight: flanking rules + quote + subtle sleeping cat.
+---@param comp_w integer
+---@param left_pad string
+---@return table[] rows (each row is a list of `{text, hl}` segments)
+local function build_bottom_counterweight(comp_w, left_pad)
+  local q1 = "the feature has arrived."
+  local q2 = " it commences now."
+  local q_w = vim.fn.strdisplaywidth(q1) + vim.fn.strdisplaywidth(q2)
+  local show_cat = comp_w >= (q_w + 24)
+
+  if not show_cat then
+    local pad_in = math.max(0, math.floor((comp_w - q_w) / 2))
+    return {
+      { { left_pad .. string.rep(" ", pad_in) }, { q1, "AVimQuoteMuted" }, { q2, "AVimQuoteAccent" } },
+    }
+  end
+
+  local cat_gap = 4
+  local cat_w = 7 -- "( -.- )"
+  local center_w = q_w + cat_gap + cat_w
+  local inner_pad = 3
+  local avail_rules = math.max(6, comp_w - center_w - inner_pad * 2)
+  local left_rule_w = math.floor(avail_rules / 2)
+  local right_rule_w = avail_rules - left_rule_w
+  local cat_col = left_rule_w + inner_pad + q_w + cat_gap
+
+  return {
+    {
+      { left_pad .. string.rep(" ", cat_col + 5) },
+      { "zZ", "AVimCatZzz" },
+    },
+    {
+      { left_pad .. string.rep(" ", cat_col + 1) },
+      { "/\\_/\\", "AVimCatMuted" },
+    },
+    {
+      { left_pad },
+      { string.rep("─", left_rule_w), "AVimCardBorder" },
+      { string.rep(" ", inner_pad) },
+      { q1, "AVimQuoteMuted" },
+      { q2, "AVimQuoteAccent" },
+      { string.rep(" ", cat_gap) },
+      { "( -.- )", "AVimCatMuted" },
+      { string.rep(" ", inner_pad) },
+      { string.rep("─", right_rule_w), "AVimCardBorder" },
+    },
+    {
+      { left_pad .. string.rep(" ", cat_col + 1) },
+      { "> ^ <", "AVimCatMuted" },
+    },
+  }
 end
 
 local function render_dashboard(buf, win, ns, state_ctx)
@@ -251,142 +441,93 @@ local function render_dashboard(buf, win, ns, state_ctx)
     return
   end
 
-  local win_w = math.max(36, vim.api.nvim_win_get_width(win))
-  local win_h = math.max(20, vim.api.nvim_win_get_height(win))
+  local win_w = math.max(40, vim.api.nvim_win_get_width(win))
+  local win_h = math.max(18, vim.api.nvim_win_get_height(win))
+  local items = state_ctx.items or dash_actions.entries(M.open)
+  state_ctx.items = items
+  local sel = math.max(1, math.min(#items, tonumber(state_ctx.selected_idx) or 1))
+  state_ctx.selected_idx = sel
 
-  -- Spacious, frameless column that scales smoothly from 3-pane cockpit (~56 cols) to full screen
-  local col_w = math.min(62, math.max(36, win_w - 4))
-  local col_pad_w = math.max(0, math.floor((win_w - col_w) / 2))
-  local col_pad = string.rep(" ", col_pad_w)
+  -- Airy 55:45 two-column composition with responsive negative space (no dividing line)
+  local two_col = win_w >= 100
+  local left_w = two_col and 54 or math.min(54, math.max(36, win_w - 4))
+  local right_w = 34
+  local col_gap = two_col and math.max(8, math.min(20, math.floor((win_w - left_w - right_w) * 0.36))) or 0
+  local comp_w = two_col and (left_w + col_gap + right_w) or left_w
+  local canvas_pad_w = math.max(0, math.floor((win_w - comp_w) / 2))
+  local canvas_pad = string.rep(" ", canvas_pad_w)
 
-  local items = dash_actions.entries(M.open)
-  local active = agent.running()
-  local root = state_ctx.root
-  local proj_name = dash_actions.project_name(root)
-  local wf_summary = agent.workflow_summary()
-  local clis = M.detected_clis()
+  local left_rows, rel_row_to_idx = build_left_column(left_w, items, sel)
+  local right_rows = two_col and build_timeline_column(right_w) or nil
 
   local content_lines = {}
   local content_spans = {}
-  local rel_line_actions = {}
-  local first_rel_entry = nil
+  local rel_line_idx = {}
 
-  local function push_row(line, spans)
-    content_lines[#content_lines + 1] = line
-    if spans and #spans > 0 then
-      content_spans[#content_lines] = spans
+  local function push_segments(segs)
+    local l, sp = board.build_row(segs)
+    content_lines[#content_lines + 1] = l
+    if sp and #sp > 0 then
+      content_spans[#content_lines] = sp
     end
     return #content_lines
   end
 
-  local function push_centered(segments, text_w)
-    local pad_w = math.max(0, math.floor((win_w - text_w) / 2))
-    local full = {}
-    if pad_w > 0 then
-      full[#full + 1] = { string.rep(" ", pad_w) }
-    end
-    for _, s in ipairs(segments) do
-      full[#full + 1] = s
-    end
-    local l, sp = board.build_row(full)
-    return push_row(l, sp)
+  local function push_blank()
+    content_lines[#content_lines + 1] = ""
+    return #content_lines
   end
 
-  -- 1. Signature green->cyan AVIM wordmark + breathing room
-  if win_w >= LOGO_WIDTH + 6 then
-    local logo_pad = math.max(0, math.floor((win_w - LOGO_WIDTH) / 2))
-    for row_idx, raw_logo in ipairs(LOGO_LINES) do
-      local l, sp = board.build_row(logo_segments(raw_logo, logo_pad, row_idx))
-      push_row(l, sp)
+  -- 1. Main two-column (or responsive single-column) editorial block
+  local total_rows = two_col and math.max(#left_rows, #right_rows) or #left_rows
+  for r = 1, total_rows do
+    local segs = {}
+    if canvas_pad_w > 0 then
+      segs[#segs + 1] = { canvas_pad }
     end
-    push_row("")
-    local sub = "A G E N T I C   N E O V I M"
-    push_centered({ { sub, "AVimSubtitle" } }, vim.fn.strdisplaywidth(sub))
-  else
-    local compact = "aVim · Agentic Neovim"
-    push_centered({
-      { "a", "AVimBrandGreen" },
-      { "Vim", "AVimBrandWord" },
-      { " · Agentic Neovim", "AVimSubtitle" },
-    }, vim.fn.strdisplaywidth(compact))
-  end
-
-  push_row("")
-  push_row("")
-
-  -- 2. Spacious grouped action list with distinct semantic icons and clean right-aligned keys
-  local icon_w = 2
-  local label_w = win_w >= 56 and 14 or 12
-  local key_w = 2
-  local gap_w = win_w >= 56 and 3 or 2
-  local desc_w = math.max(10, col_w - icon_w - 2 - label_w - gap_w - gap_w - key_w)
-  local gap_str = string.rep(" ", gap_w)
-  local last_section = nil
-
-  for _, item in ipairs(items) do
-    local sec = item.section or (item.subtle and "system" or "main")
-    if last_section ~= nil and sec ~= last_section then
-      push_row("")
+    local lrow = left_rows[r] or { { string.rep(" ", left_w) } }
+    for _, s in ipairs(lrow) do
+      segs[#segs + 1] = s
     end
-    last_section = sec
-
-    local glyph = item.icon and icons.get(item.icon) or icons.get("file")
-    local glyph_hl = item.hl or (item.subtle and "AVimMuted" or "AVimBrandGreen")
-    local clean_desc = truncate_display(item.desc, desc_w)
-    local row_l, row_sp = board.build_row({
-      { col_pad },
-      { glyph, glyph_hl, icon_w },
-      { "  " },
-      { item.label, item.subtle and "AVimMuted" or "AVimLabel", label_w },
-      { gap_str },
-      { clean_desc, "AVimMuted", desc_w },
-      { gap_str },
-      { item.key, "AVimKey", key_w },
-    })
-    local rel_row = push_row(row_l, row_sp)
-    rel_line_actions[rel_row] = item.run
-    if not first_rel_entry then
-      first_rel_entry = rel_row
+    if two_col then
+      segs[#segs + 1] = { string.rep(" ", col_gap) }
+      local rrow = right_rows[r] or { { string.rep(" ", right_w) } }
+      for _, s in ipairs(rrow) do
+        segs[#segs + 1] = s
+      end
+    end
+    local cur_r = push_segments(segs)
+    if rel_row_to_idx[r] then
+      rel_line_idx[cur_r] = rel_row_to_idx[r]
     end
   end
 
-  push_row("")
-  local rule_l, rule_sp = board.build_row({
-    { col_pad },
-    { string.rep("─", col_w), "AVimCardBorder" },
-  })
-  push_row(rule_l, rule_sp)
-
-  -- 3. Grounded project & runtime bar + CLI summary + interaction hint
-  local proj_l, proj_sp = build_project_bar(col_pad, col_w, proj_name, state_ctx.branch, #active, wf_summary)
-  local rel_proj_row = push_row(proj_l, proj_sp)
-
-  push_row("")
-  local dock_visible = agent_dock.find_win() ~= nil
-  local foot_max = math.max(24, win_w - 4)
-  if not dock_visible then
-    if #clis > 0 then
-      local cli_txt = truncate_display("CLIs: " .. table.concat(clis, ", "), foot_max)
-      push_centered({ { cli_txt, "AVimMuted" } }, vim.fn.strdisplaywidth(cli_txt))
-    else
-      local setup_txt = truncate_display("No CLI Agent found on PATH — run :checkhealth avim", foot_max)
-      push_centered({ { setup_txt, "AVimBadgeGate" } }, vim.fn.strdisplaywidth(setup_txt))
-    end
+  -- 2. Mid-lower editorial counterweight (quote + subtle sleeping cat) with generous breathing room
+  push_blank()
+  push_blank()
+  if win_h >= 36 then
+    push_blank()
+  end
+  for _, qsegs in ipairs(build_bottom_counterweight(comp_w, canvas_pad)) do
+    push_segments(qsegs)
   end
 
-  local raw_hint = dock_visible
-      and "<C-h> Tree · <C-l> Agents · <CR>/key open · ? Menu"
-    or (dash_actions.mod_enabled("help")
-      and "Press key · j/k + <Enter> · double-click · ? for aVim Menu"
-      or "Press key · j/k + <Enter> · double-click")
-  local hint_txt = truncate_display(raw_hint, foot_max)
-  push_centered({ { hint_txt, "AVimMuted" } }, vim.fn.strdisplaywidth(hint_txt))
+  -- 3. Minimal unobtrusive footer hint
+  push_blank()
+  if win_h >= 34 then
+    push_blank()
+  end
+  local hint = "j/k navigate  ·  Enter select  ·  ? help  ·  q quit"
+  local hint_w = vim.fn.strdisplaywidth(hint)
+  local hint_pad = canvas_pad_w + math.max(0, math.floor((comp_w - hint_w) / 2))
+  push_segments({ { string.rep(" ", hint_pad) }, { hint, "AVimMuted" } })
 
-  -- Vertical centering inside the current window
-  local top_pad = math.max(1, math.floor((win_h - #content_lines) / 2))
+  -- Slight upward optical shift so the wordmark sits comfortably above geometric midpoint
+  local top_pad = math.max(0, math.floor((win_h - #content_lines) / 2) - 1)
   local lines = {}
   local spans_by_row = {}
-  local line_actions = {}
+  local row_to_item = {}
+
   for _ = 1, top_pad do
     lines[#lines + 1] = ""
   end
@@ -396,103 +537,19 @@ local function render_dashboard(buf, win, ns, state_ctx)
     if content_spans[i] then
       spans_by_row[abs_row] = content_spans[i]
     end
-    if rel_line_actions[i] then
-      line_actions[abs_row] = rel_line_actions[i]
+    if rel_line_idx[i] then
+      row_to_item[abs_row] = rel_line_idx[i]
     end
   end
 
   board.render(buf, ns, lines, spans_by_row)
+  state_ctx.row_to_item = row_to_item
 
-  state_ctx.line_actions = line_actions
-  state_ctx.proj_row = top_pad + rel_proj_row
-  state_ctx.col_pad = col_pad
-  state_ctx.col_w = col_w
-  state_ctx.proj_name = proj_name
-  state_ctx.active_count = #active
-  state_ctx.wf_summary = wf_summary
-
-  if first_rel_entry then
-    local target_row = top_pad + first_rel_entry
-    local target_col = math.min(#(lines[target_row] or ""), col_pad_w)
-    pcall(vim.api.nvim_win_set_cursor, win, { target_row, target_col })
-  end
+  -- Park the terminal cursor unobtrusively at the bottom-left empty margin so no white block mars the selection frame
+  pcall(vim.api.nvim_win_set_cursor, win, { #lines, 0 })
 end
 
----Open responsive cockpit sidebars (left File Tree + right Agent Dock) around `dash_win`,
----keeping focus anchored on the center Dashboard.
----@param dash_win integer
----@param root string
----@return boolean changed
-function M.open_cockpit(dash_win, root)
-  if not (dash_win and vim.api.nvim_win_is_valid(dash_win)) then
-    return false
-  end
-  if not is_sole_content_win(dash_win) then
-    return false
-  end
-  local total_cols = vim.o.columns
-  local tab = vim.api.nvim_win_get_tabpage(dash_win)
-  local st = cockpit_auto[tab] or { tree = false, dock = false }
-  local changed = false
-
-  opening_cockpit = true
-  local ok_open, err_open = pcall(function()
-    local tree_w = 30
-    local dock_w = total_cols >= 120 and agent_dock.DEFAULT_WIDTH or 30
-
-    if total_cols >= 120 and cockpit_opts.tree ~= false and dash_actions.mod_enabled("explorer") then
-      local ok_exp, explorer = pcall(require, "avim.explorer")
-      if ok_exp and type(explorer.open_sidebar) == "function" then
-        if not explorer.is_open() then
-          if explorer.open_sidebar({ root = root, focus = false }) then
-            st.tree = true
-            changed = true
-          end
-        end
-      end
-    end
-
-    if total_cols >= 90 and cockpit_opts.agent_dock ~= false and not agent_dock.find_win() then
-      if vim.api.nvim_win_is_valid(dash_win) then
-        vim.api.nvim_set_current_win(dash_win)
-      end
-      local dock_win = agent_dock.open({ focus = false, width = dock_w })
-      if dock_win then
-        st.dock = true
-        changed = true
-      end
-    end
-
-    -- Normalize sidebar widths so a previously stretched NvimTree or Agent Dock never steals half the screen
-    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
-      if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
-        local b = vim.api.nvim_win_get_buf(w)
-        local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
-        if ft == "NvimTree" then
-          pcall(vim.api.nvim_win_set_width, w, tree_w)
-        elseif ft == agent_dock.FILETYPE then
-          pcall(vim.api.nvim_win_set_width, w, dock_w)
-        end
-      end
-    end
-
-    if vim.api.nvim_win_is_valid(dash_win) then
-      vim.api.nvim_set_current_win(dash_win)
-    end
-  end)
-  opening_cockpit = false
-
-  if st.tree or st.dock then
-    st.dash_buf = vim.api.nvim_win_is_valid(dash_win) and vim.api.nvim_win_get_buf(dash_win) or nil
-    cockpit_auto[tab] = st
-  end
-  if not ok_open then
-    error(err_open)
-  end
-  return changed
-end
-
----@param opts? { cockpit?: boolean }
+---@param opts? table
 function M.open(opts)
   opts = opts or {}
   local win = vim.api.nvim_get_current_win()
@@ -513,10 +570,9 @@ function M.open(opts)
   vim.wo[win].number = false
   vim.wo[win].relativenumber = false
   vim.wo[win].signcolumn = "no"
-  vim.wo[win].cursorline = true
+  vim.wo[win].cursorline = false -- selection is rendered by the rounded cyan box (never cuts across timeline)
   vim.wo[win].wrap = false
 
-  -- Restore window options when leaving Dashboard so regular files keep line numbers & signcolumn
   local leave_group = vim.api.nvim_create_augroup("avim_dashboard_leave", { clear = false })
   vim.api.nvim_clear_autocmds({ group = leave_group, buffer = buf })
   vim.api.nvim_create_autocmd("BufWinLeave", {
@@ -534,36 +590,42 @@ function M.open(opts)
         if ft == "avim-dashboard" or ft == "avim-review-files" or ft == "agent-powers-status" or is_sidebar_ft(ft) then
           return
         end
-        vim.wo[win].number = saved_wo.number
-        vim.wo[win].relativenumber = saved_wo.relativenumber
-        vim.wo[win].signcolumn = saved_wo.signcolumn
-        vim.wo[win].cursorline = saved_wo.cursorline
-        vim.wo[win].wrap = saved_wo.wrap
-        -- Leaving Dashboard into a real buffer frees the screen by folding transient cockpit sidebars
-        M.dismiss_cockpit({
-          tab = vim.api.nvim_win_get_tabpage(win),
-          keep_win = win,
-        })
+        if vim.bo[cur].buftype == "terminal" or agent.is_agent_buf(cur) then
+          vim.wo[win].number = false
+          vim.wo[win].relativenumber = false
+          vim.wo[win].signcolumn = "no"
+          vim.wo[win].cursorline = false
+          vim.wo[win].wrap = false
+        else
+          vim.wo[win].number = saved_wo.number
+          vim.wo[win].relativenumber = saved_wo.relativenumber
+          vim.wo[win].signcolumn = saved_wo.signcolumn
+          vim.wo[win].cursorline = saved_wo.cursorline
+          vim.wo[win].wrap = saved_wo.wrap
+        end
       end)
     end,
-    desc = "Restore window options and dismiss transient cockpit sidebars when leaving Dashboard",
+    desc = "Restore window options when leaving Dashboard",
   })
 
   local ns = vim.api.nvim_create_namespace("avim_dashboard")
+  local items = dash_actions.entries(M.open)
   local state_ctx = {
     root = project.root(),
-    branch = nil,
-    line_actions = {},
+    items = items,
+    selected_idx = 1,
+    row_to_item = {},
   }
-
-  local want_cockpit = opts.cockpit ~= false and (#vim.api.nvim_list_uis() > 0 or opts.cockpit == true)
-  if want_cockpit then
-    M.open_cockpit(win, state_ctx.root)
-  end
 
   render_dashboard(buf, win, ns, state_ctx)
 
-  -- Re-center smoothly when terminal window resizes
+  local function rerender()
+    local wins = vim.fn.win_findbuf(buf)
+    if type(wins) == "table" and wins[1] and vim.api.nvim_win_is_valid(wins[1]) then
+      render_dashboard(buf, wins[1], ns, state_ctx)
+    end
+  end
+
   local resize_group = vim.api.nvim_create_augroup("avim_dashboard_resize_" .. buf, { clear = true })
   vim.api.nvim_create_autocmd("VimResized", {
     group = resize_group,
@@ -572,12 +634,9 @@ function M.open(opts)
         pcall(vim.api.nvim_del_augroup_by_id, resize_group)
         return
       end
-      local wins = vim.fn.win_findbuf(buf)
-      if type(wins) == "table" and wins[1] and vim.api.nvim_win_is_valid(wins[1]) then
-        render_dashboard(buf, wins[1], ns, state_ctx)
-      end
+      rerender()
     end,
-    desc = "Re-center aVim Dashboard on terminal resize",
+    desc = "Re-center minimalist aVim Dashboard on terminal resize",
   })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = resize_group,
@@ -588,59 +647,83 @@ function M.open(opts)
     end,
   })
 
-  -- Populate git branch asynchronously when workspace module is loaded (never blocks startup).
-  local ws = project.workspace()
-  if ws and type(ws.git_branch_async) == "function" then
-    ws.git_branch_async(state_ctx.root, function(branch)
-      if not branch or not vim.api.nvim_buf_is_valid(buf) then
-        return
-      end
-      state_ctx.branch = branch
-      if state_ctx.proj_row and state_ctx.col_pad and state_ctx.col_w then
-        local new_line, new_spans = build_project_bar(
-          state_ctx.col_pad,
-          state_ctx.col_w,
-          state_ctx.proj_name,
-          branch,
-          state_ctx.active_count or 0,
-          state_ctx.wf_summary
-        )
-        vim.bo[buf].modifiable = true
-        vim.api.nvim_buf_set_lines(buf, state_ctx.proj_row - 1, state_ctx.proj_row, false, { new_line })
-        vim.bo[buf].modifiable = false
-        vim.api.nvim_buf_clear_namespace(buf, ns, state_ctx.proj_row - 1, state_ctx.proj_row)
-        for _, sp in ipairs(new_spans) do
-          vim.api.nvim_buf_add_highlight(buf, ns, sp.hl, state_ctx.proj_row - 1, sp.start_col, sp.end_col)
-        end
-      end
-    end)
+  local bopts = { buffer = buf, silent = true, nowait = true }
+  local function move_selection(delta)
+    local total = #state_ctx.items
+    if total == 0 then
+      return
+    end
+    local next_idx = ((state_ctx.selected_idx - 1 + delta) % total) + 1
+    state_ctx.selected_idx = next_idx
+    rerender()
   end
 
-  local bopts = { buffer = buf, silent = true }
-  for _, item in ipairs(dash_actions.entries(M.open)) do
-    local kopts = vim.tbl_extend("force", {}, bopts, { nowait = #item.key == 1 })
-    vim.keymap.set("n", item.key, item.run, kopts)
-  end
-  vim.keymap.set("n", "A", function() dash_actions.action_agent(true) end, bopts)
-  if dash_actions.mod_enabled("spec") then
-    vim.keymap.set("n", "E", function() dash_actions.action_spec(true) end, bopts)
-  end
-  local function trigger_current_row()
-    local lnum = vim.api.nvim_win_get_cursor(0)[1]
-    local fn = state_ctx.line_actions[lnum]
-    if fn then
-      fn()
+  local function run_selected()
+    local item = state_ctx.items[state_ctx.selected_idx]
+    if item and type(item.run) == "function" then
+      item.run()
     end
   end
-  vim.keymap.set("n", "<CR>", trigger_current_row, bopts)
-  vim.keymap.set("n", "<2-LeftMouse>", trigger_current_row, bopts)
+
+  -- Direct hotkeys for the 4 focused modes (plus optional alias such as `r` for Code)
+  for idx, item in ipairs(items) do
+    local function launch_item()
+      state_ctx.selected_idx = idx
+      item.run()
+    end
+    vim.keymap.set("n", item.key, launch_item, bopts)
+    if type(item.alias) == "string" and item.alias ~= "" then
+      vim.keymap.set("n", item.alias, launch_item, bopts)
+    end
+  end
+
+  -- Smart item-jumping navigation moving the live rounded selection box cleanly
+  vim.keymap.set("n", "j", function() move_selection(1) end, bopts)
+  vim.keymap.set("n", "<Down>", function() move_selection(1) end, bopts)
+  vim.keymap.set("n", "k", function() move_selection(-1) end, bopts)
+  vim.keymap.set("n", "<Up>", function() move_selection(-1) end, bopts)
+  vim.keymap.set("n", "gg", function()
+    state_ctx.selected_idx = 1
+    rerender()
+  end, bopts)
+  vim.keymap.set("n", "G", function()
+    state_ctx.selected_idx = #state_ctx.items
+    rerender()
+  end, bopts)
+  vim.keymap.set("n", "<CR>", run_selected, bopts)
+  -- Leave <Space> (<leader>) unbound on Dashboard so pressing <leader> opens which-key without launching a mode.
+
+  -- Mouse click selects the hovered mode box; double-click launches it
+  vim.keymap.set("n", "<LeftMouse>", function()
+    local pos = vim.fn.getmousepos()
+    if pos and pos.winid == win and pos.line then
+      local hit = state_ctx.row_to_item[pos.line]
+      if hit and hit ~= state_ctx.selected_idx then
+        state_ctx.selected_idx = hit
+        rerender()
+      end
+    end
+  end, bopts)
+  vim.keymap.set("n", "<2-LeftMouse>", function()
+    local pos = vim.fn.getmousepos()
+    if pos and pos.winid == win and pos.line then
+      local hit = state_ctx.row_to_item[pos.line]
+      if hit then
+        state_ctx.selected_idx = hit
+        run_selected()
+      end
+    end
+  end, bopts)
+
+  if dash_actions.mod_enabled("help") then
+    vim.keymap.set("n", "?", function() require("avim.ui.help").open() end, bopts)
+  end
+  vim.keymap.set("n", "q", function() require("avim.core.keymaps").quit_avim() end, bopts)
 
   return buf
 end
 
 ---Determine whether startup should auto-open the Dashboard (and an optional directory to cd into).
----Handles both empty startup (`avim`) and single-directory startup (`avim .` / `avim <dir>`) so
----opening a project directory lands on the aVim Dashboard instead of stock Netrw.
 ---@param opts? { argc?: integer, argv0?: string, has_ui?: boolean }
 ---@return boolean open, string|nil target_dir
 function M.startup_decision(opts)
@@ -678,20 +761,18 @@ local function is_stray_dir_buf(buf)
   if not (buf and vim.api.nvim_buf_is_valid(buf)) then
     return false
   end
-  if vim.bo[buf].filetype == "netrw" then
+  if vim.bo[buf].filetype == "netrw" or vim.bo[buf].filetype == "directory" then
     return true
   end
   local bname = vim.api.nvim_buf_get_name(buf)
   return bname ~= "" and vim.fn.isdirectory(bname) == 1
 end
 
----Return true when any real listed editing file or live terminal buffer still exists.
----Explicitly ignores Netrw / directory buffers so closing the last file or Agent always lands on Dashboard.
----@param ignore_buf? integer
----@return boolean
 local function has_any_real_buffer(ignore_buf)
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if b ~= ignore_buf and vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted and not is_stray_dir_buf(b) then
+    if b ~= ignore_buf and vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted
+      and not vim.b[b].avim_bottom_term and not is_stray_dir_buf(b)
+    then
       local bt = vim.bo[b].buftype
       local bname = vim.api.nvim_buf_get_name(b)
       if bt == "terminal" then
@@ -711,8 +792,7 @@ local function has_any_real_buffer(ignore_buf)
   return false
 end
 
----Return to Dashboard automatically when the last real buffer (file or Agent) closes,
----whether leaving an empty `[No Name]` buffer or leaving only stretched sidebar window(s).
+---Whenever zero real buffers remain, collapse leftover sidebars/placeholders and return cleanly to the Dashboard.
 ---@param opts? { ignore_buf?: integer, force_ui?: boolean }
 function M.open_if_empty(opts)
   opts = opts or {}
@@ -722,98 +802,83 @@ function M.open_if_empty(opts)
   if type(vim.v.exiting) == "number" and vim.v.exiting ~= 0 then
     return false
   end
-  if opening_cockpit then
-    return false
-  end
-
-  local tab = vim.api.nvim_get_current_tabpage()
-  local content_wins = {}
-  local sidebar_wins = {}
-  local has_dash = false
-  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
-    if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
-      local b = vim.api.nvim_win_get_buf(w)
-      local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
-      if ft == "avim-dashboard" then
-        has_dash = true
-      elseif is_sidebar_ft(ft) then
-        sidebar_wins[#sidebar_wins + 1] = w
-      else
-        content_wins[#content_wins + 1] = w
-      end
-    end
-  end
-  if has_dash then
-    return false
-  end
-
   if has_any_real_buffer(opts.ignore_buf) then
     return false
   end
 
-  -- Case A: Only sidebar window(s) remain (e.g. closing last file left NvimTree stretched full-screen).
-  -- Create a clean center window and let Dashboard re-establish balanced cockpit widths.
-  if #content_wins == 0 and #sidebar_wins > 0 then
-    local left_tree = nil
-    for _, w in ipairs(sidebar_wins) do
+  local tab = vim.api.nvim_get_current_tabpage()
+  local wins = {}
+  local dash_win = nil
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+    if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
+      wins[#wins + 1] = w
       local b = vim.api.nvim_win_get_buf(w)
-      if vim.bo[b].filetype == "NvimTree" then
-        left_tree = w
-        break
-      end
-    end
-    if left_tree and vim.api.nvim_win_is_valid(left_tree) then
-      vim.api.nvim_set_current_win(left_tree)
-      vim.cmd("rightbelow vertical new")
-    else
-      vim.cmd("leftabove vertical new")
-    end
-    M.open({ cockpit = opts.force_ui or nil })
-    return true
-  end
-
-  -- Case B: Sole empty unnamed `[No Name]` or stray Netrw/directory buffer (with or without sidebars).
-  if #content_wins == 1 then
-    local cwin = content_wins[1]
-    local cbuf = vim.api.nvim_win_get_buf(cwin)
-    if vim.api.nvim_buf_is_valid(cbuf) then
-      local stray_dir = is_stray_dir_buf(cbuf)
-      local empty_unnamed = vim.bo[cbuf].buftype == ""
-        and not vim.bo[cbuf].modified
-        and vim.api.nvim_buf_get_name(cbuf) == ""
-      if empty_unnamed then
-        local lines = vim.api.nvim_buf_get_lines(cbuf, 0, 2, false)
-        empty_unnamed = #lines <= 1 and (lines[1] == nil or lines[1] == "")
-      end
-      if stray_dir or empty_unnamed then
-        vim.api.nvim_set_current_win(cwin)
-        M.open({ cockpit = opts.force_ui or nil })
-        if stray_dir and vim.api.nvim_buf_is_valid(cbuf) then
-          pcall(vim.api.nvim_buf_delete, cbuf, { force = true })
-        end
-        return true
+      if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == "avim-dashboard" then
+        dash_win = w
       end
     end
   end
 
-  return false
+  if dash_win and #wins == 1 then
+    return false
+  end
+
+  local host_win = dash_win or wins[1]
+  if not (host_win and vim.api.nvim_win_is_valid(host_win)) then
+    return false
+  end
+
+  local stray_bufs = {}
+  for _, w in ipairs(wins) do
+    if w ~= host_win and vim.api.nvim_win_is_valid(w) then
+      local b = vim.api.nvim_win_get_buf(w)
+      if vim.api.nvim_buf_is_valid(b) and is_stray_dir_buf(b) then
+        stray_bufs[#stray_bufs + 1] = b
+      end
+      if #vim.api.nvim_tabpage_list_wins(tab) > 1 then
+        pcall(vim.api.nvim_win_close, w, true)
+      end
+    end
+  end
+
+  local hb = vim.api.nvim_win_get_buf(host_win)
+  if vim.api.nvim_buf_is_valid(hb) and is_stray_dir_buf(hb) then
+    stray_bufs[#stray_bufs + 1] = hb
+  end
+
+  vim.api.nvim_set_current_win(host_win)
+  M.open()
+  for _, sb in ipairs(stray_bufs) do
+    if vim.api.nvim_buf_is_valid(sb) then
+      pcall(vim.api.nvim_buf_delete, sb, { force = true })
+    end
+  end
+  local cf = package.loaded["loong.card_frame"]
+  if type(cf) == "table" and type(cf.update) == "function" then
+    vim.schedule(cf.update)
+  end
+  return true
 end
 
----@param opts? { tree?: boolean, agent_dock?: boolean }
-function M.setup(opts)
-  opts = type(opts) == "table" and opts or {}
-  cockpit_opts = {
-    tree = opts.tree ~= false,
-    agent_dock = opts.agent_dock ~= false,
-  }
+function M.setup()
   agent_dock.setup()
+  workflow_dock.setup()
+  local modes = require("avim.ui.modes")
+  modes.setup()
+  require("avim.ui.settings").setup()
 
   vim.api.nvim_create_user_command("AVimDashboard", function()
-    M.open()
-  end, { desc = "Open the aVim AI Native dashboard" })
+    modes.exit_layout()
+  end, { desc = "Exit active layout and open the aVim Dashboard" })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>h", "<cmd>AVimDashboard<cr>", { group = "Editor & System", module = "dashboard", desc = "Open aVim dashboard", label = "Open aVim Dashboard", cmd = "AVimDashboard" })
+  actions.map("n", "<leader>h", "<cmd>AVimDashboard<cr>", {
+    group = "Editor & System",
+    module = "dashboard",
+    desc = "Dashboard",
+    label = "Exit active layout and return to Dashboard",
+    cmd = "AVimDashboard",
+  })
 
   local group = vim.api.nvim_create_augroup("avim_dashboard", { clear = true })
   vim.api.nvim_create_autocmd("VimEnter", {
@@ -824,22 +889,23 @@ function M.setup(opts)
         return
       end
       local prev_buf = vim.api.nvim_get_current_buf()
-      vim.schedule(function()
+      local ok_dash, err_dash = pcall(function()
         if target_dir then
           pcall(vim.cmd.cd, vim.fn.fnameescape(target_dir))
           project.invalidate_cache()
         end
         local dash_buf = M.open()
         if target_dir and prev_buf ~= dash_buf and vim.api.nvim_buf_is_valid(prev_buf) then
-          local ft = vim.bo[prev_buf].filetype
-          local bname = vim.api.nvim_buf_get_name(prev_buf)
-          if ft == "netrw" or (bname ~= "" and vim.fn.isdirectory(bname) == 1) then
+          if is_stray_dir_buf(prev_buf) then
             pcall(vim.api.nvim_buf_delete, prev_buf, { force = true })
           end
         end
       end)
+      if not ok_dash then
+        vim.notify("aVim: failed to open Dashboard: " .. tostring(err_dash), vim.log.levels.ERROR)
+      end
     end,
-    desc = "Show aVim dashboard on empty or single-directory startup",
+    desc = "Show minimalist aVim dashboard on empty or single-directory startup",
   })
 
   vim.api.nvim_create_autocmd("User", {
@@ -853,46 +919,6 @@ function M.setup(opts)
     desc = "Return to aVim Dashboard automatically when the last Agent buffer closes or exits",
   })
 
-  vim.api.nvim_create_autocmd("BufWinEnter", {
-    group = group,
-    callback = function(ev)
-      if opening_cockpit then
-        return
-      end
-      local tab = vim.api.nvim_get_current_tabpage()
-      if not cockpit_auto[tab] then
-        return
-      end
-      local buf = ev.buf
-      if not (buf and vim.api.nvim_buf_is_valid(buf)) then
-        return
-      end
-      if vim.bo[buf].buftype ~= "" then
-        return
-      end
-      local ft = vim.bo[buf].filetype
-      if ft == "avim-dashboard" or is_sidebar_ft(ft) then
-        return
-      end
-      local win = vim.api.nvim_get_current_win()
-      if not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_config(win).relative ~= "" then
-        return
-      end
-      -- A real editing buffer opened (e.g. :new, :vnew, :e, <leader>ff, tree click):
-      -- fold transient Dashboard sidebars and any stale Dashboard split so the buffer gets full space.
-      vim.schedule(function()
-        if vim.api.nvim_win_is_valid(win) then
-          M.dismiss_cockpit({
-            tab = vim.api.nvim_win_get_tabpage(win),
-            keep_win = win,
-            close_dashboard = true,
-          })
-        end
-      end)
-    end,
-    desc = "Auto-dismiss transient Dashboard cockpit when opening or creating a real buffer",
-  })
-
   vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
     group = group,
     callback = function(ev)
@@ -902,8 +928,7 @@ function M.setup(opts)
       local b = ev.buf
       if b and vim.api.nvim_buf_is_valid(b) then
         local ft = vim.bo[b].filetype
-        -- Never snap back to Dashboard when Dashboard itself or a sidebar/scratch buffer wipes (e.g. `:enew`)
-        if ft == "avim-dashboard" or is_sidebar_ft(ft) or (vim.bo[b].buftype ~= "" and vim.bo[b].buftype ~= "terminal") then
+        if vim.b[b].avim_bottom_term or ft == "avim-dashboard" or is_sidebar_ft(ft) or (vim.bo[b].buftype ~= "" and vim.bo[b].buftype ~= "terminal") then
           return
         end
       end
@@ -917,7 +942,7 @@ function M.setup(opts)
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
     callback = function(ev)
-      if #vim.api.nvim_list_uis() == 0 or opening_cockpit then
+      if #vim.api.nvim_list_uis() == 0 then
         return
       end
       local closed_win = tonumber(ev.match)
@@ -927,7 +952,7 @@ function M.setup(opts)
         end
         local b = vim.api.nvim_win_get_buf(closed_win)
         local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
-        if ft == "avim-dashboard" or is_sidebar_ft(ft) then
+        if (vim.api.nvim_buf_is_valid(b) and vim.b[b].avim_bottom_term) or ft == "avim-dashboard" or is_sidebar_ft(ft) then
           return
         end
       end

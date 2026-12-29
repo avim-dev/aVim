@@ -200,7 +200,9 @@ function M.setup(opts)
   local explicit = (type(opts.colorscheme) == "string" and opts.colorscheme ~= "") and opts.colorscheme or nil
   local saved = not explicit and M.saved_theme() or nil
   local cur_cs = vim.g.colors_name
-  local has_preexisting_custom = type(cur_cs) == "string" and cur_cs ~= "" and cur_cs ~= "default"
+  local from_lazy_install = vim.g.avim_lazy_fallback_cs == true
+  vim.g.avim_lazy_fallback_cs = nil
+  local has_preexisting_custom = not from_lazy_install and type(cur_cs) == "string" and cur_cs ~= "" and cur_cs ~= "default"
   local target = explicit or saved or (not has_preexisting_custom and default_signature_theme() or nil)
 
   if target and target ~= (vim.g.colors_name or "default") then

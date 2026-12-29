@@ -26,13 +26,26 @@ human-in-the-loop workflow toolkit (**SDD**, **Fresh-Context Audit**, and **LLM 
 > Already have a hand-crafted Neovim config you love? Install `agent-buffer.nvim` directly for the pure, zero-dependency CLI Agent runtime.
 > Love the `agent-buffer.nvim` philosophy and want a cohesive, lightweight AI-native Neovim distribution out of the box? Welcome to **aVim**.
 
+## Why aVim — Not Another Agent Control Plane
+
+Many tools calling themselves "ADEs" are really **Agent Control Planes** or **chat wrappers** over Codex / Claude Code: they put task boards, worktrees, or chat cards around an Agent, yet leave you jumping back to a real editor the moment you need to trace a call chain, review a complex diff, or take over by hand.
+
+**aVim takes the opposite stance: the editor is still the environment, and Agents are native citizens inside it.** No heavy desktop shell, no chat-protocol wrapper, no bloated IDE plugin stack — just Neovim 0.13+ running any CLI Agent unmodified in a real terminal buffer, purpose-built around planning (SDD), code navigation, side-by-side Diff Review, physical fresh-context blind audits, and Test/Debug handoff.
+
+| | **aVim** | **[Orca](https://github.com/stablyai/orca)** | **[Herdr](https://github.com/ogulcancelik/herdr)** | **[Codex](https://github.com/openai/codex) / Chat Shells** | **[LazyVim](https://github.com/LazyVim/LazyVim)** |
+|---|---|---|---|---|---|
+| **Category** | Editor-first ADE | Desktop Agent Control Plane | Agent terminal multiplexer | Vendor desktop / chat wrapper | Traditional Neovim distro |
+| **Code reading & editing** | Native Neovim 0.13+ (Treesitter, read-only LSP, Diff Review, Quickfix) | Diff & file preview (not a full editor) | None built in (bring your own editor) | Diff / preview cards (not a code editor) | Full IDE authoring stack (completion, linters, formatters) |
+| **Agent runtime** | Unmodified CLI TUI in terminal buffers + zero-MCP RPC (any CLI) | Multi-CLI orchestration, worktrees & bots | Native CLI TUIs in persistent Rust PTYs | Locked to specific vendor SDK / chat UI | Opt-in community AI plugins |
+| **Footprint & focus** | Single lightweight Neovim process; SDD + blind audit + verification | Heavy desktop workbench; async & remote task management | Lightweight client-server mux; session persistence | Standalone desktop app; single-vendor chat flow | Large plugin bundle; human typing speed |
+
 ## Architecture
 
 | Layer | Component | Responsibility |
 |---|---|---|
 | **Product Layer** | `aVim` | Dashboard, aVim Menu, Side-by-Side Diff Review, Read-only LSP & Diagnostics handoff, Test/UAT/Debug, CLI Agent Config, Light Workspace |
 | **Runtime Layer** | [agent-buffer.nvim](https://github.com/dusk1644/agent-buffer.nvim) | Native Terminal Buffer hosting for any CLI Agent (`claude`, `codex`, `opencode`, `pi`, `copilot`, `agy`), smart `<Esc>`, scroll forwarding, Agent ↔ Agent RPC |
-| **Workflow Layer** | [agent-powers.nvim](https://github.com/dusk1644/agent-powers.nvim) | Built-in linear workflows (**`sdd`**: `Spec → Implement → Fresh-Context Audit`, **`audit`**: `Audit → Fix → Re-Audit`, **`wiki`**: `Ingest → Query → Blind Lint` compounding LLM Wiki, plus custom linear templates), state-isolated blind audit rounds, rework convergence loop, human gates, built-in skills |
+| **Workflow Layer** | [agent-powers.nvim](https://github.com/dusk1644/agent-powers.nvim) | Native CLI Skill workflows (**`sdd`**, **`audit`**, **`wiki`**), 3-pane Role Composer (`preset` multi-Agent team / `simple` solo), `fresh = true` state-isolated blind audits, and live-linked bundled skills (`sdd`, `audit`, `wiki`, `engineering-principles`, `buffer`) |
 | **Plugin Authoring** | [plugin-creator.nvim](https://github.com/dusk1644/plugin-creator.nvim) | AI-assisted local Neovim plugin scaffolding, built-in engineering skill, isolated headless verification, hot-reloading, and standalone git export |
 | **Foundation Layer** | Neovim 0.13+ | Native Buffer/Window/Tab, filewatcher-driven `autoread`, built-in Treesitter & LSP APIs |
 
@@ -42,9 +55,9 @@ human-in-the-loop workflow toolkit (**SDD**, **Fresh-Context Audit**, and **LLM 
 - **Mouse + keyboard ergonomics & aVim Menu** — Full mouse support (click, scroll, resize splits, double-click Dashboard, Review sidebar, and Workflow rows) alongside native Vim keys and a searchable **aVim Menu** (`<leader>?`)
 - **Curated default taste & semantic theming (`:AVimTheme`)** — Ships with [loong.nvim](https://github.com/dusk1644/loong.nvim) defaulting to the **只此青綠** (`song`) sub-theme (`loong` / `loong-blade` / `loong-paper`, falling back to `habamax` offline) plus unified `AVim*` highlights across Dashboard, Statusline, Menu, and workbenches with instant persisted theme switching (`<leader>uC`)
 - **Native CLI Agent runtime & multi-agent routing** — Run multiple CLI Agents side by side with most-recently-focused routing and zero-MCP RPC coordination via `agent-buffer.nvim`
-- **SDD, Fresh-Context Audit & LLM Wiki workflows (`agent-powers.nvim`)** — *Specify deeply. Implement continuously. Audit independently.* Built-in `sdd`, `audit`, and `wiki` (compounding LLM Wiki for personal Vim-as-Obsidian vaults or project knowledge bases replacing stateless RAG) presets plus custom linear templates, with state-isolated blind audits (`audit_storage = "state"`) and evidence-based human gates
-- **Side-by-side Git Diff Review & inline signs** — Three-pane workbench (UTF-8/rename-safe changed files list with `+N/-M` change scale, `HEAD` snapshot, live `autoread` working-tree buffer) with file/hunk stage & revert, file-level (`c`) and selection (`<leader>ac`) comment handoff, plus lightweight gutter signs & blame toggle via `gitsigns.nvim`
-- **Sidebar File Tree, Lightweight Picker & read-only LSP** — Toggleable sidebar tree (`<leader>e`, `nvim-tree.lua` with crisp Unicode guides & Git status), fuzzy files/grep/buffers via `mini.pick` (with zero-dependency native fallbacks), plus auto-enabled read-only LSP navigation (`gd`/`gr`/`K`) and diagnostic-to-Agent handoff (`<leader>ad`/`<leader>aD`)
+- **SDD, Fresh-Context Audit & LLM Wiki workflows (`agent-powers.nvim`)** — *Specify deeply. Implement continuously. Audit independently.* Native CLI Skill workflows (`sdd`, `audit`, and Git-backed `wiki`) launched in dedicated tabs with Pane Groups and Live Docs preview (`spec.md` / `AGENTS.md` / `README.md`), `submit = false` human-in-the-loop prefill, heterogeneous `fresh = true` blind audits, and state-isolated audit reports (`audit_storage = "state"`)
+- **Side-by-side Git Diff Review & inline signs** — Three-pane workbench (UTF-8/rename-safe changed files list with `+N/-M` change scale, `HEAD` snapshot, live `autoread` working-tree buffer) with file/hunk stage & revert, file-level (`c`) and selection (`<leader>amc`) comment handoff, plus lightweight gutter signs & blame toggle via `gitsigns.nvim`
+- **Sidebar File Tree, Lightweight Picker & read-only LSP** — Toggleable sidebar tree (`<leader>ue`, `nvim-tree.lua` with crisp Unicode guides & Git status), fuzzy files/grep/buffers via `mini.pick` (with zero-dependency native fallbacks), plus auto-enabled read-only LSP navigation (`gd`/`gr`/`K`) and diagnostic-to-Agent handoff (`<leader>amd`)
 - **AI-driven Test, UAT & Debug** — Async test runner with Quickfix integration, failure handoff, interactive `uat.md` checklists, debug repro bundles (output + `git diff --stat`), plus opt-in lazy Extras for `neotest` and `nvim-dap`
 - **Native CLI Agent Config editor** — Edit global/project CLI configs (`settings.json`, `config.toml`, `CLAUDE.md`, `AGENTS.md`) via native `:write` with pre-write JSON/JSONC structural checks (`:w!` to override) and one-key or on-close Agent restart
 - **AI Self-Configuration & Plugin Authoring** — Customize themes, keymaps, workflows, or extras inside `lua/user/` with snapshots, rollback, and integrity verification (`:AVimCustomize`), or scaffold, headless-test, hot-reload, and export standalone local plugins via `plugin-creator.nvim` (`:PluginCreate`)
@@ -86,14 +99,14 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 
 | Keymap | Everyday Action |
 |---|---|
-| `<leader>?` / `<leader>h` / `<C-/>` | Searchable **aVim Menu** (`:AVimHelp`) / Dashboard (`:AVimDashboard`) / Toggle terminal |
+| `<leader>?` / `<leader>h` / `<C-/>` | **Help** (`:AVimHelp`) / **Dashboard** (`:AVimDashboard`, exits layout) / Toggle terminal |
+| `<leader>c` / `<leader>A` / `<leader>W` | **Mode Layouts**: **Code** (`:AVimCode`, tree + editor + agent) / **Agent** (`:AVimAgentMode`, list + chat) / **Workflow** (`:AVimWorkflowMode`, list + SDD/Audit/Wiki) |
 | `<leader>aa` / `<M-a>` | **Open default Agent** in right vertical split (`<M-a>` toggles from Terminal Mode) |
-| `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` | Open chosen Agent (`c` claude, `x` codex, `o` opencode, `a` agy, `g` copilot, `p` pi) in vertical split / horizontal split / new tab / chat with current file |
+| `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` | 3-key chord `<leader>a{v,s,t,f}{c,x,o,a,g,p}` (`c` claude, `x` codex, `o` opencode, `a` agy, `g` copilot, `p` pi, or repeat letter for default) in vertical split / horizontal split / new tab / chat with current file |
 | `<leader>am` (`f` / `l` / `v` / `c` / `d` / `m`) | **Send to Agent**: file / line / selection / review comment / diagnostics / custom message |
-| `<leader>pp` / `<leader>p` (`s` / `a` / `w`) | **Workflow**: Run default (`<leader>pp`), SDD (`<leader>psc`/`psa`/`pss`), Audit (`<leader>par`/`pap`/`pas`), Wiki (`<leader>pwr`/`pws`/`pwa`) |
-| `<leader>e` / `<leader><space>` / `<leader>sg` | Toggle file tree / Find files (`<leader>ff`) / Grep project |
-| `<leader>gr` / `<leader>tt` | Open Side-by-Side Git Diff Review / Run project tests (`:AVimTest`) |
-| `<leader>u` (`C` / `m` / `c` / `u`) | **UI & Settings**: Theme (`:AVimTheme`), Mouse/Vim Mode (`:AVimMode`), CLI Configs, AI Customize |
+| `<leader>pp` / `<leader>p` (`s`/`S` · `a`/`A` · `w`/`W`) | **Workflow**: Role Presets (`pp`), SDD Preset/Fast (`ps`/`pS` + live docs), Audit Preset/Fast (`pa`/`pA`), Wiki Bot/Init (`pw`/`pW`) |
+| `<leader><space>` / `<leader>sg` / `<leader>gr` / `<leader>tt` | Find files (`<leader>ff`) / Grep project / Side-by-Side Git Diff Review / Run tests (`:AVimTest`) |
+| `<leader>S` (`S`/`p`/`c`/`m`/`u`/`U`/`h`) · `<leader>u` (`C`/`l`/`e`/`n`/`w`/`d`) | **Settings Center** (`:AVimSettings`) & configs · **UI & Loong** (`:AVimTheme`, `<leader>ul*` Loong submenu) |
 
 <details>
 <summary>Full Keymaps & Commands Reference (grouped by workflow)</summary>
@@ -103,26 +116,27 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 | Keymap / Command | Action |
 |---|---|
 | `<leader>aa` / `<M-a>` | **Open default Agent** in right vertical split (toggle hide/show without killing process) |
-| `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` | Open chosen Agent (`c` claude, `x` codex, `o` opencode, `a` agy, `g` copilot, `p` pi, or repeat key for default) in vertical split / horizontal split / new tab / chat with current file |
+| `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` | 3-key chord `<leader>a{v,s,t,f}{c,x,o,a,g,p}` (`c` claude, `x` codex, `o` opencode, `a` agy, `g` copilot, `p` pi, or repeat letter for default) in vertical split / horizontal split / new tab / chat with current file |
 | `<leader>amf` / `<leader>aml` / `<leader>amv` / `<leader>amm` | Chat with current file / current line / visual selection / custom message |
 | `<leader>amc` / `<leader>amd` | Chat with review comment / line diagnostics |
-| `]a` / `[a` / `:AVimAgentDock` / `:AgentBufferRestart` / `:AgentBufferKill` | Cycle running Agents / toggle CLI Agent Dock / restart / kill current Agent |
+| `<leader>A` / `<leader>al` / `]a` / `[a` / `:AgentBufferRestart` / `:AgentBufferKill` | Enter **Agent layout** (`:AVimAgentMode`) / toggle Agent List (`:AVimAgentDock`, `d` set `MAIN`, `m` assign Role — persisted to `stdpath("state")/avim/roles.json` & exported as `AVIM_ROLES_FILE` / `AVIM_ROLE_*`) / cycle running Agents / restart / kill current Agent |
 
 ### Workflows: SDD, Blind Audit & LLM Wiki (`<leader>p*`)
 
 | Keymap / Command | Action |
 |---|---|
-| `<leader>pp` | **Run default workflow** with default Agent (or next-step guide when active) |
-| `<leader>psc` / `<leader>psa` / `<leader>pss` | **SDD**: Init SDD (chat -> `spec.md`/`AGENTS.md`/`README.md`) / Edit existing `spec.md` (+Agent) / Start develop |
-| `<leader>par` / `<leader>pap` / `<leader>pas` | **Audit**: Run blind audit / Audit focus & prompt / Audit role settings |
-| `<leader>pwr` / `<leader>pws` / `<leader>pwa` | **Wiki**: New raw note & sync on save / Sync wiki / Wiki chatbot |
-| `:AVimWorkflowNext` / `:AgentPowersStatus` / `:AgentPowersApprove!` / `:AgentPowersWorkflow` | Direct workflow orchestrator commands (`agent-powers.nvim`) |
+| `<leader>W` / `<leader>pp` / `<leader>pl` | Enter **Workflow layout** (`:AVimWorkflowMode`) / **Workflow Role Presets** (3-pane float for **SDD, Audit & Wiki**) / toggle **Workflow List** (`:AVimWorkflowDock`) |
+| `<leader>ps` / `<leader>pS` | **SDD** (Preset multi-Agent) / **SDD Fast** (solo Agent) — Left Agent Pane Group + Right Live Docs Preview (`spec.md` / `AGENTS.md` / `README.md`) |
+| `<leader>pa` / `<leader>pA` | **Audit** (Preset multi-Agent) / **Audit Fast** (solo blind audit) — dedicated tab with isolated `fresh = true` Agent Pane Group |
+| `<leader>pw` / `<leader>pW` | **Wiki Bot** (File Tree + Agent Q&A / `git diff` sync) / **Wiki Init** (scaffold `raw/`, `wiki/`, `INDEX.md` + `git init`) |
+| `]g` / `[g` / `<M-]>` / `<M-[>` / `z` | Cycle panes inside a **Pane Group** (or click Winbar pills) / expand-collapse group split (`<leader>gz`) |
+| `:AgentPowersPresets` / `:AgentPowersLaunch` / `:AgentPowersLinkSkills` / `:AgentPowersSyncSkills` / `:AVimSpec` / `:AVimSpecAgent` | Direct workflow, skill sync & `spec.md` commands |
 
 ### Diff Review & Git (`<leader>g*`)
 
 | Keymap / Command | Action |
 |---|---|
-| `<leader>gr` / `<leader>asc` | Open Side-by-Side Git Diff Review / send selection + review comment (`:AVimReviewComment[!]`) |
+| `<leader>gr` / `<leader>amc` | Open Side-by-Side Git Diff Review / send selection + review comment (`:AVimReviewComment[!]`) |
 | `:AVimReviewFileComment[!] [msg]` | Send file-level architecture or style review comment to Agent (sidebar: `c`) |
 | `:AVimReviewRefresh[!]` / `:AVimReviewClose` | Refresh Diff Review file list (`!` re-anchors cwd) / close Review tab |
 | `:AVimReviewStage` / `:AVimReviewRevert[!]` | Stage / revert reviewed file |
@@ -133,12 +147,12 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 
 | Keymap / Command | Action |
 |---|---|
-| `<C-/>` / `<leader>e` | Toggle persistent bottom terminal / Toggle file tree (`:AVimExplorer`) |
-| `<leader><space>` / `<leader>ff` / `<leader>fr` / `<leader>fn` / `<leader>fb` / `<leader>fp` | Find files / recent files / new file / buffers / switch project |
-| `<leader>sg` / `<leader>sw` / `<leader>sb` / `<leader>sh` / `<leader>sk` / `<leader>sd` | Grep project / search word / buffer lines / help pages / keymaps / diagnostics |
+| `<C-/>` / `<leader>ft` / `<leader>c` / `<leader>ue` | Toggle persistent bottom terminal (`<Esc><Esc>` normal mode, `q` hide, `<C-h/j/k/l>` jump panes) / **Code layout** (`:AVimCode`) / toggle file tree (`:AVimExplorer`, `h`/`l` folders, `?` keymaps) |
+| `<leader><space>` / `<leader>ff` / `<leader>fr` / `<leader>fn` / `<leader>fb` / `<leader>fp` | Find files / recent files / new file / buffers / switch project (`:AVimConfigFiles` for aVim config) |
+| `<leader>sg` / `<leader>sw` / `<leader>sb` / `<leader>sh` / `<leader>sk` / `<leader>sd` | Grep project / search word / buffer lines / help pages / keymaps / diagnostics (`:AVimCommands` / `:AVimCommandHistory` / `:AVimHighlights`) |
 | `<S-h>` / `<S-l>` / `[b` / `]b` / `<leader>bb` / `<leader>bn` / `<leader>bw` / `<leader>bd` / `<leader>bo` | Prev / next / switch other / new / save / close / close other file buffers |
-| `<C-h/j/k/l>` / `<C-Arrow>` / `<leader>-` / `<leader>\|` / `<leader>w*` (`w-`/`w\|`/`wd`/`wo`/`w=`/`wm`) | Focus / resize / split / close / equalize / maximize windows |
-| `<leader><tab>` (`<tab>`/`d`/`]`/`[`/`o`) / `<leader>qc` / `<leader>qq` | Tabs (new/close/next/prev/only) / smart close / quit aVim |
+| `<C-h/j/k/l>` / `<C-Arrow>` / `<leader>-` / `<leader>\|` / `<leader>w-`/`w\|`/`wd`/`wo`/`w=`/`wm` | Focus / resize / split / close / equalize / maximize windows |
+| `<leader><tab><tab>` / `<leader><tab>d` / `<leader><tab>]` / `<leader><tab>[` / `<leader><tab>o` / `<leader>ql` / `<leader>qc` / `<leader>qq` | Tabs (new/close/next/prev/only) / exit layout (`:AVimModeExit`) / close pane or buffer / quit aVim |
 | `<leader>dd` / `]d` / `[d` / `<leader>amd` | Line diagnostic float / jump diagnostics / send diagnostics to Agent |
 
 ### Test, UAT & Debug (`<leader>t*` & `<leader>d*`)
@@ -152,14 +166,15 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 | `<leader>dr` / `<leader>ds` / `<leader>dl` | Run debug repro (`:AVimDebugRun[!]`, `:AVimDebugStop`) / send repro bundle / send log tail (`:AVimDebugLog`) |
 | `<leader>db/du/dA` | Opt-in `extras.debug` DAP (breakpoint / UI / send stack frame to Agent) |
 
-### UI, Settings, Customization & Plugins (`<leader>u*`)
+### UI (`<leader>u*`) & Settings (`<leader>S*`)
 
 | Keymap / Command | Action |
 |---|---|
-| `<leader>h` / `<leader>?` / `<leader>uh` | Open Dashboard (`:AVimDashboard`) / searchable aVim Menu (`:AVimHelp`) / `:checkhealth avim` |
-| `<leader>uC` / `<leader>um` / `<leader>uc` / `<leader>uu` / `<leader>uU` | Switch theme / Vim or Mouse mode (`:AVimMode`) / CLI configs / AI customize / update aVim |
-| `<leader>ul` / `<leader>uw` / `<leader>ud` | Toggle line numbers / word wrap / diagnostics |
-| `:PluginCreate` / `:PluginList` / `:AgentPowersSyncSkills` | Author or manage local plugins / sync workflow skills |
+| `<leader>h` / `<leader>?` | Exit active layout to **Dashboard** (`:AVimDashboard`) / searchable **Help** (`:AVimHelp`) |
+| `<leader>SS` / `<leader>Sp` / `<leader>Sh` | Floating **Settings Center** (`:AVimSettings`) / plugin manager (`:Lazy`) / `:checkhealth avim` |
+| `<leader>Sc` / `<leader>Sm` / `<leader>Su` / `<leader>SU` | CLI configs / Vim or Mouse mode (`:AVimMode`) / AI customize (`:AVimCustomizeEdit` / `:AVimCustomizeVerify` / `:AVimCustomizeRollback` / `:AVimCustomizeRestore!`) / update aVim |
+| `<leader>uC` / `<leader>ul*` / `<leader>ue` / `<leader>un` / `<leader>uw` / `<leader>ud` | Switch theme / Loong appearance submenu (`border`, `frame_corner`, `variant`, `accent`, `mode`, `components`) / file tree / line numbers / word wrap / diagnostics |
+| `:PluginCreate` / `:PluginList` / `:AgentPowersLinkSkills` | Author or manage local plugins / live-link shared workflow skills |
 
 </details>
 
@@ -167,13 +182,13 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 
 All personal customizations live inside `lua/user/` (ignored by git, never touching core `lua/avim/`):
 
-- **`lua/user/config.lua`** — Declarative config table loaded **before** `aVim` initializes (`options`, `modules`, `extras`, `lazy`, `workflows`, `agent_powers`, `plugin_creator`, `core_plugin_opts`). Common tweaks take a few lines (or ask `:AVimCustomize`):
+- **`lua/user/config.lua`** — Declarative config table loaded **before** `aVim` initializes (`options`, `modules`, `extras`, `lazy`, `agent_powers`, `plugin_creator`, `core_plugin_opts`). Common tweaks take a few lines (or ask `:AVimCustomize`):
 
 ```lua
 -- lua/user/config.lua
 return {
   options = { relativenumber = false }, -- any vim.opt key + aVim specials
-  extras = { ["which-key"] = true },    -- opt-in: test, debug, which-key
+  extras = { ["which-key"] = true },    -- which-key enabled by default; opt-in: test, debug
   agent_powers = { roles = { main = "claude", auditor = "codex" } },
 }
 ```
@@ -196,11 +211,13 @@ return {
   -- Core foundation (options, keymaps, lazy, agent) is always active; toggle product modules below:
   modules = {
     theme = true,
+    dialogs = true, -- set false to restore stock bottom-cmdline vim.ui.select / vim.ui.input
     updater = true,
     workspace = true,
     explorer = true,
     picker = true,
     gitsigns = true,
+    im_switch = true, -- auto-switch English/CJK IME on Windows & macOS via im-switch.nvim
     plugin_creator = true,
     workflow = true,
     spec = true,
@@ -213,7 +230,7 @@ return {
     help = true,
     winbar = true,
     statusline = true, -- or { showmode = true, override_statusline = false }
-    dashboard = true, -- or { tree = true, agent_dock = true } to toggle cockpit sidebars
+    dashboard = true, -- or { tree = true, workflow_dock = true, agent_dock = true } to toggle cockpit sidebars
   },
   extras = {
     test = false,
@@ -222,26 +239,14 @@ return {
   },
   -- Optional lazy.nvim setup() option overrides:
   -- lazy = {},
-  -- Custom linear workflows passed straight to agent-powers.nvim:
-  workflows = {
-    -- refactor = {
-    --   description = "Spec-driven incremental refactor with fresh-context audit",
-    --   stages = {
-    --     { name = "spec", role = "main", artifact = "refactor-spec.md" },
-    --     { name = "refactor", role = "main", artifact = "refactor-spec.md" },
-    --     { name = "audit", role = "auditor", artifact = "audit-round-{round}.md", fresh_context = true, rework_stage = "refactor" },
-    --   },
-    -- },
-  },
-  -- Full agent-powers.nvim options (truth docs, blind audit brief, audit_storage, roles, artifacts, default_workflow, require_approval):
+  -- agent-powers.nvim options (default workflow, mode, profile, audit_storage, role mapping & notes):
   agent_powers = {
-    -- default_workflow = "sdd", -- built-in presets: "sdd" | "audit" | "wiki"
-    -- audit_storage = "state", -- "state" (isolated outside repo) or "project"
-    -- docs = { "README.md", "product.md", "AGENTS.md", "checklist.md" }, -- nil = auto-discover Markdown truth docs
-    -- audit_brief = "Prioritize elegance, simplicity, and architectural restraint. Be objective and critical.",
-    -- roles = { main = "claude", auditor = "codex" },
-    -- artifacts = { spec = "spec.md", audit = "audit-round-{round}.md", wiki_log = "wiki/log.md", wiki_index = "wiki/index.md" },
-    -- require_approval = true,
+    -- default_workflow = "sdd", -- "sdd" | "audit" | "wiki"
+    -- mode = "preset",          -- "preset" (multi-role team) | "simple" (solo Agent)
+    -- profile = "collaborative", -- "solo" | "collaborative" | "audit_focused"
+    -- audit_storage = "state",  -- "state" (isolated outside repo) or "project"
+    -- roles = { main = "claude", worker = nil, helper = nil, auditor = "codex" },
+    -- role_notes = { worker = "Execute & code", helper = "Search & assist", auditor = "Review & guard" },
   },
   -- Optional per-plugin opts for locally authored plugins in lua/user/local/:
   plugin_creator = {
@@ -250,6 +255,7 @@ return {
   -- Optional opts overrides for core bundled plugins (community specs belong in lua/user/plugins/*.lua):
   core_plugin_opts = {
     -- ["loong"] = { mode = "colorscheme", variant = "default" },
+    -- ["im-switch"] = { on_enter = false },
     -- ["agent-buffer"] = { auto_insert = true },
     -- ["gitsigns"] = { current_line_blame = true },
     -- ["mini.pick"] = {},

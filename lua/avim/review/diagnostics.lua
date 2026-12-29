@@ -252,7 +252,7 @@ function M.setup(opts)
   end
   if merged_diag.float == nil then
     if cur_diag.float == nil or cur_diag.float == true then
-      merged_diag.float = { border = "rounded", source = "if_many" }
+      merged_diag.float = { border = "single", source = "if_many" }
     end
   end
   if next(merged_diag) ~= nil then

@@ -28,6 +28,9 @@ function M.buffer_label(bufnr)
   if ft == "avim-agent-dock" then
     return "CLI Agents"
   end
+  if ft == "avim-workflow-dock" then
+    return "Workflows"
+  end
   if ft == "avim-review-files" then
     return "Diff Review · Files"
   end
@@ -72,8 +75,16 @@ function M.render()
   end
   local bufnr = vim.api.nvim_win_get_buf(win)
   local ft = vim.bo[bufnr].filetype
-  if ft == "avim-dashboard" or ft == "avim-help" then
+  if ft == "avim-dashboard" or ft == "avim-help" or ft == "avim-spacer" then
     return ""
+  end
+
+  local pg = package.loaded["avim.ui.pane_group"]
+  if type(pg) == "table" and type(pg.render_winbar) == "function" then
+    local custom = pg.render_winbar(win)
+    if custom then
+      return custom
+    end
   end
 
   -- When loong.card_frame draws a titled card border on row 0 (top/full anchors), reserve row 0;
@@ -99,6 +110,9 @@ function M.render()
   elseif ft == "avim-agent-dock" then
     icon = icons.get("agent_on")
     icon_hl = focused and "AVimWinbarAgent" or base_hl
+  elseif ft == "avim-workflow-dock" then
+    icon = icons.get("workflow")
+    icon_hl = focused and "AVimWinbarAccent" or base_hl
   elseif ft == "avim-review-files" or vim.b[bufnr].avim_review_head then
     icon = icons.get("review")
     icon_hl = focused and "AVimWinbarAccent" or base_hl

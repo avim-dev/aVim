@@ -3,6 +3,7 @@
 
 local agent = require("avim.agent")
 local board = require("avim.ui.board")
+local roles = require("avim.agent.roles")
 
 local M = {}
 
@@ -28,8 +29,9 @@ M.HELP_SECTIONS = {
   {
     title = "Manage & Inspect",
     items = {
-      { key = "K / i", desc = "Inspect Agent details (path, running jobs, configs)" },
-      { key = "d", desc = "Set highlighted Agent as session default" },
+      { key = "K / i", desc = "Inspect Agent details (role, path, jobs, configs)" },
+      { key = "d", desc = "Set highlighted Agent as MAIN (default)" },
+      { key = "m", desc = "Assign global Role (worker / helper / auditor / none)" },
       { key = "c", desc = "Edit highlighted Agent's CLI config files" },
       { key = "R / x", desc = "Restart / kill running instance of highlighted Agent" },
       { key = "y", desc = "Copy binary path (or install command) to clipboard" },
@@ -222,7 +224,7 @@ function M.find_content_win(exclude_win)
     if w ~= exclude_win and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
       local b = vim.api.nvim_win_get_buf(w)
       local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
-      if ft ~= "NvimTree" and ft ~= "neo-tree" and ft ~= "avim-agent-dock" then
+      if ft ~= "NvimTree" and ft ~= "neo-tree" and ft ~= "avim-agent-dock" and ft ~= "avim-workflow-dock" and ft ~= "avim-spacer" then
         return w
       end
     end
@@ -230,30 +232,65 @@ function M.find_content_win(exclude_win)
   return nil
 end
 
----Set `entry` as the active session's default agent-buffer profile.
+---Set `entry` as the sole MAIN Agent (and default agent-buffer profile), persisted in roles.json.
 ---@param entry table
 ---@param ensure_registered fun(entry: table): boolean
 ---@param on_refresh? fun()
 ---@return boolean
 function M.set_default(entry, ensure_registered, on_refresh)
   if type(entry) ~= "table" or (not entry.installed and not entry.running) then
-    vim.notify("aVim: only an installed Agent can be set as default", vim.log.levels.WARN)
+    vim.notify("aVim: only an installed Agent can be set as MAIN", vim.log.levels.WARN)
     return false
   end
   if not entry.configured then
     ensure_registered(entry)
   end
-  local ok_cfg, ab_cfg = pcall(require, "agent-buffer.config")
-  if not (ok_cfg and type(ab_cfg) == "table" and type(ab_cfg.options) == "table") then
-    vim.notify("aVim: agent-buffer.nvim is not loaded", vim.log.levels.ERROR)
-    return false
-  end
-  ab_cfg.options.default_profile = entry.id
-  vim.notify("aVim: default CLI Agent set to " .. entry.name .. " (" .. entry.id .. ")", vim.log.levels.INFO)
+  roles.set_main(entry.id)
+  vim.notify("aVim: MAIN Agent set to " .. entry.name .. " (" .. entry.id .. ")", vim.log.levels.INFO)
   if type(on_refresh) == "function" then
     on_refresh()
   end
   return true
+end
+
+---Interactively assign or toggle a global Role (`main`/`worker`/`helper`/`auditor`/`none`) for `entry`.
+---@param entry table
+---@param ensure_registered fun(entry: table): boolean
+---@param on_refresh? fun()
+function M.assign_role(entry, ensure_registered, on_refresh)
+  if type(entry) ~= "table" or (not entry.installed and not entry.running) then
+    vim.notify("aVim: install an Agent first before assigning a role", vim.log.levels.WARN)
+    return
+  end
+  if not entry.configured then
+    ensure_registered(entry)
+  end
+  local cur_roles = roles.roles_for(entry.id)
+  local has = {}
+  for _, r in ipairs(cur_roles) do
+    has[r] = true
+  end
+  local items = {
+    { id = "main", label = "main      — Planner & orchestrator (unique)" .. (has.main and "  [active]" or "") },
+    { id = "worker", label = "worker    — Primary executor & code builder" .. (has.worker and "  [active]" or "") },
+    { id = "helper", label = "helper    — Read-only file / docs / web assistant" .. (has.helper and "  [active]" or "") },
+    { id = "auditor", label = "auditor   — Independent quality gatekeeper & critic" .. (has.auditor and "  [active]" or "") },
+    { id = "none", label = "none      — Clear secondary roles (manual summon only)" },
+  }
+  vim.ui.select(items, {
+    prompt = ("Assign global Role for %s (%s):"):format(entry.name, entry.id),
+    format_item = function(item) return item.label end,
+  }, function(choice)
+    if not choice then
+      return
+    end
+    roles.assign(entry.id, choice.id)
+    local badge = roles.badge_for(entry.id) or "none"
+    vim.notify(("aVim: %s role updated -> [%s]"):format(entry.name, badge), vim.log.levels.INFO)
+    if type(on_refresh) == "function" then
+      on_refresh()
+    end
+  end)
 end
 
 ---Open the CLI config picker scoped to `entry.id` inside the center content window.
@@ -291,8 +328,8 @@ function M.kill_agent(entry, on_refresh)
   local killed = 0
   for _, item in ipairs(agent.running()) do
     if item.profile == entry.id and vim.api.nvim_buf_is_valid(item.bufnr) then
-      local ok_k = pcall(ab.kill, { bufnr = item.bufnr })
-      if not ok_k then
+      local ok_k, stopped = pcall(ab.kill, { bufnr = item.bufnr })
+      if not ok_k or not stopped then
         pcall(vim.api.nvim_buf_delete, item.bufnr, { force = true })
       end
       killed = killed + 1

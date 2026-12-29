@@ -133,6 +133,7 @@ function M.setup(user_opts, extras)
     },
     install = {
       missing = not vim.g.avim_no_bootstrap,
+      colorscheme = { "loong", "habamax" },
     },
     checker = {
       enabled = false,
@@ -146,6 +147,7 @@ function M.setup(user_opts, extras)
         paths = { platform.config_root() },
         disabled_plugins = {
           "gzip",
+          "netrwPlugin",
           "tarPlugin",
           "tohtml",
           "tutor",
@@ -155,10 +157,15 @@ function M.setup(user_opts, extras)
     },
   }, type(user_opts) == "table" and user_opts or {})
 
+  local cs_before_lazy = vim.g.colors_name
+  vim.g.avim_lazy_fallback_cs = nil
   local ok_setup, setup_err = pcall(lazy.setup, spec, opts)
   if not ok_setup then
     vim.notify("aVim: lazy.setup failed (falling back to local core plugins): " .. tostring(setup_err), vim.log.levels.ERROR)
     spec_runner.fallback_load_local_plugins(extras)
+  elseif (cs_before_lazy == nil or cs_before_lazy == "" or cs_before_lazy == "default") and vim.g.colors_name == "habamax" then
+    -- lazy.nvim sets `habamax` as a temporary install-UI fallback; let avim.ui.theme still apply `loong`
+    vim.g.avim_lazy_fallback_cs = true
   end
   M.loaded = true
 end

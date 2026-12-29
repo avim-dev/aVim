@@ -272,7 +272,15 @@ function M.setup()
     M.open({ query = cmd_opts.args ~= "" and cmd_opts.args or nil })
   end, { nargs = "?", desc = "Open searchable aVim Menu & Action Palette (optional initial filter)" })
 
-  keymaps.map_default("n", "<leader>?", "<cmd>AVimHelp<cr>", { desc = "aVim: searchable Menu & Action Palette" })
+  keymaps.map_default("n", "<leader>?", "<cmd>AVimHelp<cr>", { desc = "Help" })
+  actions.register({
+    group = "Editor & System",
+    module = "help",
+    key = "<leader>?",
+    label = "Open Help / Action Menu (:AVimHelp)",
+    desc = "Help",
+    cmd = "AVimHelp",
+  })
 end
 
 return M

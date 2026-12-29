@@ -66,13 +66,23 @@ local cached_wf_summary = nil
 local wired = false
 
 local function refresh_wf_summary()
-  local ap = package.loaded["agent-powers"]
-  if type(ap) ~= "table" or type(ap.summary) ~= "function" then
-    cached_wf_summary = nil
-    return
+  local root = project.workspace_root() or project.root()
+  local items = M.running_for(root)
+  for _, item in ipairs(items) do
+    if item.bufnr and vim.api.nvim_buf_is_valid(item.bufnr) then
+      local wf = vim.b[item.bufnr].avim_workflow
+      if type(wf) == "string" and wf ~= "" then
+        local mode = vim.b[item.bufnr].avim_workflow_mode
+        if wf ~= "wiki" and (mode == "preset" or mode == "simple") then
+          cached_wf_summary = ("%s [%s]"):format(wf, mode)
+        else
+          cached_wf_summary = wf
+        end
+        return
+      end
+    end
   end
-  -- Never force-require avim.workspace when the user disabled it
-  cached_wf_summary = ap.summary(project.workspace_root())
+  cached_wf_summary = nil
 end
 
 local function refresh_summary()
@@ -312,26 +322,26 @@ function M.send_or_open(text, opts)
 
   local dock = package.loaded["avim.ui.agent_dock"]
   local dock_win = (type(dock) == "table" and type(dock.find_win) == "function") and dock.find_win() or nil
+  local has_text = type(text) == "string" and text ~= ""
+  local open_opts = {
+    smods = (dock_win and vim.api.nvim_win_is_valid(dock_win)) and {} or { vertical = true },
+    cwd = opts.cwd or target_root,
+    prompt = has_text and text or nil,
+    submit = opts.submit == true,
+  }
   local new_buf
   if dock_win and vim.api.nvim_win_is_valid(dock_win) then
     vim.api.nvim_set_current_win(dock_win)
     dock.prepare_win_for_agent(dock_win)
-    new_buf = ab.open(nil, { smods = {}, cwd = opts.cwd or target_root })
+    new_buf = ab.open(nil, open_opts)
   else
-    new_buf = ab.open(nil, { smods = { vertical = true }, cwd = opts.cwd or target_root })
+    new_buf = ab.open(nil, open_opts)
   end
   if not new_buf or not vim.api.nvim_buf_is_valid(new_buf) then
     return false, "failed"
   end
   M.mark_focused(new_buf)
-  if type(text) == "string" and text ~= "" then
-    vim.defer_fn(function()
-      if vim.api.nvim_buf_is_valid(new_buf) then
-        pcall(ab.send, text, { bufnr = new_buf, submit = opts.submit })
-      end
-    end, 250)
-  end
-  return true, "sent"
+  return true, has_text and "queued" or "sent"
 end
 
 ---Send the current file path to an Agent (opening a vertical split automatically if needed).
@@ -460,6 +470,10 @@ end
 function M.setup()
   refresh_summary()
   refresh_wf_summary()
+  local ok_roles, roles_mod = pcall(require, "avim.agent.roles")
+  if ok_roles and type(roles_mod) == "table" and type(roles_mod.sync_runtime) == "function" then
+    pcall(roles_mod.sync_runtime, { persist = false })
+  end
   if wired then
     return
   end
@@ -482,11 +496,12 @@ function M.setup()
     pattern = "AgentBufferOpen",
     callback = function()
       refresh_summary()
+      refresh_wf_summary()
       vim.schedule(function()
         pcall(vim.cmd.redrawstatus)
       end)
     end,
-    desc = "Refresh cached agent summary on open",
+    desc = "Refresh cached agent & workflow summary on open",
   })
 
   vim.api.nvim_create_autocmd("User", {
@@ -494,32 +509,24 @@ function M.setup()
     pattern = "AgentBufferExit",
     callback = function()
       refresh_summary()
+      refresh_wf_summary()
       vim.schedule(function()
         pcall(vim.cmd.redrawstatus)
       end)
     end,
-    desc = "Refresh cached agent summary on exit",
+    desc = "Refresh cached agent & workflow summary on exit",
   })
 
   vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
     group = group,
     callback = function(ev)
       if M.is_agent_buf(ev.buf) then
-        vim.schedule(refresh_summary)
+        vim.schedule(function()
+          refresh_summary()
+          refresh_wf_summary()
+        end)
       end
     end,
-  })
-
-  vim.api.nvim_create_autocmd("User", {
-    group = group,
-    pattern = "AgentPowersStageChange",
-    callback = function()
-      refresh_wf_summary()
-      vim.schedule(function()
-        pcall(vim.cmd.redrawstatus)
-      end)
-    end,
-    desc = "Refresh cached workflow badge on stage change",
   })
 
   vim.api.nvim_create_autocmd("DirChanged", {

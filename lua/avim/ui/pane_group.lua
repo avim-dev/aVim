@@ -1,0 +1,663 @@
+-- Lightweight Pane Group primitive for aVim Workflow Workspaces.
+-- Treats a logical cluster of related buffers (e.g. Multi-Agent team or SDD live docs
+-- `spec.md` / `AGENTS.md` / `README.md`) as ONE native Neovim window externally (so `<C-h/j/k/l>`,
+-- resize, maximize, and close stay 100% native) with a clickable Winbar pill strip internally
+-- and an optional split-expand toggle (`z` / `<leader>gz`).
+
+local agent = require("avim.agent")
+local board = require("avim.ui.board")
+local platform = require("avim.core.platform")
+
+local M = {}
+
+local next_id = 0
+local groups_by_id = {}  -- id -> PaneGroup
+local win_to_group = {}  -- winid -> group_id
+local global_wired = false
+
+local function esc(str)
+  return (tostring(str or ""):gsub("%%", "%%%%"))
+end
+
+local function is_valid_win(win)
+  return type(win) == "number" and vim.api.nvim_win_is_valid(win)
+end
+
+local function is_valid_buf(buf)
+  return type(buf) == "number" and vim.api.nvim_buf_is_valid(buf)
+end
+
+local function stop_watcher(grp)
+  if grp and grp.watcher then
+    pcall(function()
+      grp.watcher:stop()
+      grp.watcher:close()
+    end)
+    grp.watcher = nil
+  end
+  if grp and grp.debounce_timer then
+    pcall(function()
+      grp.debounce_timer:stop()
+      grp.debounce_timer:close()
+    end)
+    grp.debounce_timer = nil
+  end
+end
+
+local function cleanup_group(group_id)
+  local grp = groups_by_id[group_id]
+  if not grp then
+    return
+  end
+  stop_watcher(grp)
+  if grp.augroup then
+    pcall(vim.api.nvim_del_augroup_by_id, grp.augroup)
+    grp.augroup = nil
+  end
+  if grp.win then
+    win_to_group[grp.win] = nil
+  end
+  for _, w in ipairs(grp.extra_wins or {}) do
+    win_to_group[w] = nil
+  end
+  groups_by_id[group_id] = nil
+end
+
+local function prune_invalid_groups()
+  for id, grp in pairs(groups_by_id) do
+    if not is_valid_win(grp.win) then
+      cleanup_group(id)
+    end
+  end
+end
+
+---Find the PaneGroup owning `win` (defaults to current window).
+---@param win? integer
+---@return table|nil
+function M.for_win(win)
+  win = win or vim.api.nvim_get_current_win()
+  local gid = win_to_group[win]
+  if not gid then
+    return nil
+  end
+  local grp = groups_by_id[gid]
+  if not grp or not is_valid_win(grp.win) then
+    cleanup_group(gid)
+    return nil
+  end
+  return grp
+end
+
+local function make_waiting_buf(rel_path)
+  local buf = board.create_scratch("avim-docs-waiting")
+  local ns = vim.api.nvim_create_namespace("avim_pg_wait_" .. buf)
+  local lines = {
+    "",
+    "",
+    ("   Waiting for %s …"):format(rel_path),
+    "",
+    "   This pane updates live as soon as the Agent writes the file.",
+    "   Switch tabs with [g / ]g or click the header · z to split-expand.",
+  }
+  local spans = {
+    [3] = { { hl = "AVimTitle", start_col = 3, end_col = #lines[3] } },
+    [5] = { { hl = "AVimMuted", start_col = 3, end_col = #lines[5] } },
+    [6] = { { hl = "AVimMuted", start_col = 3, end_col = #lines[6] } },
+  }
+  board.render(buf, ns, lines, spans)
+  return buf
+end
+
+local function ensure_file_member_buf(member)
+  if member.path and vim.fn.filereadable(member.path) == 1 then
+    if is_valid_buf(member.buf) and vim.bo[member.buf].buftype == "" then
+      member.status = "ready"
+      return member.buf
+    end
+    local buf = vim.fn.bufadd(member.path)
+    pcall(vim.fn.bufload, buf)
+    vim.bo[buf].buflisted = true
+    member.buf = buf
+    member.status = "ready"
+    return buf
+  end
+  member.status = "waiting"
+  if not is_valid_buf(member.buf) or vim.bo[member.buf].buftype == "" then
+    member.buf = make_waiting_buf(member.label)
+  end
+  return member.buf
+end
+
+local function bind_member_keys(grp, buf)
+  if not is_valid_buf(buf) then
+    return
+  end
+  local bopts = { buffer = buf, silent = true, nowait = true }
+  local gid = grp.id
+  vim.keymap.set("n", "]g", function() M.step(gid, 1) end, vim.tbl_extend("force", bopts, { desc = "Next pane in group" }))
+  vim.keymap.set("n", "[g", function() M.step(gid, -1) end, vim.tbl_extend("force", bopts, { desc = "Prev pane in group" }))
+  vim.keymap.set({ "n", "t" }, "<M-]>", function()
+    if vim.api.nvim_get_mode().mode == "t" then
+      pcall(vim.cmd, "stopinsert")
+    end
+    M.step(gid, 1)
+  end, vim.tbl_extend("force", bopts, { desc = "Next pane in group" }))
+  vim.keymap.set({ "n", "t" }, "<M-[>", function()
+    if vim.api.nvim_get_mode().mode == "t" then
+      pcall(vim.cmd, "stopinsert")
+    end
+    M.step(gid, -1)
+  end, vim.tbl_extend("force", bopts, { desc = "Prev pane in group" }))
+  vim.keymap.set("n", "<leader>gz", function() M.toggle_expand(gid) end, vim.tbl_extend("force", bopts, { desc = "Expand / collapse pane group" }))
+
+  if grp.kind == "docs" then
+    for i = 1, math.min(9, #grp.members) do
+      vim.keymap.set("n", tostring(i), function() M.select(gid, i) end, vim.tbl_extend("force", bopts, { desc = "Select group doc #" .. i }))
+    end
+    vim.keymap.set("n", "z", function() M.toggle_expand(gid) end, vim.tbl_extend("force", bopts, { desc = "Expand / collapse docs group" }))
+  end
+end
+
+local function refresh_winbar()
+  pcall(vim.cmd, "redrawstatus")
+end
+
+---Select member `idx` inside PaneGroup `group_id`.
+---@param group_id integer
+---@param idx integer
+---@return boolean
+function M.select(group_id, idx)
+  local grp = groups_by_id[group_id]
+  if not grp or not is_valid_win(grp.win) or #grp.members == 0 then
+    return false
+  end
+  idx = ((idx - 1) % #grp.members) + 1
+  local member = grp.members[idx]
+  if not member then
+    return false
+  end
+  grp.active = idx
+  member.updated = false
+
+  local buf
+  if grp.kind == "docs" then
+    buf = ensure_file_member_buf(member)
+  else
+    buf = member.buf
+  end
+  if not is_valid_buf(buf) then
+    return false
+  end
+
+  vim.api.nvim_win_set_buf(grp.win, buf)
+  bind_member_keys(grp, buf)
+  if grp.kind == "agent" then
+    vim.wo[grp.win].number = false
+    vim.wo[grp.win].relativenumber = false
+    vim.wo[grp.win].signcolumn = "no"
+    vim.wo[grp.win].cursorline = false
+    vim.wo[grp.win].wrap = false
+    agent.mark_focused(buf)
+  else
+    local is_wait = vim.bo[buf].filetype == "avim-docs-waiting"
+    vim.wo[grp.win].number = not is_wait
+    vim.wo[grp.win].relativenumber = false
+    vim.wo[grp.win].signcolumn = is_wait and "no" or "yes"
+    vim.wo[grp.win].wrap = true
+  end
+
+  refresh_winbar()
+  return true
+end
+
+---Cycle to next/previous member inside PaneGroup `group_id`.
+---@param group_id integer
+---@param delta integer
+---@return boolean
+function M.step(group_id, delta)
+  local grp = groups_by_id[group_id]
+  if not grp or #grp.members <= 1 then
+    return false
+  end
+  return M.select(group_id, grp.active + (delta or 1))
+end
+
+---Toggle between single tabbed Pane Group window and stacked/split member windows.
+---@param group_id integer
+---@return boolean expanded
+function M.toggle_expand(group_id)
+  local grp = groups_by_id[group_id]
+  if not grp or not is_valid_win(grp.win) then
+    return false
+  end
+
+  if grp.expanded then
+    for _, w in ipairs(grp.extra_wins or {}) do
+      win_to_group[w] = nil
+      if is_valid_win(w) and #vim.api.nvim_tabpage_list_wins(0) > 1 then
+        pcall(vim.api.nvim_win_close, w, false)
+      end
+    end
+    grp.extra_wins = {}
+    grp.expanded = false
+    if is_valid_win(grp.win) then
+      vim.api.nvim_set_current_win(grp.win)
+    end
+    refresh_winbar()
+    return false
+  end
+
+  -- Collect other valid members (skip missing docs when real docs exist)
+  local extras = {}
+  for i, m in ipairs(grp.members) do
+    if i ~= grp.active then
+      if grp.kind == "docs" then
+        if m.path and vim.fn.filereadable(m.path) == 1 then
+          extras[#extras + 1] = m
+        end
+      elseif is_valid_buf(m.buf) then
+        extras[#extras + 1] = m
+      end
+    end
+    if #extras >= 2 then
+      break
+    end
+  end
+  if #extras == 0 then
+    vim.notify("aVim: no other active pane in this group to expand", vim.log.levels.INFO)
+    return false
+  end
+
+  local prev_win = vim.api.nvim_get_current_win()
+  local anchor = grp.win
+  grp.extra_wins = {}
+  for _, m in ipairs(extras) do
+    local b = grp.kind == "docs" and ensure_file_member_buf(m) or m.buf
+    if is_valid_buf(b) and is_valid_win(anchor) then
+      vim.api.nvim_set_current_win(anchor)
+      vim.cmd("belowright split")
+      local nw = vim.api.nvim_get_current_win()
+      vim.api.nvim_win_set_buf(nw, b)
+      bind_member_keys(grp, b)
+      win_to_group[nw] = grp.id
+      grp.extra_wins[#grp.extra_wins + 1] = nw
+      anchor = nw
+    end
+  end
+  grp.expanded = #grp.extra_wins > 0
+  if is_valid_win(prev_win) then
+    vim.api.nvim_set_current_win(prev_win)
+  end
+  refresh_winbar()
+  return grp.expanded
+end
+
+---Render the clickable Winbar pill strip for a Pane Group window (consumed by `avim.ui.winbar`).
+---@param win integer
+---@return string|nil
+function M.render_winbar(win)
+  local grp = M.for_win(win)
+  if not grp then
+    return nil
+  end
+  local focused = (win == vim.api.nvim_get_current_win())
+  local base_hl = focused and "AVimWinbar" or "AVimWinbarNC"
+  local parts = { "%#" .. base_hl .. "# " }
+  local cur_buf = is_valid_win(win) and vim.api.nvim_win_get_buf(win) or nil
+
+  for i, m in ipairs(grp.members) do
+    local is_active = (win == grp.win and i == grp.active) or (win ~= grp.win and cur_buf and m.buf == cur_buf)
+    local dot
+    if grp.kind == "agent" then
+      local st = is_valid_buf(m.buf) and agent.status(m.buf) or nil
+      if st and st.status == "exited" then
+        dot = "✓"
+      else
+        dot = is_active and "●" or "○"
+      end
+    else
+      if m.status == "waiting" then
+        dot = "·"
+      elseif m.updated then
+        dot = "✦"
+      else
+        dot = is_active and "●" or "○"
+      end
+    end
+
+    local pill_hl = is_active and (focused and "AVimStatusProjBar" or "AVimWinbar") or base_hl
+    -- Encode (group_id * 100 + idx) into click minwid so mouse clicks jump straight to that member
+    local click_id = grp.id * 100 + i
+    parts[#parts + 1] = ("%%%d@v:lua._avim_pane_group_click@%%#%s# %s %s %%X%%#%s#"):format(
+      click_id,
+      pill_hl,
+      dot,
+      esc(m.label),
+      base_hl
+    )
+    if i < #grp.members then
+      parts[#parts + 1] = " "
+    end
+  end
+
+  local hint = ""
+  if focused and #grp.members > 1 then
+    hint = grp.expanded and " [g/]g · z collapse " or " [g/]g · z split "
+  elseif focused and grp.title then
+    hint = " " .. esc(grp.title) .. " "
+  end
+  parts[#parts + 1] = "%=" .. "%#" .. base_hl .. "#" .. hint
+  return table.concat(parts)
+end
+
+local function ensure_global_click_handler()
+  if global_wired then
+    return
+  end
+  global_wired = true
+  _G._avim_pane_group_click = function(minwid)
+    local gid = math.floor((tonumber(minwid) or 0) / 100)
+    local idx = (tonumber(minwid) or 0) % 100
+    local grp = groups_by_id[gid]
+    if grp and is_valid_win(grp.win) and idx >= 1 then
+      vim.api.nvim_set_current_win(grp.win)
+      M.select(gid, idx)
+    end
+  end
+end
+
+local function sync_docs_group(grp)
+  if not grp or not is_valid_win(grp.win) then
+    return
+  end
+  local switched = false
+  local active_member = grp.members[grp.active]
+  local active_was_waiting = active_member and active_member.status == "waiting"
+
+  for i, m in ipairs(grp.members) do
+    local readable = m.path and vim.fn.filereadable(m.path) == 1
+    if readable then
+      local was_waiting = (m.status == "waiting")
+      local buf = ensure_file_member_buf(m)
+      if was_waiting then
+        if active_was_waiting and not switched then
+          grp.active = i
+          vim.api.nvim_win_set_buf(grp.win, buf)
+          bind_member_keys(grp, buf)
+          vim.wo[grp.win].number = true
+          vim.wo[grp.win].relativenumber = false
+          vim.wo[grp.win].signcolumn = "yes"
+          vim.wo[grp.win].wrap = true
+          switched = true
+        elseif i ~= grp.active then
+          m.updated = true
+        end
+      elseif is_valid_buf(buf) then
+        pcall(vim.api.nvim_buf_call, buf, function()
+          vim.cmd("silent! checktime")
+        end)
+        if i ~= grp.active then
+          m.updated = true
+        end
+      end
+    end
+  end
+  refresh_winbar()
+end
+
+---Open a Live Docs Preview Pane Group (`spec.md` / `AGENTS.md` / `README.md`) inside `win`.
+---Never writes blank junk files to disk; uses `uv.fs_event` to load & auto-refresh files the moment they appear.
+---@param win integer
+---@param root string
+---@param rel_paths? string[]
+---@return table group
+function M.open_docs_group(win, root, rel_paths)
+  ensure_global_click_handler()
+  prune_invalid_groups()
+
+  root = platform.normalize(root)
+  if type(rel_paths) ~= "table" or #rel_paths == 0 then
+    local has_git = vim.fn.isdirectory(root .. "/.git") == 1 or vim.fn.filereadable(root .. "/.git") == 1
+    rel_paths = has_git and { "spec.md", "AGENTS.md", "README.md" } or { "spec.md", "AGENTS.md" }
+  end
+
+  next_id = next_id + 1
+  local gid = next_id
+  local members = {}
+  local first_ready = 1
+  local found_ready = false
+  for i, rel in ipairs(rel_paths) do
+    local abs = platform.normalize(root .. "/" .. rel)
+    local exists = vim.fn.filereadable(abs) == 1
+    if exists and not found_ready then
+      first_ready = i
+      found_ready = true
+    end
+    members[#members + 1] = {
+      id = rel,
+      label = rel,
+      path = abs,
+      kind = "file",
+      status = exists and "ready" or "waiting",
+      updated = false,
+      buf = nil,
+    }
+  end
+
+  local grp = {
+    id = gid,
+    kind = "docs",
+    title = "Live Docs",
+    root = root,
+    win = win,
+    members = members,
+    active = first_ready,
+    expanded = false,
+    extra_wins = {},
+    augroup = vim.api.nvim_create_augroup("avim_pane_group_" .. gid, { clear = true }),
+  }
+  groups_by_id[gid] = grp
+  win_to_group[win] = gid
+
+  M.select(gid, first_ready)
+
+  -- Watch `root` so newly written spec.md / AGENTS.md / README.md load automatically without polling
+  local uv = vim.uv or vim.loop
+  if uv and type(uv.new_fs_event) == "function" and vim.fn.isdirectory(root) == 1 then
+    local wanted = {}
+    for _, rel in ipairs(rel_paths) do
+      wanted[rel:lower()] = true
+    end
+    local watcher = uv.new_fs_event()
+    local timer = uv.new_timer()
+    grp.watcher = watcher
+    grp.debounce_timer = timer
+    pcall(function()
+      watcher:start(root, {}, function(err, fname)
+        if err or not fname or not wanted[tostring(fname):lower()] then
+          return
+        end
+        timer:stop()
+        timer:start(120, 0, vim.schedule_wrap(function()
+          sync_docs_group(grp)
+        end))
+      end)
+    end)
+  end
+
+  vim.api.nvim_create_autocmd("FocusGained", {
+    group = grp.augroup,
+    callback = function()
+      sync_docs_group(grp)
+    end,
+  })
+  vim.api.nvim_create_autocmd("WinClosed", {
+    group = grp.augroup,
+    callback = function(ev)
+      if tonumber(ev.match) == grp.win then
+        cleanup_group(gid)
+      end
+    end,
+  })
+
+  return grp
+end
+
+---Attach an Agent Pane Group to `win` starting with `primary_buf`.
+---Automatically adds spawned helper Agents in the same `root` to the group Winbar strip.
+---@param win integer
+---@param primary_buf integer
+---@param opts? { root?: string, label?: string, title?: string }
+---@return table group
+function M.attach_agent_group(win, primary_buf, opts)
+  opts = opts or {}
+  ensure_global_click_handler()
+  prune_invalid_groups()
+
+  local root = platform.normalize(opts.root or vim.fn.getcwd())
+  local root_key = platform.path_key(root)
+  local st = agent.status(primary_buf)
+  local primary_label = opts.label or ((st and st.profile) and ("Main · " .. st.profile) or "Agent")
+
+  -- Idempotent update when re-attaching to a window that already owns an Agent Pane Group
+  local existing = M.for_win(win)
+  if existing and existing.kind == "agent" then
+    if opts.title then
+      existing.title = opts.title
+    end
+    existing.root = root
+    local found_idx = nil
+    for i, m in ipairs(existing.members) do
+      if m.buf == primary_buf then
+        found_idx = i
+        if opts.label then
+          m.label = primary_label
+        end
+        break
+      end
+    end
+    if not found_idx then
+      existing.members[#existing.members + 1] = {
+        id = "buf:" .. tostring(primary_buf),
+        label = primary_label,
+        buf = primary_buf,
+        kind = "agent",
+        status = "running",
+      }
+      found_idx = #existing.members
+    end
+    existing.active = found_idx
+    bind_member_keys(existing, primary_buf)
+    refresh_winbar()
+    return existing
+  end
+
+  next_id = next_id + 1
+  local gid = next_id
+  local grp = {
+    id = gid,
+    kind = "agent",
+    title = opts.title or "Agents",
+    root = root,
+    win = win,
+    members = {
+      {
+        id = "buf:" .. tostring(primary_buf),
+        label = primary_label,
+        buf = primary_buf,
+        kind = "agent",
+        status = "running",
+      },
+    },
+    active = 1,
+    expanded = false,
+    extra_wins = {},
+    augroup = vim.api.nvim_create_augroup("avim_pane_group_" .. gid, { clear = true }),
+  }
+  groups_by_id[gid] = grp
+  win_to_group[win] = gid
+
+  bind_member_keys(grp, primary_buf)
+  refresh_winbar()
+
+  local function has_buf(bufnr)
+    for _, m in ipairs(grp.members) do
+      if m.buf == bufnr then
+        return true
+      end
+    end
+    return false
+  end
+
+  local function add_helper_buf(bufnr, profile)
+    if not is_valid_buf(bufnr) or has_buf(bufnr) then
+      return
+    end
+    local meta = agent.status(bufnr)
+    local cwd = meta and meta.cwd or nil
+    if cwd and platform.path_key(cwd) ~= root_key and not platform.is_subpath(cwd, root) then
+      return
+    end
+    local role_tag = vim.b[bufnr].avim_agent_role
+    local prof = profile or (meta and meta.profile) or "agent"
+    local lbl = (type(role_tag) == "string" and role_tag ~= "")
+        and (role_tag:gsub("^%l", string.upper) .. " · " .. prof)
+      or ("Helper · " .. prof)
+    grp.members[#grp.members + 1] = {
+      id = "buf:" .. tostring(bufnr),
+      label = lbl,
+      buf = bufnr,
+      kind = "agent",
+      status = "running",
+    }
+    bind_member_keys(grp, bufnr)
+    refresh_winbar()
+  end
+
+  vim.api.nvim_create_autocmd("User", {
+    group = grp.augroup,
+    pattern = { "AgentBufferOpen", "AgentBufferExit", "AgentBufferClosed" },
+    callback = function(ev)
+      local data = ev.data or {}
+      if ev.match == "AgentBufferOpen" and type(data.bufnr) == "number" then
+        vim.schedule(function()
+          if groups_by_id[gid] then
+            add_helper_buf(data.bufnr, data.profile)
+          end
+        end)
+      elseif ev.match == "AgentBufferClosed" and type(data.bufnr) == "number" then
+        for i = #grp.members, 1, -1 do
+          if grp.members[i].buf == data.bufnr then
+            table.remove(grp.members, i)
+            if grp.active > #grp.members then
+              grp.active = math.max(1, #grp.members)
+            end
+          end
+        end
+        refresh_winbar()
+      else
+        refresh_winbar()
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("WinClosed", {
+    group = grp.augroup,
+    callback = function(ev)
+      if tonumber(ev.match) == grp.win then
+        cleanup_group(gid)
+      end
+    end,
+  })
+
+  return grp
+end
+
+---Reset all active Pane Groups cleanly (used in tests).
+function M._reset_for_test()
+  for id in pairs(groups_by_id) do
+    cleanup_group(id)
+  end
+end
+
+return M

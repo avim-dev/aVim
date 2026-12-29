@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           nvim --version
-          for suite in smoke review_and_config workflow test_and_debug ui_and_git customize theme_and_menu; do
+          for suite in smoke review_and_config workflow test_and_debug ui_and_git customize theme_and_menu roles_and_workflow; do
             echo "=== Running aVim/tests/${suite}.lua ==="
             nvim --headless -u NONE -l "aVim/tests/${suite}.lua"
           done

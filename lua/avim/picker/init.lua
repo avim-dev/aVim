@@ -374,6 +374,14 @@ function M.setup()
   actions.map("n", "<leader>sh", "<cmd>AVimHelpTags<cr>", { group = "Editor & System", module = "picker", desc = "Help pages", label = "Search Neovim help (:AVimHelpTags)", cmd = "AVimHelpTags" })
   actions.map("n", "<leader>sk", "<cmd>AVimKeymaps<cr>", { group = "Editor & System", module = "picker", desc = "Keymaps", label = "Search active keymaps (:AVimKeymaps)", cmd = "AVimKeymaps" })
   actions.map("n", "<leader>sd", "<cmd>AVimDiagnostics<cr>", { group = "Diagnostics", module = "picker", desc = "Diagnostics", label = "Search diagnostics (:AVimDiagnostics)", cmd = "AVimDiagnostics" })
+
+  -- Keep secondary picker Ex commands searchable in aVim Menu without cluttering <leader>f / <leader>s
+  actions.register_many({
+    { group = "Editor & System", module = "picker", key = ":AVimConfigFiles", label = "Find files in aVim config (:AVimConfigFiles)", cmd = "AVimConfigFiles" },
+    { group = "Editor & System", module = "picker", key = ":AVimCommandHistory", label = "Search Ex command history (:AVimCommandHistory)", cmd = "AVimCommandHistory" },
+    { group = "Editor & System", module = "picker", key = ":AVimCommands", label = "Search user Ex commands (:AVimCommands)", cmd = "AVimCommands" },
+    { group = "Settings", module = "picker", key = ":AVimHighlights", label = "Search highlight groups (:AVimHighlights)", cmd = "AVimHighlights" },
+  })
 end
 
 return M

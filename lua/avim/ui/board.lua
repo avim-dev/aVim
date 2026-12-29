@@ -97,7 +97,7 @@ function M.open_centered_float(buf, opts)
     row = row,
     col = col,
     style = "minimal",
-    border = "rounded",
+    border = "single",
     title = opts.title,
     title_pos = opts.title and "center" or nil,
   })

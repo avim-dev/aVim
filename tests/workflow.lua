@@ -33,26 +33,21 @@ local ok_test, test_err = pcall(function()
 
   -- 1. agent-powers.nvim loaded alongside agent-buffer.nvim
   local ap_ok, ap = pcall(require, "agent-powers")
-  assert_true(ap_ok and type(ap.start) == "function", "agent-powers.nvim loaded")
+  assert_true(ap_ok and type(ap.launch) == "function", "agent-powers.nvim loaded")
+  assert_eq(#ap.workflows(), 3, "agent-powers exposes built-in sdd, audit, wiki workflows")
 
   -- Switch to isolated project
   local ws = require("avim.workspace")
   assert_true(ws.switch(tmp_proj), "switched to temp project")
 
-  -- 2. Starting a workflow updates statusline badge & Dashboard header
-  ap.start("Build workflow integration", { root = tmp_proj, no_launch = true })
-  local stl = require("avim.ui.statusline").render()
-  assert_true(stl:find("WF:spec [running]", 1, true) ~= nil, "statusline displays active workflow badge")
-
-  local dbuf = require("avim.ui.dashboard").open()
-  local dtext = table.concat(vim.api.nvim_buf_get_lines(dbuf, 0, -1, false), "\n")
-  assert_true(dtext:find("Workflow: spec [running]", 1, true) ~= nil, "Dashboard header displays active workflow")
-
-  -- 3. Workspace context links project root, workflow, and project-scoped running agents
+  -- 2. Active native-Skill workflow buffer updates statusline badge, Dashboard header & workspace.context
   local ab = require("agent-buffer")
   local orig_list = ab.list
   local b_in = vim.api.nvim_create_buf(false, true)
   local b_out = vim.api.nvim_create_buf(false, true)
+  vim.b[b_in].avim_workflow = "sdd"
+  vim.b[b_in].avim_workflow_mode = "preset"
+  vim.b[b_in].avim_agent_role = "main"
   ab.list = function()
     return {
       { bufnr = b_in, profile = "claude", status = "running", cwd = tmp_proj, started_at = 100 },
@@ -60,22 +55,26 @@ local ok_test, test_err = pcall(function()
     }
   end
 
+  require("avim.agent").refresh_workflow_summary()
+  local stl = require("avim.ui.statusline").render()
+  assert_true(stl:find("WF:sdd [preset]", 1, true) ~= nil, "statusline displays active native-Skill workflow badge")
+
+  local dbuf = require("avim.ui.dashboard").open()
+  local dtext = table.concat(vim.api.nvim_buf_get_lines(dbuf, 0, -1, false), "\n")
+  assert_true(dtext:find("Workflow", 1, true) ~= nil, "Dashboard renders Workflow mode launcher")
+
   local ctx = ws.context(tmp_proj)
-  assert_true(ctx.workflow ~= nil and ctx.workflow.stage == "spec", "workspace.context links active workflow")
+  assert_true(ctx.workflow ~= nil and ctx.workflow.workflow == "sdd" and ctx.workflow.bufnr == b_in, "workspace.context links active native-Skill workflow session")
   assert_eq(#ctx.agents, 1, "workspace.context filters running agents to current project")
   assert_eq(ctx.agents[1].bufnr, b_in, "workspace.context returns project agent")
-  ab.list = orig_list
 
-  -- 4. Gate rejects running stage & untouched template; real evidence opens gate; approving updates statusline badge
-  assert_eq(ap.approve({ root = tmp_proj }), nil, "approve blocked while stage is still running")
-  assert_eq(ap.mark_ready({ root = tmp_proj }), false, "mark_ready blocked when spec.md is still untouched template")
-  vim.fn.writefile({ "# Spec", "## Requirements", "- [ ] Integrate agent-powers workflow badge" }, tmp_proj .. "/spec.md")
-  assert_eq(ap.mark_ready({ root = tmp_proj }), true, "mark_ready opens approval gate once spec has real content")
-  local stl_gate = require("avim.ui.statusline").render()
-  assert_true(stl_gate:find("WF:spec [gate]", 1, true) ~= nil, "statusline shows gate badge")
-  assert_true(ap.approve({ root = tmp_proj }) ~= nil, "approve succeeds once awaiting_approval with evidence")
-  local stl2 = require("avim.ui.statusline").render()
-  assert_true(stl2:find("WF:implement [pending]", 1, true) ~= nil, "statusline updated after stage approval")
+  -- Dashboard Continue jumps directly to active workflow session buffer
+  require("avim.ui.dashboard_actions").action_continue()
+  assert_eq(vim.api.nvim_get_current_buf(), b_in, "Dashboard Continue focuses active workflow Agent buffer")
+  ab.list = orig_list
+  pcall(vim.api.nvim_buf_delete, b_in, { force = true })
+  pcall(vim.api.nvim_buf_delete, b_out, { force = true })
+  require("avim.agent").refresh_workflow_summary()
 
   -- 5. :checkhealth avim succeeds with agent-powers loaded
   local h_ok, h_err = pcall(require("avim.health").check)
@@ -84,7 +83,7 @@ local ok_test, test_err = pcall(function()
   -- 6. Tri-state workspace switching (File-only <-> Split <-> Agent-only) + Multi-Agent coordination
   local av_agent = require("avim.agent")
   local km = require("avim.core.keymaps")
-  for _, lhs in ipairs({ "<leader>aa", "<M-a>", "<leader>az", "<leader>aj", "]a", "[a", "<leader>aS", "<leader>am" }) do
+  for _, lhs in ipairs({ "<leader>aa", "<M-a>", "<leader>A", "<leader>W", "]a", "[a", "<leader>amf", "<leader>amm" }) do
     assert_eq(km.has_keymap("n", lhs), true, "workspace/multi-agent keymap registered: " .. lhs)
   end
 
@@ -172,6 +171,69 @@ local ok_test, test_err = pcall(function()
   ab.list = orig_list2
   ab.status = orig_status2
   pcall(vim.cmd, "tabclose!")
+
+  -- 7. Default MAIN prefers agy when runnable, syncs agent-buffer default_profile & Agent Dock order, and supports dedicated wiki role
+  local roles_mod = require("avim.agent.roles")
+  local agent_dock = require("avim.ui.agent_dock")
+  local workflow_dock = require("avim.ui.workflow_dock")
+  local orig_runnable = av_agent.runnable_profiles
+  local orig_ab_runnable = ab.runnable_profiles
+  local orig_ab_set_def = ab.set_default_profile
+  local synced_default = nil
+  av_agent.runnable_profiles = function()
+    return { "agy", "claude", "codex" }, nil
+  end
+  ab.runnable_profiles = function()
+    return { "agy", "claude", "codex" }, synced_default
+  end
+  ab.set_default_profile = function(name)
+    synced_default = name
+    return true
+  end
+
+  roles_mod._reset_for_test()
+  local snap_def = roles_mod.sync_runtime({ persist = false })
+  assert_eq(snap_def.main, "agy", "default MAIN auto-resolves to agy when runnable")
+  assert_eq(synced_default, "agy", "sync_runtime syncs agent-buffer default_profile to MAIN (agy)")
+
+  roles_mod.apply_preset_change("role", "wiki", "claude")
+  local snap_wiki = roles_mod.snapshot()
+  assert_eq(snap_wiki.roles.main, "agy", "setting wiki role preserves main=agy")
+  assert_eq(snap_wiki.roles.wiki, "claude", "wiki role persisted independently")
+
+  local wf_entries = workflow_dock.entries()
+  assert_eq(#wf_entries, 3, "workflow_dock lists SDD, Audit, and Wiki")
+  assert_eq(wf_entries[1].id, "sdd", "workflow_dock item 1 is SDD")
+  assert_eq(wf_entries[1].cli, "agy", "workflow_dock SDD shows main=agy")
+  assert_eq(wf_entries[3].id, "wiki", "workflow_dock item 3 is Wiki")
+  assert_eq(wf_entries[3].mode, "simple", "workflow_dock Wiki shows simple mode")
+  assert_eq(wf_entries[3].cli, "claude", "workflow_dock Wiki reflects dedicated wiki agent")
+
+  vim.cmd("tabnew")
+  local orig_cols, orig_lines = vim.o.columns, vim.o.lines
+  vim.o.columns = 150
+  vim.o.lines = 40
+  local modes_mod = require("avim.ui.modes")
+  local dash_mod = require("avim.ui.dashboard")
+  dash_mod.open()
+  assert_eq(workflow_dock.find_win(), nil, "Minimalist Dashboard stays single-buffer without startup sidebars")
+  local wd_win, wd_buf = workflow_dock.open({ side = "left", focus = false })
+  assert_true(wd_win ~= nil and vim.api.nvim_win_is_valid(wd_win), "workflow_dock opens cleanly on left")
+  local ad_win = agent_dock.open({ side = "left", focus = false, show_discover = true })
+  assert_true(ad_win ~= nil and vim.api.nvim_win_is_valid(ad_win), "agent_dock opens cleanly on left")
+  local wd_text = table.concat(vim.api.nvim_buf_get_lines(wd_buf, 0, -1, false), "\n")
+  assert_true(wd_text:find("SDD", 1, true) ~= nil and wd_text:find("Audit", 1, true) ~= nil and wd_text:find("Wiki", 1, true) ~= nil, "workflow_dock renders SDD, Audit, and Wiki")
+  modes_mod.exit_layout()
+  assert_eq(workflow_dock.find_win(), nil, "exit_layout closes workflow_dock cleanly")
+  assert_eq(agent_dock.find_win(), nil, "exit_layout closes agent_dock cleanly")
+  vim.o.columns = orig_cols
+  vim.o.lines = orig_lines
+  pcall(vim.cmd, "tabclose!")
+
+  av_agent.runnable_profiles = orig_runnable
+  ab.runnable_profiles = orig_ab_runnable
+  ab.set_default_profile = orig_ab_set_def
+  roles_mod._reset_for_test()
 end)
 
 vim.fn.delete(tmp_state, "rf")

@@ -317,18 +317,14 @@ local ok_test, test_err = pcall(function()
   assert_eq(avim.is_enabled("statusline"), true, "statusline still initializes on malformed config.lua")
   assert_eq(vim.g.avim_malformed_init_ran, true, "lua/user/init.lua still runs after malformed config.lua")
 
-  -- 11. Declarative workflows in lua/user/config.lua arrive in agent-powers AND are validated by verify-user.lua
+  -- 11. Declarative agent_powers options in lua/user/config.lua arrive in agent-powers AND are validated by verify-user.lua
   vim.fn.writefile({ 'vim.g.avim_custom_ok = "yes"' }, tmp_user .. "/init.lua")
   vim.fn.writefile({
     "return {",
-    "  workflows = {",
-    "    frontend_refactor = {",
-    '      description = "Frontend refactor",',
-    "      stages = {",
-    '        { name = "inspect", role = "planner", artifact = "inspect.md" },',
-    '        { name = "refactor", role = "coder", artifact = "inspect.md" },',
-    "      },",
-    "    },",
+    "  agent_powers = {",
+    '    default_workflow = "audit",',
+    '    mode = "simple",',
+    '    profile = "audit_focused",',
     "  },",
     "}",
   }, tmp_user .. "/config.lua")
@@ -338,27 +334,27 @@ local ok_test, test_err = pcall(function()
   local ap_spec = require("avim.plugins.agent-powers")
   ap_spec.config(ap_spec, ap_spec.opts or {})
   local ap_cfg = require("agent-powers.config")
-  local got_wf = ap_cfg.get_workflow("frontend_refactor")
-  assert_true(got_wf ~= nil and #got_wf.stages == 2, "lua/user/config.lua workflows delivered to agent-powers")
+  assert_eq(ap_cfg.options.default_workflow, "audit", "lua/user/config.lua agent_powers.default_workflow delivered")
+  assert_eq(ap_cfg.options.mode, "simple", "lua/user/config.lua agent_powers.mode delivered")
 
   local wf_ok_res = vim.system(
     { vim.v.progpath, "--headless", "-u", "NONE", "-l", avim_root .. "/scripts/verify-user.lua" },
     { text = true, env = { AVIM_VERIFY_ROOT = avim_root, AVIM_VERIFY_USER_DIR = tmp_user } }
   ):wait()
-  assert_eq(wf_ok_res.code, 0, "verify-user.lua accepts valid custom workflow: " .. tostring(wf_ok_res.stderr))
+  assert_eq(wf_ok_res.code, 0, "verify-user.lua accepts valid agent_powers options: " .. tostring(wf_ok_res.stderr))
 
-  -- Malformed custom workflow (empty stages) MUST be caught by verify-user.lua
+  -- Invalid default_workflow MUST be caught by verify-user.lua
   vim.fn.writefile({
     "return {",
-    "  workflows = { broken_flow = { stages = {} } },",
+    '  agent_powers = { default_workflow = "broken_flow" },',
     "}",
   }, tmp_user .. "/config.lua")
   local wf_bad_res = vim.system(
     { vim.v.progpath, "--headless", "-u", "NONE", "-l", avim_root .. "/scripts/verify-user.lua" },
     { text = true, env = { AVIM_VERIFY_ROOT = avim_root, AVIM_VERIFY_USER_DIR = tmp_user } }
   ):wait()
-  assert_true(wf_bad_res.code ~= 0, "verify-user.lua rejects malformed custom workflow")
-  assert_true((wf_bad_res.stderr or ""):find("broken_flow", 1, true) ~= nil, "verify-user.lua reports broken workflow name")
+  assert_true(wf_bad_res.code ~= 0, "verify-user.lua rejects unknown default_workflow")
+  assert_true((wf_bad_res.stderr or ""):find("broken_flow", 1, true) ~= nil, "verify-user.lua reports invalid workflow name")
 
   -- 11b. lazy.nvim specs using function-valued `opts` and `enabled` are evaluated cleanly by verify-user.lua
   vim.fn.writefile({ "return {}" }, tmp_user .. "/config.lua")
@@ -527,14 +523,9 @@ local ok_test, test_err = pcall(function()
       vim.fn.mkdir(full_wf_user, "p")
       vim.fn.writefile({
         "return {",
-        "  workflows = {",
-        "    installed_flow = {",
-        '      description = "Installed custom workflow",',
-        "      stages = {",
-        '        { name = "spec", role = "main", artifact = "installed-spec.md" },',
-        '        { name = "build", role = "main", artifact = "installed-spec.md" },',
-        "      },",
-        "    },",
+        "  agent_powers = {",
+        '    default_workflow = "audit",',
+        '    mode = "preset",',
         "  },",
         "}",
       }, full_wf_user .. "/config.lua")

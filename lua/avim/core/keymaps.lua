@@ -1,7 +1,7 @@
 local M = {}
 
 local function is_sidebar_ft(ft)
-  return ft == "NvimTree" or ft == "neo-tree" or ft == "avim-agent-dock"
+  return ft == "NvimTree" or ft == "neo-tree" or ft == "avim-agent-dock" or ft == "avim-workflow-dock" or ft == "avim-spacer"
 end
 
 local function real_content_wins()
@@ -19,40 +19,155 @@ local function real_content_wins()
 end
 
 ---Close the current buffer cleanly; when closing the last listed buffer, return to Dashboard if enabled.
-function M.close_buffer()
+function M.close_buffer(opts)
+  opts = opts or {}
   local cur = vim.api.nvim_get_current_buf()
   if vim.bo[cur].filetype == "avim-dashboard" then
     vim.notify("aVim: press qq or <leader>qq to quit aVim", vim.log.levels.INFO)
     return
   end
-  if vim.bo[cur].modified and vim.bo[cur].buftype == "" then
+  local function do_close(force)
+    if not vim.api.nvim_buf_is_valid(cur) then
+      return
+    end
+    local listed = {}
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      if b ~= cur and vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted then
+        local bt = vim.bo[b].buftype
+        local name = vim.api.nvim_buf_get_name(b)
+        local is_dir = vim.bo[b].filetype == "netrw" or (name ~= "" and vim.fn.isdirectory(name) == 1)
+        if not is_dir and ((bt == "" and name ~= "") or bt == "terminal") then
+          listed[#listed + 1] = b
+        end
+      end
+    end
+    if #listed > 0 then
+      vim.api.nvim_set_current_buf(listed[#listed])
+    else
+      local dash = package.loaded["avim.ui.dashboard"]
+      if type(dash) == "table" and type(dash.open_if_empty) == "function" then
+        if not dash.open_if_empty({ ignore_buf = cur, force_ui = #vim.api.nvim_list_uis() > 0 or nil }) then
+          if type(dash.open) == "function" then
+            dash.open()
+          else
+            vim.cmd("enew")
+          end
+        end
+      elseif type(dash) == "table" and type(dash.open) == "function" then
+        dash.open()
+      else
+        vim.cmd("enew")
+      end
+    end
+    if vim.api.nvim_buf_is_valid(cur) then
+      pcall(vim.api.nvim_buf_delete, cur, { force = force or vim.bo[cur].buftype ~= "" })
+    end
+  end
+
+  if vim.bo[cur].modified and vim.bo[cur].buftype == "" and not opts.force then
+    if #vim.api.nvim_list_uis() > 0 then
+      local ok_d, dialogs = pcall(require, "avim.ui.dialogs")
+      if ok_d and type(dialogs.confirm) == "function" then
+        local bname = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(cur), ":t")
+        if bname == "" then
+          bname = "[No Name]"
+        end
+        dialogs.confirm({
+          title = "Unsaved Changes",
+          message = ("Save changes to %s before closing?"):format(bname),
+          choices = {
+            { id = "save", label = "Save & Close", key = "y", hl = "AVimBadgeActive" },
+            { id = "discard", label = "Discard & Close", key = "d", hl = "AVimBadgeError" },
+            { id = "cancel", label = "Cancel", key = "n", hl = "AVimMuted" },
+          },
+        }, function(choice)
+          if not choice or choice.id == "cancel" then
+            return
+          end
+          if choice.id == "save" then
+            local ok_w = pcall(vim.api.nvim_buf_call, cur, function()
+              vim.cmd("write")
+            end)
+            if ok_w then
+              do_close(false)
+            end
+          elseif choice.id == "discard" then
+            do_close(true)
+          end
+        end)
+        return
+      end
+    end
     vim.notify("aVim: save changes (:w) before closing buffer (or use :bd!)", vim.log.levels.WARN)
     return
   end
-  local listed = {}
+  do_close(opts.force == true)
+end
+
+---Quit aVim cleanly with a 2-step centered floating confirmation card (interactive UI).
+function M.quit_avim()
+  local modified = {}
+  local running_terms = 0
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if b ~= cur and vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted then
-      local bt = vim.bo[b].buftype
-      local name = vim.api.nvim_buf_get_name(b)
-      local is_dir = vim.bo[b].filetype == "netrw" or (name ~= "" and vim.fn.isdirectory(name) == 1)
-      if not is_dir and ((bt == "" and name ~= "") or bt == "terminal") then
-        listed[#listed + 1] = b
+    if vim.api.nvim_buf_is_valid(b) then
+      if vim.bo[b].buftype == "" and vim.bo[b].modified then
+        modified[#modified + 1] = b
+      elseif vim.bo[b].buftype == "terminal" then
+        local jid = vim.b[b].terminal_job_id
+        if type(jid) == "number" and jid > 0 then
+          local ok_w, res = pcall(vim.fn.jobwait, { jid }, 0)
+          if ok_w and type(res) == "table" and res[1] == -1 then
+            running_terms = running_terms + 1
+          end
+        end
       end
     end
   end
-  if #listed > 0 then
-    vim.api.nvim_set_current_buf(listed[#listed])
-  else
-    local dash = package.loaded["avim.ui.dashboard"]
-    if type(dash) == "table" and type(dash.open) == "function" then
-      dash.open()
+
+  if #vim.api.nvim_list_uis() == 0 then
+    if #modified == 0 and running_terms == 0 then
+      pcall(vim.cmd, "qa")
     else
-      vim.cmd("enew")
+      pcall(vim.cmd, "confirm qa")
     end
+    return
   end
-  if vim.api.nvim_buf_is_valid(cur) then
-    pcall(vim.api.nvim_buf_delete, cur, { force = vim.bo[cur].buftype ~= "" })
+
+  local parts = {}
+  if #modified > 0 then
+    parts[#parts + 1] = ("%d unsaved file(s)"):format(#modified)
   end
+  if running_terms > 0 then
+    parts[#parts + 1] = ("%d running session(s)"):format(running_terms)
+  end
+  local message = #parts > 0 and table.concat(parts, " · ") or "Exit aVim?"
+
+  local choices = {}
+  if #modified > 0 then
+    choices[#choices + 1] = { id = "save_quit", label = "Save & Quit", key = "s", hl = "AVimBadgeActive" }
+    choices[#choices + 1] = { id = "quit", label = "Discard & Quit", key = "y", hl = "AVimBadgeError" }
+  else
+    choices[#choices + 1] = { id = "quit", label = "Yes, Quit", key = "y", hl = "AVimBadgeError" }
+  end
+  choices[#choices + 1] = { id = "cancel", label = "Cancel", key = "n", hl = "AVimMuted" }
+
+  require("avim.ui.dialogs").confirm({
+    title = "Quit aVim",
+    message = message,
+    choices = choices,
+  }, function(choice)
+    if not choice or choice.id == "cancel" then
+      return
+    end
+    if choice.id == "save_quit" then
+      local ok_wa = pcall(vim.cmd, "silent wall")
+      if ok_wa then
+        pcall(vim.cmd, "qa!")
+      end
+    elseif choice.id == "quit" then
+      pcall(vim.cmd, "qa!")
+    end
+  end)
 end
 
 ---Force-delete current buffer (even if modified) and close window if split.
@@ -88,50 +203,136 @@ function M.close_other_buffers()
 end
 
 local term_buf = nil
+local term_prev_win = nil
 
----Toggle a persistent bottom shell terminal (`<C-/>`, LazyVim standard).
----Hides the window without killing the shell when toggled from inside the terminal.
-function M.toggle_terminal()
+local function is_term_job_alive(buf)
+  if not (buf and vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buftype == "terminal") then
+    return false
+  end
+  local jid = vim.b[buf].terminal_job_id
+  if type(jid) ~= "number" or jid <= 0 then
+    return false
+  end
+  local ok_w, res = pcall(vim.fn.jobwait, { jid }, 0)
+  return ok_w and type(res) == "table" and res[1] == -1
+end
+
+local function wire_bottom_terminal_buf(buf)
+  vim.b[buf].avim_bottom_term = true
+  vim.bo[buf].buflisted = false
+  vim.bo[buf].bufhidden = "hide"
+  local bopts = { buffer = buf, silent = true, nowait = true }
+  -- Pressing `q` in Terminal-Normal mode hides the bottom terminal cleanly instead of quitting aVim
+  vim.keymap.set("n", "q", function() M.toggle_terminal() end, vim.tbl_extend("force", bopts, { desc = "Hide bottom terminal" }))
+  local group = vim.api.nvim_create_augroup("avim_bottom_term_" .. buf, { clear = true })
+  vim.api.nvim_create_autocmd("TermClose", {
+    group = group,
+    buffer = buf,
+    once = true,
+    callback = function()
+      vim.schedule(function()
+        if not vim.api.nvim_buf_is_valid(buf) then
+          return
+        end
+        for _, w in ipairs(vim.api.nvim_list_wins()) do
+          if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_buf(w) == buf then
+            local tab = vim.api.nvim_win_get_tabpage(w)
+            if #vim.api.nvim_tabpage_list_wins(tab) > 1 then
+              pcall(vim.api.nvim_win_close, w, true)
+            end
+          end
+        end
+        if term_buf == buf then
+          term_buf = nil
+        end
+        pcall(vim.api.nvim_buf_delete, buf, { force = true })
+        if term_prev_win and vim.api.nvim_win_is_valid(term_prev_win) then
+          pcall(vim.api.nvim_set_current_win, term_prev_win)
+        end
+      end)
+    end,
+    desc = "Auto-close bottom shell terminal split when shell exits",
+  })
+end
+
+local function do_toggle_terminal()
   local cur_win = vim.api.nvim_get_current_win()
   local cur_buf = vim.api.nvim_win_get_buf(cur_win)
 
-  -- If already focused inside the shell terminal, hide it cleanly
-  if term_buf and cur_buf == term_buf then
-    if vim.api.nvim_get_mode().mode == "t" then
-      pcall(vim.cmd, "stopinsert")
-    end
-    if #vim.api.nvim_tabpage_list_wins(0) > 1 then
-      pcall(vim.api.nvim_win_close, cur_win, false)
-    else
-      vim.cmd("buffer #")
-    end
-    return
-  end
-
-  -- If the shell terminal is visible in another window of this tab, close/hide it
+  -- If the bottom shell terminal is visible in ANY window of this tab, hide it cleanly without killing the shell
   if term_buf and vim.api.nvim_buf_is_valid(term_buf) then
     for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-      if vim.api.nvim_win_get_buf(w) == term_buf then
+      if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_buf(w) == term_buf then
         if #vim.api.nvim_tabpage_list_wins(0) > 1 then
           pcall(vim.api.nvim_win_close, w, false)
+          if term_prev_win and vim.api.nvim_win_is_valid(term_prev_win) then
+            pcall(vim.api.nvim_set_current_win, term_prev_win)
+          end
+        else
+          local dash = package.loaded["avim.ui.dashboard"]
+          if type(dash) == "table" and type(dash.open) == "function" then
+            dash.open()
+          else
+            pcall(vim.cmd, "enew")
+          end
         end
         return
       end
     end
   end
 
-  local height = math.max(10, math.floor(vim.o.lines * 0.3))
-  vim.cmd(("botright %dsplit"):format(height))
-  if term_buf and vim.api.nvim_buf_is_valid(term_buf) and vim.bo[term_buf].buftype == "terminal" then
-    vim.api.nvim_set_current_buf(term_buf)
-  else
-    vim.cmd("terminal")
-    term_buf = vim.api.nvim_get_current_buf()
-    vim.bo[term_buf].buflisted = false
+  if cur_buf ~= term_buf then
+    term_prev_win = cur_win
   end
+
+  -- Clean up stale exited terminal buffer before spawning a fresh shell
+  if term_buf and vim.api.nvim_buf_is_valid(term_buf) and not is_term_job_alive(term_buf) then
+    pcall(vim.api.nvim_buf_delete, term_buf, { force = true })
+    term_buf = nil
+  end
+
+  local height = math.max(10, math.floor(vim.o.lines * 0.3))
+  vim.g._avim_opening_bottom_term = true
+  local ok_term, term_err = pcall(function()
+    vim.cmd(("botright %dsplit"):format(height))
+    local twin = vim.api.nvim_get_current_win()
+    if term_buf and is_term_job_alive(term_buf) then
+      vim.api.nvim_win_set_buf(twin, term_buf)
+    else
+      vim.cmd("terminal")
+      term_buf = vim.api.nvim_get_current_buf()
+      wire_bottom_terminal_buf(term_buf)
+    end
+
+    vim.wo[twin].winfixheight = true
+    vim.wo[twin].number = false
+    vim.wo[twin].relativenumber = false
+    vim.wo[twin].signcolumn = "no"
+    vim.wo[twin].cursorline = false
+    vim.wo[twin].wrap = false
+  end)
+  vim.g._avim_opening_bottom_term = nil
+  if not ok_term then
+    vim.notify("aVim: failed to open terminal: " .. tostring(term_err), vim.log.levels.ERROR)
+    return
+  end
+
   if #vim.api.nvim_list_uis() > 0 then
     pcall(vim.cmd, "startinsert")
   end
+end
+
+---Toggle a persistent bottom shell terminal (`<C-/>` / `<leader>ft`, LazyVim standard).
+---Press once to show at the bottom; press again (from Normal, Insert, or Terminal mode) to hide
+---without killing the shell or dismissing Dashboard.
+function M.toggle_terminal()
+  local mode = vim.api.nvim_get_mode().mode
+  if mode == "t" or mode == "i" then
+    pcall(vim.cmd, "stopinsert")
+    vim.schedule(do_toggle_terminal)
+    return
+  end
+  do_toggle_terminal()
 end
 
 local saved_zoom_cmd = {} -- tabpage -> winrestcmd string
@@ -159,6 +360,10 @@ end
 function M.smart_close()
   local cur_win = vim.api.nvim_get_current_win()
   local cur_buf = vim.api.nvim_win_get_buf(cur_win)
+  if vim.b[cur_buf].avim_bottom_term then
+    M.toggle_terminal()
+    return
+  end
   local ft = vim.bo[cur_buf].filetype
   if is_sidebar_ft(ft) then
     pcall(vim.api.nvim_win_close, cur_win, false)
@@ -285,12 +490,19 @@ function M.setup(user_opts)
   map_default("v", "<", "<gv", { desc = "Indent left" })
   map_default("v", ">", ">gv", { desc = "Indent right" })
 
-  -- Persistent shell terminal toggle (`<C-/>` and `<C-_>` for terminal emulators sending C-_ for C-/)
-  map_default({ "n", "t" }, "<C-/>", M.toggle_terminal, { desc = "Toggle terminal" })
-  map_default({ "n", "t" }, "<C-_>", M.toggle_terminal, { desc = "Toggle terminal" })
+  -- Persistent shell terminal toggle (`<C-/>`, `<C-_>`, and `<leader>ft`, LazyVim standard)
+  map_default({ "n", "t", "i" }, "<C-/>", M.toggle_terminal, { desc = "Toggle terminal" })
+  map_default({ "n", "t", "i" }, "<C-_>", M.toggle_terminal, { desc = "Toggle terminal" })
+  -- LazyVim Terminal-Mode ergonomics: double-<Esc> exits terminal mode; <C-h/j/k/l> moves between panes
+  map_default("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "Exit terminal mode" })
+  map_default("t", "<C-h>", "<cmd>wincmd h<cr>", { desc = "Focus left window" })
+  map_default("t", "<C-j>", "<cmd>wincmd j<cr>", { desc = "Focus lower window" })
+  map_default("t", "<C-k>", "<cmd>wincmd k<cr>", { desc = "Focus upper window" })
+  map_default("t", "<C-l>", "<cmd>wincmd l<cr>", { desc = "Focus right window" })
 
   local actions = require("avim.core.actions")
   actions.register({ group = "Editor & System", key = "<C-/>", label = "Toggle bottom shell terminal", cmd = M.toggle_terminal })
+  actions.map("n", "<leader>ft", M.toggle_terminal, { group = "Editor & System", desc = "Terminal (bottom)", label = "Toggle bottom shell terminal (<C-/>)" })
 
   -- Buffer operations (<leader>b*, streamlined to core mainstream ops)
   actions.map("n", "<leader>bb", "<cmd>e #<cr>", { group = "Editor & System", desc = "Switch other buffer", label = "Switch to other buffer (:e #)", cmd = "e #" })
@@ -299,9 +511,15 @@ function M.setup(user_opts)
   actions.map("n", "<leader>bd", M.close_buffer, { group = "Editor & System", desc = "Close buffer", label = "Close buffer (returns to Dashboard if last)" })
   actions.map("n", "<leader>bo", M.close_other_buffers, { group = "Editor & System", desc = "Close other buffers", label = "Close other file buffers (keeps Agents alive)" })
 
-  -- Window operations (<leader>w*, <leader>-, <leader>|)
-  actions.map("n", "<leader>-", "<C-W>s", { group = "Editor & System", desc = "Split below", label = "Split window below (<C-w>s)", remap = true })
-  actions.map("n", "<leader>|", "<C-W>v", { group = "Editor & System", desc = "Split right", label = "Split window right (<C-w>v)", remap = true })
+  -- Window operations (<leader>w*, <leader>-, <leader>|; guarded on Dashboard landing surface)
+  local function split_win(cmd)
+    if vim.bo.filetype == "avim-dashboard" then
+      return
+    end
+    vim.cmd(cmd)
+  end
+  actions.map("n", "<leader>-", function() split_win("split") end, { group = "Editor & System", desc = "Split below", label = "Split window below (<C-w>s)" })
+  actions.map("n", "<leader>|", function() split_win("vsplit") end, { group = "Editor & System", desc = "Split right", label = "Split window right (<C-w>v)" })
   actions.map("n", "<leader>w-", "<C-W>s", { group = "Editor & System", desc = "Split below", label = "Split window below", remap = true })
   actions.map("n", "<leader>w|", "<C-W>v", { group = "Editor & System", desc = "Split right", label = "Split window right", remap = true })
   actions.map("n", "<leader>wd", M.smart_close, { group = "Editor & System", desc = "Close window", label = "Close current window" })
@@ -316,25 +534,27 @@ function M.setup(user_opts)
   actions.map("n", "<leader><tab>[", "<cmd>tabprevious<cr>", { group = "Editor & System", desc = "Prev tab", label = "Previous tab (:tabprevious)", cmd = "tabprevious" })
   actions.map("n", "<leader><tab>o", "<cmd>tabonly<cr>", { group = "Editor & System", desc = "Close other tabs", label = "Close other tabs (:tabonly)", cmd = "tabonly" })
 
-  -- UI toggles & system health (<leader>u*)
-  actions.map("n", "<leader>ul", function()
+  -- UI toggles (<leader>u*; <leader>ul is reserved for the Loong submenu)
+  actions.map("n", "<leader>un", function()
     vim.wo.number = not vim.wo.number
     vim.notify("aVim: line numbers " .. (vim.wo.number and "ON" or "OFF"), vim.log.levels.INFO)
-  end, { group = "Settings", desc = "Toggle line numbers", label = "Toggle line numbers" })
+  end, { group = "Settings", desc = "Line numbers", label = "Toggle line numbers" })
   actions.map("n", "<leader>uw", function()
     vim.wo.wrap = not vim.wo.wrap
     vim.notify("aVim: word wrap " .. (vim.wo.wrap and "ON" or "OFF"), vim.log.levels.INFO)
-  end, { group = "Settings", desc = "Toggle word wrap", label = "Toggle word wrap" })
+  end, { group = "Settings", desc = "Word wrap", label = "Toggle word wrap" })
   actions.map("n", "<leader>ud", function()
     local next_on = not vim.diagnostic.is_enabled()
     vim.diagnostic.enable(next_on)
     vim.notify("aVim: diagnostics " .. (next_on and "ON" or "OFF"), vim.log.levels.INFO)
-  end, { group = "Settings", desc = "Toggle diagnostics", label = "Toggle diagnostics" })
-  actions.map("n", "<leader>uh", "<cmd>checkhealth avim<cr>", { group = "Settings", desc = "Health check", label = "Run :checkhealth avim", cmd = "checkhealth avim" })
+  end, { group = "Settings", desc = "Diagnostics", label = "Toggle diagnostics" })
+
+  -- System health under Settings (<leader>S*)
+  actions.map("n", "<leader>Sh", "<cmd>checkhealth avim<cr>", { group = "Settings", desc = "Health check", label = "Run :checkhealth avim", cmd = "checkhealth avim" })
 
   -- Quit / close (<leader>q*)
   actions.map("n", "<leader>qc", M.smart_close, { group = "Editor & System", desc = "Close pane / buffer", label = "Close current pane or buffer (returns to Dashboard if last)" })
-  actions.map("n", "<leader>qq", "<cmd>confirm qa<cr>", { group = "Editor & System", desc = "Quit aVim", label = "Quit aVim (:confirm qa)", cmd = "confirm qa" })
+  actions.map("n", "<leader>qq", M.quit_avim, { group = "Editor & System", desc = "Quit aVim", label = "Quit aVim (floating confirmation)" })
 end
 
 return M
