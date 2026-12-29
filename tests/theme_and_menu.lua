@@ -183,7 +183,7 @@ local ok_test, test_err = pcall(function()
   local dbuf = dash.open()
   local dtext = table.concat(vim.api.nvim_buf_get_lines(dbuf, 0, -1, false), "\n")
   assert_true(
-    dtext:find("Code", 1, true) ~= nil and dtext:find("Settings", 1, true) ~= nil,
+    dtext:find("Coding", 1, true) ~= nil and dtext:find("Settings", 1, true) ~= nil,
     "Dashboard renders minimalist mode launcher entries"
   )
 

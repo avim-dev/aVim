@@ -498,6 +498,27 @@ local ok_test, test_err = pcall(function()
   end
   vim.fn.delete(tmp_sdd_clean, "rf")
 
+  -- Cross-project Coding layout: never reuse an open file buffer from another project root
+  local foreign_dir = vim.fn.tempname()
+  local target_dir = vim.fn.tempname()
+  vim.fn.mkdir(foreign_dir, "p")
+  vim.fn.mkdir(target_dir, "p")
+  vim.fn.writefile({ "# Foreign" }, foreign_dir .. "/README.md")
+  vim.fn.writefile({ "# Target" }, target_dir .. "/README.md")
+  local foreign_buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(foreign_buf, foreign_dir .. "/README.md")
+  local orig_ab_open3 = ab.open
+  ab.open = function() return nil end
+  modes_mod.open_code({ root = target_dir })
+  ab.open = orig_ab_open3
+  local center_path = require("avim.core.platform").normalize(vim.api.nvim_buf_get_name(0))
+  assert_eq(center_path, require("avim.core.platform").normalize(target_dir .. "/README.md"), "Coding layout opens current project's file instead of foreign project buffer")
+  assert_eq(vim.api.nvim_buf_is_valid(foreign_buf), true, "foreign project buffer stays untouched in buffer list")
+  modes_mod.exit_layout()
+  pcall(vim.api.nvim_buf_delete, foreign_buf, { force = true })
+  vim.fn.delete(foreign_dir, "rf")
+  vim.fn.delete(target_dir, "rf")
+
   pg._reset_for_test()
   ab.list = orig_list
   ab.spawn, ab.send, ab.status, ab.is_agent_buffer = orig_spawn, orig_send, orig_status, orig_is_ab

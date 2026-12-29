@@ -188,7 +188,7 @@ function M.entries(on_refresh)
     {
       key = "c",
       alias = "r",
-      label = "Code",
+      label = "Coding",
       desc = "Browse, edit & review",
       run = function() modes.open_code() end,
     },

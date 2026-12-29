@@ -104,7 +104,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(vim.wo.cursorline, false, "dashboard disables cursorline (uses rounded selection box)")
   local raw_dash_lines = vim.api.nvim_buf_get_lines(dash_buf, 0, -1, false)
   local lines = table.concat(raw_dash_lines, "\n")
-  for _, needle in ipairs({ "Code", "Agent", "Workflow", "Settings", "the feature has arrived. it commences now." }) do
+  for _, needle in ipairs({ "Coding", "Agent", "Workflow", "Settings", "the feature has arrived. it commences now." }) do
     assert_true(lines:find(needle, 1, true) ~= nil, "dashboard contains " .. needle)
   end
   -- Dashboard mode descriptions align to the same display column across rows

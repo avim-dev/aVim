@@ -30,7 +30,7 @@ register their declared `lazy.nvim` keys when enabled (override via
   <leader>h        Exit active layout and return to Dashboard (`:AVimDashboard`)
   <leader>?        Open searchable Help / Action Menu (`:AVimHelp`)
   <leader>c / <leader>A / <leader>W
-                   Enter Code (`:AVimCode`) / Agent (`:AVimAgentMode`) / Workflow (`:AVimWorkflowMode`) layout
+                   Enter Coding (`:AVimCode`) / Agent (`:AVimAgentMode`) / Workflow (`:AVimWorkflowMode`) mode
   <C-/> / <leader>ft
                    Toggle persistent bottom shell terminal (`<Esc><Esc>` normal, `q` hide)
   <leader><space>  Find files (`:AVimFiles`)

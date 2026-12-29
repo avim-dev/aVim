@@ -67,6 +67,7 @@ Many tools calling themselves "ADEs" are really **Agent Control Planes** or **ch
 - **Neovim 0.13+** *(older Neovim versions emit a startup warning and run in degraded mode)*
 - `git` on `PATH`
 - At least one CLI coding Agent (`claude`, `codex`, `opencode`, `pi`, `copilot`, or `agy`)
+- **Nerd Font** *(recommended for UI & file-tree icons; if unavailable, set `vim.g.have_nerd_font = false` in `lua/user/init.lua` to use plain Unicode glyphs)*
 
 ## Quick Start — Install with Your CLI Agent
 
@@ -100,7 +101,7 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 | Keymap | Everyday Action |
 |---|---|
 | `<leader>?` / `<leader>h` / `<C-/>` | **Help** (`:AVimHelp`) / **Dashboard** (`:AVimDashboard`, exits layout) / Toggle terminal |
-| `<leader>c` / `<leader>A` / `<leader>W` | **Mode Layouts**: **Code** (`:AVimCode`, tree + editor + agent) / **Agent** (`:AVimAgentMode`, list + chat) / **Workflow** (`:AVimWorkflowMode`, list + SDD/Audit/Wiki) |
+| `<leader>c` / `<leader>A` / `<leader>W` | **Mode Layouts**: **Coding** (`:AVimCode`, tree + editor + agent) / **Agent** (`:AVimAgentMode`, list + chat) / **Workflow** (`:AVimWorkflowMode`, list + SDD/Audit/Wiki) |
 | `<leader>aa` / `<M-a>` | **Open default Agent** in right vertical split (`<M-a>` toggles from Terminal Mode) |
 | `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` | 3-key chord `<leader>a{v,s,t,f}{c,x,o,a,g,p}` (`c` claude, `x` codex, `o` opencode, `a` agy, `g` copilot, `p` pi, or repeat letter for default) in vertical split / horizontal split / new tab / chat with current file |
 | `<leader>am` (`f` / `l` / `v` / `c` / `d` / `m`) | **Send to Agent**: file / line / selection / review comment / diagnostics / custom message |
@@ -147,7 +148,7 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 
 | Keymap / Command | Action |
 |---|---|
-| `<C-/>` / `<leader>ft` / `<leader>c` / `<leader>ue` | Toggle persistent bottom terminal (`<Esc><Esc>` normal mode, `q` hide, `<C-h/j/k/l>` jump panes) / **Code layout** (`:AVimCode`) / toggle file tree (`:AVimExplorer`, `h`/`l` folders, `?` keymaps) |
+| `<C-/>` / `<leader>ft` / `<leader>c` / `<leader>ue` | Toggle persistent bottom terminal (`<Esc><Esc>` normal mode, `q` hide, `<C-h/j/k/l>` jump panes) / **Coding** (`:AVimCode`) / toggle file tree (`:AVimExplorer`, `h`/`l` folders, `?` keymaps) |
 | `<leader><space>` / `<leader>ff` / `<leader>fr` / `<leader>fn` / `<leader>fb` / `<leader>fp` | Find files / recent files / new file / buffers / switch project (`:AVimConfigFiles` for aVim config) |
 | `<leader>sg` / `<leader>sw` / `<leader>sb` / `<leader>sh` / `<leader>sk` / `<leader>sd` | Grep project / search word / buffer lines / help pages / keymaps / diagnostics (`:AVimCommands` / `:AVimCommandHistory` / `:AVimHighlights`) |
 | `<S-h>` / `<S-l>` / `[b` / `]b` / `<leader>bb` / `<leader>bn` / `<leader>bw` / `<leader>bd` / `<leader>bo` | Prev / next / switch other / new / save / close / close other file buffers |

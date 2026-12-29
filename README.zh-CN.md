@@ -65,6 +65,7 @@
 - **Neovim 0.13+** *（更低版本会给出启动告警并以降级模式运行）*
 - `PATH` 上可用的 `git`
 - 至少安装一个 CLI Coding Agent（`claude`、`codex`、`opencode`、`pi`、`copilot` 或 `agy`）
+- **Nerd Font** *（推荐用于图标与文件树；如未安装，可在 `lua/user/init.lua` 中设置 `vim.g.have_nerd_font = false` 回退纯 Unicode 图标）*
 
 ## 快速开始 — 用你的 CLI Agent 安装
 
@@ -98,7 +99,7 @@ cd aVim
 | 键位 | 高频场景 |
 |---|---|
 | `<leader>?` / `<leader>h` / `<C-/>` | **Help**（`:AVimHelp`） / **Dashboard**（`:AVimDashboard`，退出当前布局） / 开关底部终端 |
-| `<leader>c` / `<leader>A` / `<leader>W` | **三大模式布局**：**Code**（`:AVimCode`，目录树+代码+主 Agent） / **Agent**（`:AVimAgentMode`，列表+会话） / **Workflow**（`:AVimWorkflowMode`，列表+编排） |
+| `<leader>c` / `<leader>A` / `<leader>W` | **三大模式布局**：**Coding**（`:AVimCode`，目录树+代码+主 Agent） / **Agent**（`:AVimAgentMode`，列表+会话） / **Workflow**（`:AVimWorkflowMode`，列表+编排） |
 | `<leader>aa` / `<M-a>` | **右侧垂直分屏打开默认 Agent**（`<M-a>` 支持在 Terminal Mode 下快速收放） |
 | `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` | 三键组合 `<leader>a{v,s,t,f}{c,x,o,a,g,p}`（`c` claude / `x` codex / `o` opencode / `a` agy / `g` copilot / `p` pi / 连按同键为默认）垂直分屏 / 水平分屏 / 新标签页 / 带当前文件聊天 |
 | `<leader>am`（`f` / `l` / `v` / `c` / `d` / `m`） | **发送到 Agent**：当前文件 / 当前行 / 选区 / 审阅评论 / 诊断 / 自定义消息 |
@@ -145,7 +146,7 @@ cd aVim
 
 | 键位 / 命令 | 说明 |
 |---|---|
-| `<C-/>` / `<leader>ft` / `<leader>c` / `<leader>ue` | 开关底部常驻终端（`<Esc><Esc>` 退回普通模式、`q` 隐藏、`<C-h/j/k/l>` 切窗） / 进入 **Code 模式布局**（`:AVimCode`） / 开关文件树（`:AVimExplorer`，`h`/`l` 折叠展开、`?` 查快捷键） |
+| `<C-/>` / `<leader>ft` / `<leader>c` / `<leader>ue` | 开关底部常驻终端（`<Esc><Esc>` 退回普通模式、`q` 隐藏、`<C-h/j/k/l>` 切窗） / 进入 **Coding** 模式（`:AVimCode`） / 开关文件树（`:AVimExplorer`，`h`/`l` 折叠展开、`?` 查快捷键） |
 | `<leader><space>` / `<leader>ff` / `<leader>fr` / `<leader>fn` / `<leader>fb` / `<leader>fp` | 模糊找文件 / 最近文件 / 新建文件 / 缓冲区 / 切换项目（`:AVimConfigFiles` 找 aVim 配置） |
 | `<leader>sg` / `<leader>sw` / `<leader>sb` / `<leader>sh` / `<leader>sk` / `<leader>sd` | 全局搜索 / 搜光标词或选区 / 搜当前缓冲行 / 搜帮助 / 搜快捷键 / 搜诊断（`:AVimCommands` / `:AVimCommandHistory` / `:AVimHighlights`） |
 | `<S-h>` / `<S-l>` / `[b` / `]b` / `<leader>bb` / `<leader>bn` / `<leader>bw` / `<leader>bd` / `<leader>bo` | 上/下缓冲 / 切上一缓冲 / 新建 / 保存 / 关闭 / 关闭其余文件缓冲 |

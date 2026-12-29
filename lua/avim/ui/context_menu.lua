@@ -182,7 +182,7 @@ function M.build_root_items(opts)
 
   -- Direct top-level actions matching `<leader>` which-key descriptions
   local quick_specs = {
-    { key = "<leader>c", hotkey = "c", icon = icons.get("explorer"), hl = "AVimBrandCyan", label = "Code" },
+    { key = "<leader>c", hotkey = "c", icon = icons.get("explorer"), hl = "AVimBrandCyan", label = "Coding" },
     { key = "<leader>A", hotkey = "A", icon = icons.get("agent"), hl = "AVimBrandGreen", label = "Agent" },
     { key = "<leader>W", hotkey = "W", icon = icons.get("workflow"), hl = "AVimBrandTeal", label = "Workflow" },
     { key = "<leader>h", hotkey = "h", icon = icons.get("project"), hl = "AVimSection", label = "Dashboard" },

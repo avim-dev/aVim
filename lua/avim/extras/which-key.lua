@@ -22,7 +22,7 @@ local function build_icon_rules(icons)
 
     { pattern = "file tree", icon = icons.get("explorer"), color = "blue" },
     { pattern = "explorer", icon = icons.get("explorer"), color = "blue" },
-    { pattern = "^code$", icon = icons.get("explorer"), color = "cyan" },
+    { pattern = "^coding$", icon = icons.get("explorer"), color = "cyan" },
     { pattern = "exit layout", icon = icons.get("quit"), color = "orange" },
     { pattern = "loong", icon = "󰏘", color = "purple" },
     { pattern = "settings", icon = icons.get("settings"), color = "orange" },

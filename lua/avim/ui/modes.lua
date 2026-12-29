@@ -7,6 +7,7 @@ local actions = require("avim.core.actions")
 local agent = require("avim.agent")
 local agent_dock = require("avim.ui.agent_dock")
 local fs = require("avim.core.fs")
+local platform = require("avim.core.platform")
 local project = require("avim.core.project")
 local roles = require("avim.agent.roles")
 local workflow_dock = require("avim.ui.workflow_dock")
@@ -165,11 +166,11 @@ local function prepare_mode_host(target_mode)
   return vim.api.nvim_get_current_win(), root
 end
 
-local function find_existing_edit_buf()
+local function find_existing_edit_buf(root)
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted and vim.bo[b].buftype == "" then
       local name = vim.api.nvim_buf_get_name(b)
-      if name ~= "" and vim.fn.isdirectory(name) == 0 then
+      if name ~= "" and vim.fn.isdirectory(name) == 0 and (not root or platform.is_subpath(name, root)) then
         return b
       end
     end
@@ -211,8 +212,8 @@ function M.open_code(opts)
   local ok, err = pcall(function()
     vim.api.nvim_set_current_win(center_win)
 
-    -- Center: load an existing real buffer, a canonical project file, or a clean scratch-free editing buffer
-    local existing_buf = find_existing_edit_buf()
+    -- Center: load an existing real buffer inside `root`, a canonical project file, or a clean editing buffer
+    local existing_buf = find_existing_edit_buf(root)
     if existing_buf then
       vim.api.nvim_win_set_buf(center_win, existing_buf)
     else
@@ -419,8 +420,8 @@ function M.setup()
   -- Top-level mode launchers replace raw sidebar toggles on Level 1
   actions.map("n", "<leader>c", "<cmd>AVimCode<cr>", {
     group = "Project",
-    desc = "Code",
-    label = "Enter Code mode (:AVimCode)",
+    desc = "Coding",
+    label = "Enter Coding mode (:AVimCode)",
     cmd = "AVimCode",
   })
   actions.map("n", "<leader>A", "<cmd>AVimAgentMode<cr>", {
