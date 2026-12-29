@@ -346,12 +346,12 @@ function M.setup()
   end, { bang = true, nargs = "?", desc = "Open uat.md + Tester/Debug Agent (! = buffer only)" })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>tt", "<cmd>AVimTest<cr>", { group = "Test & UAT", module = "test", desc = "Test: run project tests", label = "Run project tests", cmd = "AVimTest" })
-  actions.map("n", "<leader>tl", "<cmd>AVimTestLast<cr>", { group = "Test & UAT", module = "test", desc = "Test: re-run last test", label = "Re-run last test command", cmd = "AVimTestLast" })
+  actions.map("n", "<leader>tt", "<cmd>AVimTest<cr>", { group = "Test & UAT", module = "test", desc = "Run", label = "Run project tests", cmd = "AVimTest" })
+  actions.map("n", "<leader>tl", "<cmd>AVimTestLast<cr>", { group = "Test & UAT", module = "test", desc = "Re-run", label = "Re-run last test command", cmd = "AVimTestLast" })
   actions.register({ group = "Test & UAT", module = "test", key = ":AVimTestStop", label = "Stop running async test command", cmd = "AVimTestStop" })
-  actions.map("n", "<leader>ts", "<cmd>AVimTestSend<cr>", { group = "Test & UAT", module = "test", desc = "Test: send failure output to Agent", label = "Send test failure to Agent", cmd = "AVimTestSend" })
-  actions.map("n", "<leader>tq", "<cmd>AVimTestQuickfixSend<cr>", { group = "Test & UAT", module = "test", desc = "Test: send Quickfix to Agent", label = "Send Quickfix items to Agent", cmd = "AVimTestQuickfixSend" })
-  actions.map("n", "<leader>tu", "<cmd>AVimUAT<cr>", { group = "Test & UAT", module = "test", desc = "Test: open UAT checklist + Tester Agent", label = "Open UAT checklist + Tester Agent", cmd = "AVimUAT" })
+  actions.map("n", "<leader>ts", "<cmd>AVimTestSend<cr>", { group = "Test & UAT", module = "test", desc = "Send failure", label = "Send test failure to Agent", cmd = "AVimTestSend" })
+  actions.map("n", "<leader>tq", "<cmd>AVimTestQuickfixSend<cr>", { group = "Test & UAT", module = "test", desc = "Send quickfix", label = "Send Quickfix items to Agent", cmd = "AVimTestQuickfixSend" })
+  actions.map("n", "<leader>tu", "<cmd>AVimUAT<cr>", { group = "Test & UAT", module = "test", desc = "UAT", label = "Open UAT checklist + Tester Agent", cmd = "AVimUAT" })
   local has_neotest = function() return actions.plugin_available("neotest", nil, "test") end
   actions.register_many({
     { group = "Test & UAT", module = "test", key = "<leader>tx", label = "Toggle UAT '- [ ]' checkbox (inside uat.md)", cmd = function() M.toggle_checkbox() end },

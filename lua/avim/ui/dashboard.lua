@@ -354,7 +354,7 @@ local function build_timeline_column(right_w)
   end
 
   push_blank()
-  local title = "A BRIEF HISTORY OF THE AI BOOM"
+  local title = "A Brief History of the AI Boom"
   push({
     { truncate_display(title, right_w), "AVimTimelineTitle" },
   })

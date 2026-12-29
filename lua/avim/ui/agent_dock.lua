@@ -617,8 +617,8 @@ local function render_dock(buf, win, state)
     push_blank()
   end
 
-  -- INSTALLED section header with ready count (no inner horizontal bar, matching Explorer & Workflows)
-  local inst_left = "INSTALLED"
+  -- Installed section header with ready count
+  local inst_left = "Installed"
   local inst_right = ("%d ready"):format(#installed_list)
   local hdr_gap = math.max(1, inner_w - vim.fn.strdisplaywidth(inst_left) - vim.fn.strdisplaywidth(inst_right))
   push({
@@ -647,7 +647,7 @@ local function render_dock(buf, win, state)
         tag_txt = role_badge
         tag_hl = is_main_role and "AVimBrandGreen" or "AVimBadgeGate"
       elseif entry.is_default then
-        tag_txt = "MAIN"
+        tag_txt = "Main"
         tag_hl = "AVimBrandGreen"
       end
 
@@ -699,10 +699,10 @@ local function render_dock(buf, win, state)
     end
   end
 
-  -- DISCOVER section (collapsed by default for clean vertical breathing; press `H` to expand/collapse)
+  -- Discover section (collapsed by default for clean vertical breathing; press `H` to expand/collapse)
   if #scan.discover > 0 then
     push_blank()
-    local disc_left = (show_discover and "▾ " or "▸ ") .. "DISCOVER"
+    local disc_left = (show_discover and "▾ " or "▸ ") .. "Discover"
     local disc_right = show_discover and tostring(#discover_list) or (tostring(#scan.discover) .. " [H]")
     local d_gap = math.max(1, inner_w - vim.fn.strdisplaywidth(disc_left) - vim.fn.strdisplaywidth(disc_right))
     push({
@@ -1132,7 +1132,7 @@ function M.setup()
   actions.map("n", "<leader>al", "<cmd>AVimAgentDock<cr>", {
     group = "Agent",
     module = "dashboard",
-    desc = "Agent list",
+    desc = "List",
     label = "Toggle Agent list (:AVimAgentDock)",
     cmd = "AVimAgentDock",
   })

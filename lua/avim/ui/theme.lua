@@ -240,7 +240,7 @@ function M.setup(opts)
   })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>uC", "<cmd>AVimTheme<cr>", { group = "Settings", module = "theme", desc = "Switch theme", label = "Switch colorscheme theme (:AVimTheme)", cmd = "AVimTheme" })
+  actions.map("n", "<leader>uC", "<cmd>AVimTheme<cr>", { group = "Settings", module = "theme", desc = "Theme", label = "Switch colorscheme theme (:AVimTheme)", cmd = "AVimTheme" })
 end
 
 return M

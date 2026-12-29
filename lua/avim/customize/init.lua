@@ -447,7 +447,7 @@ function M.setup()
   end, { desc = "Open lua/user/init.lua directly in a native buffer" })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>Su", "<cmd>AVimCustomize<cr>", { group = "Settings", module = "customize", desc = "Customize with AI", label = "Customize aVim config/plugins with AI", cmd = "AVimCustomize" })
+  actions.map("n", "<leader>Su", "<cmd>AVimCustomize<cr>", { group = "Settings", module = "customize", desc = "Customize", label = "Customize aVim config/plugins with AI", cmd = "AVimCustomize" })
   actions.register_many({
     { group = "Settings", module = "customize", key = ":AVimCustomizeVerify", label = "Verify lua/user/ syntax & headless load", cmd = "AVimCustomizeVerify" },
     { group = "Settings", module = "customize", key = ":AVimCustomizeRollback", label = "Restore previous lua/user/ backup (! = undo)", cmd = "AVimCustomizeRollback" },

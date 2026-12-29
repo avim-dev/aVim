@@ -99,7 +99,7 @@ cd aVim
 | 键位 | 高频场景 |
 |---|---|
 | `<leader>?` / `<leader>h` / `<C-/>` | **Help**（`:AVimHelp`） / **Dashboard**（`:AVimDashboard`，退出当前布局） / 开关底部终端 |
-| `<leader>c` / `<leader>A` / `<leader>W` | **三大模式布局**：**Coding**（`:AVimCode`，目录树+代码+主 Agent） / **Agent**（`:AVimAgentMode`，列表+会话） / **Workflow**（`:AVimWorkflowMode`，列表+编排） |
+| `<leader>c` / `<leader>A` / `<leader>W` | **三大模式布局**：**Coding**（`:AVimCode`，目录树+编辑器） / **Agent**（`:AVimAgentMode`，列表+会话） / **Workflow**（`:AVimWorkflowMode`，列表+编排） |
 | `<leader>aa` / `<M-a>` | **右侧垂直分屏打开默认 Agent**（`<M-a>` 支持在 Terminal Mode 下快速收放） |
 | `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` | 三键组合 `<leader>a{v,s,t,f}{c,x,o,a,g,p}`（`c` claude / `x` codex / `o` opencode / `a` agy / `g` copilot / `p` pi / 连按同键为默认）垂直分屏 / 水平分屏 / 新标签页 / 带当前文件聊天 |
 | `<leader>am`（`f` / `l` / `v` / `c` / `d` / `m`） | **发送到 Agent**：当前文件 / 当前行 / 选区 / 审阅评论 / 诊断 / 自定义消息 |

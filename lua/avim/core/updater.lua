@@ -123,7 +123,7 @@ function M.setup()
   require("avim.core.actions").map("n", "<leader>SU", "<cmd>AVimUpdate<cr>", {
     group = "Settings",
     module = "updater",
-    desc = "Update aVim",
+    desc = "Update",
     label = "Update aVim & plugins (safe git pull --ff-only)",
     cmd = "AVimUpdate",
   })

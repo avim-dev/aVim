@@ -316,7 +316,7 @@ function M.setup(user_opts)
   local actions = require("avim.core.actions")
   actions.map("n", "<leader>Sm", "<cmd>AVimMode<cr>", {
     group = "Settings",
-    desc = "Input mode (Vim / Mouse)",
+    desc = "Input mode",
     label = "Switch input mode (:AVimMode)",
     cmd = "AVimMode",
   })

@@ -101,7 +101,7 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 | Keymap | Everyday Action |
 |---|---|
 | `<leader>?` / `<leader>h` / `<C-/>` | **Help** (`:AVimHelp`) / **Dashboard** (`:AVimDashboard`, exits layout) / Toggle terminal |
-| `<leader>c` / `<leader>A` / `<leader>W` | **Mode Layouts**: **Coding** (`:AVimCode`, tree + editor + agent) / **Agent** (`:AVimAgentMode`, list + chat) / **Workflow** (`:AVimWorkflowMode`, list + SDD/Audit/Wiki) |
+| `<leader>c` / `<leader>A` / `<leader>W` | **Mode Layouts**: **Coding** (`:AVimCode`, tree + editor) / **Agent** (`:AVimAgentMode`, list + chat) / **Workflow** (`:AVimWorkflowMode`, list + SDD/Audit/Wiki) |
 | `<leader>aa` / `<M-a>` | **Open default Agent** in right vertical split (`<M-a>` toggles from Terminal Mode) |
 | `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` | 3-key chord `<leader>a{v,s,t,f}{c,x,o,a,g,p}` (`c` claude, `x` codex, `o` opencode, `a` agy, `g` copilot, `p` pi, or repeat letter for default) in vertical split / horizontal split / new tab / chat with current file |
 | `<leader>am` (`f` / `l` / `v` / `c` / `d` / `m`) | **Send to Agent**: file / line / selection / review comment / diagnostics / custom message |

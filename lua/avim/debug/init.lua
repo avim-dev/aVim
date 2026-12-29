@@ -276,10 +276,10 @@ function M.setup()
   end, { nargs = "?", complete = "file", desc = "Send tail of log file or current buffer to Debug Agent" })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>dr", "<cmd>AVimDebugRun<cr>", { group = "Debug", module = "debug", desc = "Debug: run reproduction command", label = "Run debug reproduction command", cmd = "AVimDebugRun" })
+  actions.map("n", "<leader>dr", "<cmd>AVimDebugRun<cr>", { group = "Debug", module = "debug", desc = "Run repro", label = "Run debug reproduction command", cmd = "AVimDebugRun" })
   actions.register({ group = "Debug", module = "debug", key = ":AVimDebugStop", label = "Stop running debug reproduction command", cmd = "AVimDebugStop" })
-  actions.map("n", "<leader>ds", "<cmd>AVimDebugSend<cr>", { group = "Debug", module = "debug", desc = "Debug: send repro bundle to Agent", label = "Send debug bundle to Agent", cmd = "AVimDebugSend" })
-  actions.map("n", "<leader>dl", "<cmd>AVimDebugLog<cr>", { group = "Debug", module = "debug", desc = "Debug: send current buffer log to Agent", label = "Send log file tail to Agent", cmd = "AVimDebugLog" })
+  actions.map("n", "<leader>ds", "<cmd>AVimDebugSend<cr>", { group = "Debug", module = "debug", desc = "Send repro", label = "Send debug bundle to Agent", cmd = "AVimDebugSend" })
+  actions.map("n", "<leader>dl", "<cmd>AVimDebugLog<cr>", { group = "Debug", module = "debug", desc = "Send log", label = "Send log file tail to Agent", cmd = "AVimDebugLog" })
   local has_dap = function() return actions.plugin_available("dap", nil, "debug") end
   actions.register_many({
     { group = "Debug", module = "debug", key = "<leader>db", label = "DAP: toggle breakpoint (extras.debug)", cmd = function() require("dap").toggle_breakpoint() end, when = has_dap },

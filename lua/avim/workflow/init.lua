@@ -441,7 +441,7 @@ function M.setup()
   wmap("<leader>pS", function() M.sdd({ mode = "simple" }) end, "SDD fast", "SDD (Fast solo Agent + Live Docs)")
   wmap("<leader>pa", function() M.audit({ mode = "preset" }) end, "Audit", "Audit (Preset multi-Agent)")
   wmap("<leader>pA", function() M.audit({ mode = "simple" }) end, "Audit fast", "Audit (Fast single Agent blind audit)")
-  wmap("<leader>pw", function() M.wiki_bot() end, "Wiki bot", "Wiki Bot (Tree + Agent Q&A / git-diff sync)")
+  wmap("<leader>pw", function() M.wiki_bot() end, "Wiki", "Wiki Bot (Tree + Agent Q&A / git-diff sync)")
   wmap("<leader>pW", function() M.wiki_init() end, "Wiki init", "Wiki Init (raw/ + wiki/ + INDEX.md + git init)")
 end
 

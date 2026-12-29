@@ -12,7 +12,7 @@ M.HELP_SECTIONS = {
     title = "Navigation",
     items = {
       { key = "j / k", desc = "Next / previous Agent (skips headers & dividers)" },
-      { key = "<Tab>", desc = "Jump between INSTALLED and DISCOVER sections" },
+      { key = "<Tab>", desc = "Jump between Installed and Discover sections" },
       { key = "gg / G", desc = "Jump to first / last Agent" },
       { key = "<C-h> / <C-l>", desc = "Switch focus between Explorer, Center, and Dock" },
     },
@@ -30,8 +30,8 @@ M.HELP_SECTIONS = {
     title = "Manage & Inspect",
     items = {
       { key = "K / i", desc = "Inspect Agent details (role, path, jobs, configs)" },
-      { key = "d", desc = "Set highlighted Agent as MAIN (default)" },
-      { key = "m", desc = "Assign global Role (worker / helper / auditor / none)" },
+      { key = "d", desc = "Set highlighted Agent as Main (default)" },
+      { key = "m", desc = "Assign global Role (Worker / Helper / Auditor / None)" },
       { key = "c", desc = "Edit highlighted Agent's CLI config files" },
       { key = "R / x", desc = "Restart / kill running instance of highlighted Agent" },
       { key = "y", desc = "Copy binary path (or install command) to clipboard" },
@@ -41,7 +41,7 @@ M.HELP_SECTIONS = {
     title = "Filter & View",
     items = {
       { key = "/  or  f", desc = "Filter Agents by name or vendor (<Esc> clears)" },
-      { key = "H", desc = "Toggle DISCOVER section visibility" },
+      { key = "H", desc = "Toggle Discover section visibility" },
       { key = "r", desc = "Rescan PATH and refresh running statuses" },
       { key = "? / g?", desc = "Toggle this keymap help popup" },
       { key = "q", desc = "Close CLI Agent Dock" },
@@ -239,14 +239,14 @@ end
 ---@return boolean
 function M.set_default(entry, ensure_registered, on_refresh)
   if type(entry) ~= "table" or (not entry.installed and not entry.running) then
-    vim.notify("aVim: only an installed Agent can be set as MAIN", vim.log.levels.WARN)
+    vim.notify("aVim: only an installed Agent can be set as Main", vim.log.levels.WARN)
     return false
   end
   if not entry.configured then
     ensure_registered(entry)
   end
   roles.set_main(entry.id)
-  vim.notify("aVim: MAIN Agent set to " .. entry.name .. " (" .. entry.id .. ")", vim.log.levels.INFO)
+  vim.notify("aVim: Main Agent set to " .. entry.name .. " (" .. entry.id .. ")", vim.log.levels.INFO)
   if type(on_refresh) == "function" then
     on_refresh()
   end
@@ -271,11 +271,11 @@ function M.assign_role(entry, ensure_registered, on_refresh)
     has[r] = true
   end
   local items = {
-    { id = "main", label = "main      — Planner & orchestrator (unique)" .. (has.main and "  [active]" or "") },
-    { id = "worker", label = "worker    — Primary executor & code builder" .. (has.worker and "  [active]" or "") },
-    { id = "helper", label = "helper    — Read-only file / docs / web assistant" .. (has.helper and "  [active]" or "") },
-    { id = "auditor", label = "auditor   — Independent quality gatekeeper & critic" .. (has.auditor and "  [active]" or "") },
-    { id = "none", label = "none      — Clear secondary roles (manual summon only)" },
+    { id = "main", label = "Main      — Planner & orchestrator (unique)" .. (has.main and "  [active]" or "") },
+    { id = "worker", label = "Worker    — Primary executor & code builder" .. (has.worker and "  [active]" or "") },
+    { id = "helper", label = "Helper    — Read-only file / docs / web assistant" .. (has.helper and "  [active]" or "") },
+    { id = "auditor", label = "Auditor   — Independent quality gatekeeper & critic" .. (has.auditor and "  [active]" or "") },
+    { id = "none", label = "None      — Clear secondary roles (manual summon only)" },
   }
   vim.ui.select(items, {
     prompt = ("Assign global Role for %s (%s):"):format(entry.name, entry.id),

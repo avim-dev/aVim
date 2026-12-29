@@ -110,7 +110,7 @@ local function build_tab_rows(tab_id, close_and_run, rerender)
     local wf_val = ("%s · %s"):format(tostring(snap.default_workflow or "sdd"):upper(), tostring(snap.mode or "preset"))
 
     return {
-      { section = "ENVIRONMENT" },
+      { section = "Environment" },
       {
         pair = {
           { label = "Version",  value = ("aVim %s · Nvim %s"):format(avim_version(), nvim_version_str()) },
@@ -130,7 +130,7 @@ local function build_tab_rows(tab_id, close_and_run, rerender)
         },
       },
       { blank = true },
-      { section = "QUICK ACTIONS" },
+      { section = "Quick Actions" },
       {
         hotkey = "t",
         label = "Colorscheme",
@@ -197,7 +197,7 @@ local function build_tab_rows(tab_id, close_and_run, rerender)
 
   if tab_id == "loong" then
     local rows = {
-      { section = "THEME & LOONG" },
+      { section = "Theme & Loong" },
       {
         hotkey = "t",
         label = "Colorscheme Picker",
@@ -286,7 +286,7 @@ local function build_tab_rows(tab_id, close_and_run, rerender)
       rows[#rows + 1] = {
         hotkey = "c",
         label = "Transparent Background",
-        value = lc.transparent and "ON" or "OFF",
+        value = lc.transparent and "On" or "Off",
         value_hl = lc.transparent and "AVimSettingsValueAccent" or "AVimMuted",
         run = function()
           loong_cmd("transparent")
@@ -310,7 +310,7 @@ local function build_tab_rows(tab_id, close_and_run, rerender)
     end
 
     rows[#rows + 1] = { blank = true }
-    rows[#rows + 1] = { section = "EDITOR UI" }
+    rows[#rows + 1] = { section = "Editor UI" }
     rows[#rows + 1] = {
       hotkey = "m",
       label = "Input Mode",
@@ -326,7 +326,7 @@ local function build_tab_rows(tab_id, close_and_run, rerender)
     rows[#rows + 1] = {
       hotkey = "d",
       label = "Diagnostics Display",
-      value = diag_on and "ON" or "OFF",
+      value = diag_on and "On" or "Off",
       value_hl = diag_on and "AVimSettingsValueAccent" or "AVimMuted",
       run = function()
         vim.diagnostic.enable(not diag_on)
@@ -339,7 +339,7 @@ local function build_tab_rows(tab_id, close_and_run, rerender)
   if tab_id == "agents" then
     local cli_names = #runnable > 0 and table.concat(runnable, ", ") or "none found"
     return {
-      { section = "RUNTIME" },
+      { section = "Runtime" },
       {
         pair = {
           { label = "Main Agent", value = tostring(snap.main or "auto") },
@@ -348,7 +348,7 @@ local function build_tab_rows(tab_id, close_and_run, rerender)
       },
       { info = true, label = "Installed CLIs", value = ("%d ready  ·  %s"):format(#runnable, cli_names) },
       { blank = true },
-      { section = "CONFIGURE" },
+      { section = "Configure" },
       {
         hotkey = "m",
         label = "Toggle Workflow Mode (Preset / Simple)",
@@ -394,7 +394,7 @@ local function build_tab_rows(tab_id, close_and_run, rerender)
 
   -- System tab
   local rows = {
-    { section = "PLUGINS & HEALTH" },
+    { section = "Plugins & Health" },
     {
       hotkey = "P",
       label = "Plugin Manager",
@@ -425,7 +425,7 @@ local function build_tab_rows(tab_id, close_and_run, rerender)
     }
   end
   rows[#rows + 1] = { blank = true }
-  rows[#rows + 1] = { section = "CUSTOMIZATION & UPDATES" }
+  rows[#rows + 1] = { section = "Customization & Updates" }
   rows[#rows + 1] = {
     hotkey = "u",
     label = "Customize aVim with AI",
@@ -823,7 +823,7 @@ function M.setup()
   local actions = require("avim.core.actions")
   actions.map("n", "<leader>SS", "<cmd>AVimSettings<cr>", {
     group = "Settings",
-    desc = "Settings center",
+    desc = "Center",
     label = "Open floating Settings Center (:AVimSettings)",
     cmd = "AVimSettings",
   })
@@ -835,7 +835,7 @@ function M.setup()
     end
   end, {
     group = "Settings",
-    desc = "Plugin manager",
+    desc = "Plugins",
     label = "Open plugin manager (:Lazy)",
   })
 end

@@ -21,11 +21,11 @@ local GROUP_ORDER = {
 
 local LEADER_GROUPS = {
   { "<leader>a", group = "Agent" },
-  { "<leader>av", group = "Vertical split Agent" },
-  { "<leader>as", group = "Horizontal split Agent" },
-  { "<leader>at", group = "New tab Agent" },
-  { "<leader>af", group = "Chat with file" },
-  { "<leader>am", group = "Send to Agent" },
+  { "<leader>av", group = "Split right" },
+  { "<leader>as", group = "Split below" },
+  { "<leader>at", group = "New tab" },
+  { "<leader>af", group = "File" },
+  { "<leader>am", group = "Send" },
   { "<leader>p", group = "Workflow" },
   { "<leader>f", group = "Files" },
   { "<leader>s", group = "Search" },

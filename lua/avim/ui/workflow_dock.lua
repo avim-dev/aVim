@@ -210,10 +210,10 @@ local function render_dock(buf, win, state)
   local snap = roles.snapshot()
   local is_preset = (snap.mode or "preset") == "preset"
   local mode_hdr_r = "m"
-  local mhdr_gap = math.max(1, inner_w - vim.fn.strdisplaywidth("MODE") - vim.fn.strdisplaywidth(mode_hdr_r))
+  local mhdr_gap = math.max(1, inner_w - vim.fn.strdisplaywidth("Mode") - vim.fn.strdisplaywidth(mode_hdr_r))
   push({
     { pad },
-    { "MODE", "AVimSection" },
+    { "Mode", "AVimSection" },
     { string.rep(" ", mhdr_gap) },
     { mode_hdr_r, "AVimKey" },
   })
@@ -240,7 +240,7 @@ local function render_dock(buf, win, state)
   push_blank()
 
   -- Workflows section header
-  local hdr_left = "WORKFLOWS"
+  local hdr_left = "Workflows"
   local hdr_right = active_count > 0 and (active_count .. " active") or (#items .. " ready")
   local hdr_gap = math.max(1, inner_w - vim.fn.strdisplaywidth(hdr_left) - vim.fn.strdisplaywidth(hdr_right))
   push({
@@ -295,7 +295,7 @@ local function render_dock(buf, win, state)
 
   -- Settings & Custom Workflow section
   push_blank()
-  push({ { pad }, { "CONFIGURE", "AVimSection" } })
+  push({ { pad }, { "Configure", "AVimSection" } })
   push_blank()
 
   local cfg_entries = {
@@ -668,7 +668,7 @@ function M.setup()
   actions.map("n", "<leader>pl", "<cmd>AVimWorkflowDock<cr>", {
     group = "Workflow",
     module = "workflow",
-    desc = "Workflow list",
+    desc = "List",
     label = "Toggle Workflow list (:AVimWorkflowDock)",
     cmd = "AVimWorkflowDock",
   })

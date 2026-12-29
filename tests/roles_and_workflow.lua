@@ -347,7 +347,7 @@ local ok_test, test_err = pcall(function()
   -- Press `a` hotkey inside popup to drill into +Agent submenu, then `<BS>` to go back to root
   vim.api.nvim_feedkeys("a", "x", false)
   local cm_sub_txt = table.concat(vim.api.nvim_buf_get_lines(cm_buf, 0, -1, false), "\n")
-  assert_true(cm_sub_txt:find("Back", 1, true) ~= nil and cm_sub_txt:find("Open default Agent", 1, true) ~= nil and cm_sub_txt:find("␣aa", 1, true) ~= nil, "Leader Menu drills into concise which-key +Agent submenu")
+  assert_true(cm_sub_txt:find("Back", 1, true) ~= nil and cm_sub_txt:find("Default", 1, true) ~= nil and cm_sub_txt:find("␣aa", 1, true) ~= nil, "Leader Menu drills into concise which-key +Agent submenu")
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<BS>", true, false, true), "x", false)
   local cm_back_txt = table.concat(vim.api.nvim_buf_get_lines(cm_buf, 0, -1, false), "\n")
   assert_true(cm_back_txt:find("+Workflow", 1, true) ~= nil, "Leader Menu <BS> returns cleanly to root")
@@ -404,20 +404,50 @@ local ok_test, test_err = pcall(function()
   vim.cmd("tabnew")
   dash.open({ cockpit = true })
   local wins_before_term = count_normal_wins(0)
-  km_mod.toggle_terminal()
-  vim.wait(80, function() return false end, 20)
-  local term_win_open = vim.api.nvim_get_current_win()
-  local term_buf_open = vim.api.nvim_win_get_buf(term_win_open)
-  assert_eq(vim.b[term_buf_open].avim_bottom_term, true, "bottom terminal buffer flagged with avim_bottom_term")
-  assert_eq(count_normal_wins(0), wins_before_term + 1, "bottom terminal splits below without dismissing Dashboard")
-  -- Pressing `q` in Normal mode hides bottom terminal (never quits aVim)
-  local q_map = vim.fn.maparg("q", "n", false, true)
-  assert_true(type(q_map) == "table" and type(q_map.callback) == "function", "bottom terminal maps buffer-local `q` to hide")
-  km_mod.toggle_terminal()
-  assert_eq(count_normal_wins(0), wins_before_term, "second toggle_terminal hides bottom terminal cleanly")
-  assert_true(vim.api.nvim_buf_is_valid(term_buf_open), "hidden bottom terminal stays alive in background")
-  pcall(vim.api.nvim_buf_delete, term_buf_open, { force = true })
+  local orig_shell = vim.o.shell
+  local is_win = vim.fn.has("win32") == 1 or vim.fn.has("win64") == 1
+  local keepalive_shell = vim.fn.tempname() .. (is_win and ".cmd" or ".sh")
+  if is_win then
+    vim.fn.writefile({
+      ("@\"%s\" --headless -u NONE -c \"lua vim.wait(10000, function() return false end)\" -c qa"):format(vim.v.progpath),
+    }, keepalive_shell)
+  else
+    vim.fn.writefile({
+      "#!/bin/sh",
+      ("exec \"%s\" --headless -u NONE -c 'lua vim.wait(10000, function() return false end)' -c qa"):format(vim.v.progpath),
+    }, keepalive_shell)
+    vim.fn.setfperm(keepalive_shell, "rwxr-xr-x")
+  end
+  vim.o.shell = keepalive_shell
+  local term_buf_open = nil
+  local ok_term_test, term_test_err = pcall(function()
+    km_mod.toggle_terminal()
+    vim.wait(80, function() return false end, 20)
+    local term_win_open = vim.api.nvim_get_current_win()
+    term_buf_open = vim.api.nvim_win_get_buf(term_win_open)
+    assert_eq(vim.b[term_buf_open].avim_bottom_term, true, "bottom terminal buffer flagged with avim_bottom_term")
+    assert_eq(count_normal_wins(0), wins_before_term + 1, "bottom terminal splits below without dismissing Dashboard")
+    -- Pressing `q` in Normal mode hides bottom terminal (never quits aVim)
+    local q_map = vim.fn.maparg("q", "n", false, true)
+    assert_true(type(q_map) == "table" and type(q_map.callback) == "function", "bottom terminal maps buffer-local `q` to hide")
+    km_mod.toggle_terminal()
+    assert_eq(count_normal_wins(0), wins_before_term, "second toggle_terminal hides bottom terminal cleanly")
+    assert_true(vim.api.nvim_buf_is_valid(term_buf_open), "hidden bottom terminal stays alive in background")
+  end)
+  if term_buf_open and vim.api.nvim_buf_is_valid(term_buf_open) then
+    local jid = vim.b[term_buf_open].terminal_job_id
+    if type(jid) == "number" and jid > 0 then
+      pcall(vim.fn.jobstop, jid)
+      pcall(vim.fn.jobwait, { jid }, 500)
+    end
+    pcall(vim.api.nvim_buf_delete, term_buf_open, { force = true })
+  end
+  vim.o.shell = orig_shell
+  pcall(vim.fn.delete, keepalive_shell)
   pcall(vim.cmd, "tabclose!")
+  if not ok_term_test then
+    error(term_test_err)
+  end
 
   -- Explorer `?` help popup opens and closes cleanly
   local exp_mod = require("avim.explorer")

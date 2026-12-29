@@ -16,7 +16,7 @@ local function wire_keymaps()
   -- Quick double-tap: open/toggle default Agent in right vertical split (+ <M-a> from terminal)
   amap("<leader>aa", agent.toggle_agent, {
     key = "<leader>aa / <M-a>",
-    desc = "Open default Agent",
+    desc = "Default",
     label = "Open / toggle default Agent in right vertical split",
   })
   map("n", "<M-a>", agent.toggle_agent, { desc = "Toggle Agent split" })
@@ -54,25 +54,25 @@ local function wire_keymaps()
     {
       key = "v",
       label = "Vertical split Agent",
-      default_desc = "Default Agent (vsplit)",
+      default_desc = "Default",
       open = function(prof) require("agent-buffer").open(prof, { smods = { vertical = true } }) end,
     },
     {
       key = "s",
       label = "Horizontal split Agent",
-      default_desc = "Default Agent (hsplit)",
+      default_desc = "Default",
       open = function(prof) require("agent-buffer").open(prof, { smods = { horizontal = true } }) end,
     },
     {
       key = "t",
       label = "New tab Agent",
-      default_desc = "Default Agent (tab)",
+      default_desc = "Default",
       open = function(prof) require("agent-buffer").open(prof, { smods = { tab = 0 } }) end,
     },
     {
       key = "f",
       label = "Chat with current file",
-      default_desc = "Default Agent with current file",
+      default_desc = "Default",
       open = function(prof) require("agent-buffer").open_current_file({ profile = prof }) end,
     },
   }
@@ -95,14 +95,14 @@ local function wire_keymaps()
 
   -- Send / Message to Agent submenu (<leader>am*)
   amap("<leader>amf", function() agent.send_current_file({ submit = false }) end, {
-    desc = "Chat with current file",
+    desc = "File",
     label = "Send current file to Agent",
   })
   amap("<leader>aml", function() agent.send_location({ submit = false }) end, {
-    desc = "Chat with current line",
+    desc = "Line",
     label = "Send current file:line to Agent",
   })
-  map("x", "<leader>amv", function() agent.send_visual({ submit = false }) end, { desc = "Chat with selection" })
+  map("x", "<leader>amv", function() agent.send_visual({ submit = false }) end, { desc = "Selection" })
   actions.register({
     group = "Agent",
     key = "<leader>amv",
@@ -111,7 +111,7 @@ local function wire_keymaps()
     when = has_ab,
   })
   amap("<leader>amm", function() agent.message_agent() end, {
-    desc = "Send custom message",
+    desc = "Message",
     label = "Send custom message to Agent",
   })
   map("x", "<leader>amm", function()
@@ -120,7 +120,7 @@ local function wire_keymaps()
     local esc = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
     vim.api.nvim_feedkeys(esc, "nx", false)
     agent.message_agent({ selection = table.concat(region, "\n") })
-  end, { desc = "Send selection + message" })
+  end, { desc = "Message" })
 
   -- Keep advanced Agent lifecycle actions searchable in aVim Menu without cluttering <leader>a
   actions.register_many({

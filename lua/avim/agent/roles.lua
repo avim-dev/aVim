@@ -12,11 +12,11 @@ local M = {}
 M.VALID_ROLES = { "main", "worker", "helper", "auditor", "wiki" }
 
 local ROLE_SHORT = {
-  main = "MAIN",
-  worker = "WORKER",
-  helper = "HELPER",
-  auditor = "AUDITOR",
-  wiki = "WIKI",
+  main = "Main",
+  worker = "Worker",
+  helper = "Helper",
+  auditor = "Auditor",
+  wiki = "Wiki",
 }
 
 local DEFAULT_ROLE_NOTES = {
@@ -311,7 +311,7 @@ function M.roles_for(id, snap)
   return out, (snap.main == id and snap.main_auto == true)
 end
 
----Return a compact uppercase badge string for Agent Dock display (e.g. `"MAIN"` or `"WORKER/AUDITOR"`).
+---Return a compact Title-Case badge string for Agent Dock display (e.g. `"Main"` or `"Worker/Auditor"`).
 ---@param id string
 ---@param snap? table optional precomputed snapshot to reuse across list rendering
 ---@return string|nil badge, boolean is_main
@@ -325,9 +325,9 @@ function M.badge_for(id, snap)
   for _, r in ipairs(list) do
     if r == "main" then
       is_main = true
-      parts[#parts + 1] = is_auto and "MAIN*" or "MAIN"
+      parts[#parts + 1] = is_auto and "Main*" or "Main"
     else
-      parts[#parts + 1] = ROLE_SHORT[r] or r:upper()
+      parts[#parts + 1] = ROLE_SHORT[r] or (r:sub(1, 1):upper() .. r:sub(2))
     end
   end
   return table.concat(parts, "/"), is_main

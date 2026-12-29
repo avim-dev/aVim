@@ -1,5 +1,5 @@
 -- Dedicated Workspace Mode layouts launched from the minimalist aVim Dashboard:
---   1. Code     : Left File Tree | Center Edit Buffer | Right Main Agent
+--   1. Coding   : Left File Tree | Right Edit Buffer
 --   2. Agent    : Left Agent List (installed, discover & roles) | Right Agent Buffer
 --   3. Workflow : Left Workflow List (engines, presets & custom) | Right Workflow Layout
 
@@ -196,10 +196,9 @@ local function get_ab()
   return nil
 end
 
----Mode 1: Review / Code Layout
----  Left   : File Tree (NvimTree)
----  Center : Edit Buffer (existing file, spec.md/README.md, or clean buffer)
----  Right  : Main CLI Agent
+---Mode 1: Coding Layout
+---  Left  : File Tree (NvimTree)
+---  Right : Edit Buffer (existing project file, spec.md/README.md, or clean buffer)
 ---@param opts? { root?: string }
 function M.open_code(opts)
   opts = opts or {}
@@ -208,22 +207,22 @@ function M.open_code(opts)
 
   local prev_lr = vim.o.lazyredraw
   vim.o.lazyredraw = true
-  local center_win = host_win
+  local edit_win = host_win
   local ok, err = pcall(function()
-    vim.api.nvim_set_current_win(center_win)
+    vim.api.nvim_set_current_win(edit_win)
 
-    -- Center: load an existing real buffer inside `root`, a canonical project file, or a clean editing buffer
+    -- Right: load an existing real buffer inside `root`, a canonical project file, or a clean editing buffer
     local existing_buf = find_existing_edit_buf(root)
     if existing_buf then
-      vim.api.nvim_win_set_buf(center_win, existing_buf)
+      vim.api.nvim_win_set_buf(edit_win, existing_buf)
     else
       local candidate = pick_initial_project_file(root)
       if candidate then
         fs.open_file(candidate)
-        center_win = vim.api.nvim_get_current_win()
+        edit_win = vim.api.nvim_get_current_win()
       else
         vim.cmd("enew")
-        center_win = vim.api.nvim_get_current_win()
+        edit_win = vim.api.nvim_get_current_win()
       end
     end
 
@@ -235,35 +234,16 @@ function M.open_code(opts)
       end
     end
 
-    -- Right: Main CLI Agent (only when at least one runnable CLI exists)
-    local ab = get_ab()
-    local runnable = agent.runnable_profiles()
-    if ab and #runnable > 0 then
-      local snap = roles.snapshot()
-      local main_prof = snap.main
-      if vim.api.nvim_win_is_valid(center_win) then
-        vim.api.nvim_set_current_win(center_win)
-      end
-      local agent_buf = ab.open(main_prof, { smods = { vertical = true }, cwd = root })
-      local agent_win = vim.api.nvim_get_current_win()
-      if agent_buf and vim.api.nvim_buf_is_valid(agent_buf) then
-        apply_terminal_wo(agent_win)
-        agent.mark_focused(agent_buf)
-        local target_w = math.min(68, math.max(40, math.floor(vim.o.columns * 0.36)))
-        pcall(vim.api.nvim_win_set_width, agent_win, target_w)
-      end
-    end
-
-    -- Keep focus in the Center Edit Buffer in Normal mode so the user can read/edit immediately
-    if vim.api.nvim_win_is_valid(center_win) then
-      vim.api.nvim_set_current_win(center_win)
+    -- Keep focus in the Edit Buffer in Normal mode so the user can read/edit immediately
+    if vim.api.nvim_win_is_valid(edit_win) then
+      vim.api.nvim_set_current_win(edit_win)
       pcall(vim.cmd, "stopinsert")
     end
   end)
   vim.o.lazyredraw = prev_lr
   refresh_chrome()
   if not ok then
-    vim.notify("aVim: failed to open Code layout: " .. tostring(err), vim.log.levels.ERROR)
+    vim.notify("aVim: failed to open Coding layout: " .. tostring(err), vim.log.levels.ERROR)
   end
 end
 

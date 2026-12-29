@@ -37,7 +37,7 @@ return {
         if ok_gs then
           require("avim.core.keymaps").map_default("n", "<leader>gb", function()
             gs.toggle_current_line_blame()
-          end, { buffer = bufnr, desc = "Git: toggle inline line blame" })
+          end, { buffer = bufnr, desc = "Blame" })
         end
         if base_attach then
           base_attach(bufnr)

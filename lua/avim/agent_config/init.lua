@@ -319,7 +319,7 @@ function M.setup()
   local actions = require("avim.core.actions")
   actions.map("n", "<leader>Sc", function()
     M.pick()
-  end, { group = "Settings", module = "agent_config", desc = "CLI Agent configs", label = "Edit CLI Agent config file (<leader>aR restarts)", cmd = "AVimAgentConfig" })
+  end, { group = "Settings", module = "agent_config", desc = "CLI configs", label = "Edit CLI Agent config file (<leader>aR restarts)", cmd = "AVimAgentConfig" })
 end
 
 return M

@@ -329,7 +329,7 @@ function M.setup()
   require("avim.core.actions").map("n", "<leader>fp", "<cmd>AVimProject<cr>", {
     group = "Project",
     module = "workspace",
-    desc = "Project: switch workspace",
+    desc = "Projects",
     label = "Switch project workspace (:AVimProject)",
     cmd = "AVimProject",
   })
