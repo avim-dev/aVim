@@ -221,7 +221,7 @@ function M.toggle_zoom_agent(agent)
     local b = vim.api.nvim_win_get_buf(w)
     if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == "avim-review-files" then
       vim.notify(
-        "aVim: Agent-only zoom is disabled inside Diff Review tab (use <leader>aa to toggle Agent split, or q to close Review)",
+        "aVim: Agent-only zoom is disabled inside Diff Review tab (use <leader>a<space> to toggle Agent split, or q to close Review)",
         vim.log.levels.INFO
       )
       return "split"
@@ -321,7 +321,7 @@ function M.cycle_running(agent, delta)
   delta = (delta == -1) and -1 or 1
   local items = agent.running()
   if #items == 0 then
-    vim.notify("aVim: no running agent buffers (press <leader>aa to start one)", vim.log.levels.INFO)
+    vim.notify("aVim: no running agent buffers (press <leader>a<space> to start one)", vim.log.levels.INFO)
     return nil
   end
   table.sort(items, function(a, b)
@@ -363,7 +363,7 @@ function M.split_running(agent)
   end
   if #others == 0 then
     vim.notify(
-      "aVim: no other running agent to split side-by-side (press <leader>av or <leader>aa to start one)",
+      "aVim: no other running agent to split side-by-side (press <leader>av or <leader>a<space> to start one)",
       vim.log.levels.INFO
     )
     return false

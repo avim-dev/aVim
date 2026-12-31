@@ -20,7 +20,7 @@ else
   export XDG_CONFIG_HOME="$AVIM_PARENT"
   export NVIM_APPNAME="$AVIM_DIRNAME"
   if [ "$NVIM_APPNAME" = "nvim" ]; then
-    printf 'aVim notice: repo directory is named "nvim"; rename it (e.g. "aVim") to isolate data/state dirs.\n' >&2
+    printf 'aVim notice: repo directory is named "nvim"; rename it (e.g. "avim") to isolate data/state dirs.\n' >&2
   fi
 fi
 

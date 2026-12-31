@@ -18,7 +18,7 @@ You are helping the user install and initialize **aVim** (`https://github.com/av
 
 1. **Keep it effortless (1 short round, 4 questions max)**: Present the 4 questions below in **one** compact message with recommended defaults pre-marked, and tell the user they can simply reply **`defaults`**. Do **not** ask about minor editor tweaks (indentation, wrap, clipboard, LSPs, themes) — aVim ships with opinionated defaults and `:AVimCustomize` handles any later tweaks.
 2. **AI decides; deterministic scripts verify**: Always run the bundled read-only preflight (`scripts/preflight.lua`) and the isolated startup verifier (`scripts/verify-user.lua`).
-3. **Never clobber existing Neovim configs**: Default to isolated side-by-side coexistence via `bin/avim` (`bin/avim.cmd` on Windows, `NVIM_APPNAME=aVim`). Never overwrite or delete `~/.config/nvim` or `%LOCALAPPDATA%\nvim` without explicit confirmation and a backup.
+3. **Never clobber existing Neovim configs**: Default to isolated side-by-side coexistence via `bin/avim` (`bin/avim.cmd` on Windows, `NVIM_APPNAME=avim`). Never overwrite or delete `~/.config/nvim` or `%LOCALAPPDATA%\nvim` without explicit confirmation and a backup.
 4. **Ask before modifying system state**: Show the exact command and wait for explicit approval before installing/upgrading Neovim or editing shell profiles (`.zshrc`, `.bashrc`, PowerShell `$PROFILE`).
 5. **Never request credentials**: Never ask the user to paste API keys, tokens, or secrets into chat or `lua/user/`.
 6. **Write only to `lua/user/` inside `<AVIM_ROOT>`**: Never modify core files (`init.lua`, `lua/avim/**`, `scripts/**`); external shell profile edits in Step 3 require explicit user approval per Rule 4.
@@ -28,7 +28,7 @@ You are helping the user install and initialize **aVim** (`https://github.com/av
 ## Step 1 — Environment Check & Clone
 
 1. Check OS, `git --version`, and `nvim --version` (**requires Neovim 0.13+**). If `git` is missing or Neovim is `< 0.13`, propose the exact install/upgrade command and wait for user approval.
-2. Use the standard isolated clone path — `~/.config/aVim` (macOS/Linux) or `%USERPROFILE%\aVim` (Windows) — unless the user explicitly requested a different path (only ask before cloning if the default directory already exists and is non-empty). `bin/avim` anchors `XDG_CONFIG_HOME` to the parent of `<AVIM_ROOT>` and sets `NVIM_APPNAME` from the folder name, so any clone path works identically in isolation:
+2. Use the standard isolated clone path — `~/.config/avim` (macOS/Linux) or `%LOCALAPPDATA%\avim` (Windows) — unless the user explicitly requested a different path (only ask before cloning if the default directory already exists and is non-empty). `bin/avim` anchors `XDG_CONFIG_HOME` to the parent of `<AVIM_ROOT>` and sets `NVIM_APPNAME` from the folder name (`avim` -> `~/.local/share/avim`, `~/.local/state/avim`, or `%LOCALAPPDATA%\avim-data` on Windows), so existing `nvim` configs stay completely untouched:
 
 ```sh
 git clone https://github.com/avim-dev/aVim.git "<AVIM_ROOT>"
@@ -105,7 +105,7 @@ Only if the user approved adding the `avim` shell shortcut, show the exact line 
 
 ## Step 4 — Install Mandatory Skills & Verify
 
-1. **Install mandatory bundled skills** (`sdd`, `audit`, `wiki`, `engineering-principles`, plus `buffer` from `agent-buffer.nvim`) into every detected CLI Agent's skill directory:
+1. **Install mandatory bundled skills** (`avim`, `sdd`, `audit`, `wiki`, `workflow`, `engineering-principles`, plus `buffer` from `agent-buffer.nvim`) into every detected CLI Agent's skill directory:
 
 ```sh
 nvim --headless -u NONE -l "<AVIM_ROOT>/scripts/install-skills.lua"

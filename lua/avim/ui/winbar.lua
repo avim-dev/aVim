@@ -19,6 +19,9 @@ end
 function M.buffer_label(bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
   local ft = vim.bo[bufnr].filetype
+  if vim.b[bufnr].avim_scratch then
+    return "Scratchpad"
+  end
   if ft == "avim-dashboard" then
     return "aVim Dashboard"
   end
@@ -75,7 +78,9 @@ function M.render()
   end
   local bufnr = vim.api.nvim_win_get_buf(win)
   local ft = vim.bo[bufnr].filetype
-  if ft == "avim-dashboard" or ft == "avim-help" or ft == "avim-spacer" then
+  if ft == "avim-dashboard" or ft == "avim-help" or ft == "avim-spacer"
+    or ft == "snacks_picker_list" or ft == "snacks_picker_input" or ft == "snacks_layout_box"
+  then
     return ""
   end
 
@@ -87,14 +92,37 @@ function M.render()
     end
   end
 
-  -- When loong.card_frame draws a titled card border on row 0 (top/full anchors), reserve row 0;
-  -- for bottom-anchored cards (e.g. avim-agent-dock), keep row 0 open canvas with no winbar.
+  -- When loong.card_frame draws a titled card border on row 0 (top/full anchors), reserve row 0
+  -- using the sidebar's elevated surface highlight so there is zero color seam under the title bar.
   local cf = package.loaded["loong.card_frame"]
   if type(cf) == "table" and type(cf.is_framed_ft) == "function" and cf.is_framed_ft(ft) then
     if type(cf.needs_winbar_spacer) == "function" and not cf.needs_winbar_spacer(ft) then
       return ""
     end
-    return "%#Normal# "
+    return "%#AVimDockNormal# "
+  end
+
+  -- Left-docked sidebars already own the top BufferLine offset header bar; never stack a duplicate WinBar below it.
+  if ft == "avim-agent-dock" or ft == "avim-workflow-dock" or ft == "avim-review-files" or ft == "NvimTree" then
+    return ""
+  end
+
+  -- When top bufferline cards are visible and only one non-sidebar content pane is open
+  -- (no Pane Group / multi-split), avoid duplicating the filename right underneath bufferline.
+  if vim.o.showtabline == 2 then
+    local content_count = 0
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
+        local wb = vim.api.nvim_win_get_buf(w)
+        local wft = vim.api.nvim_buf_is_valid(wb) and vim.bo[wb].filetype or ""
+        if wft ~= "NvimTree" and wft ~= "neo-tree" and wft ~= "snacks_picker_list" and wft ~= "snacks_picker_input" and wft ~= "snacks_layout_box" and wft ~= "avim-agent-dock" and wft ~= "avim-workflow-dock" and wft ~= "avim-review-files" and wft ~= "avim-spacer" then
+          content_count = content_count + 1
+        end
+      end
+    end
+    if content_count <= 1 and vim.bo[bufnr].buftype == "" and not vim.b[bufnr].avim_review_head then
+      return ""
+    end
   end
 
   local focused = (win == vim.api.nvim_get_current_win())

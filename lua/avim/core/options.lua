@@ -54,6 +54,7 @@ function M.setup(user_opts)
   set_default("laststatus", 3) -- global statusline flush with window bottom
   set_default("number", true)
   set_default("relativenumber", true)
+  set_default("numberwidth", 4)
   set_default("signcolumn", "yes")
   set_default("cursorline", true)
   set_default("cmdheight", 0) -- hide empty bottom command bar until typing : or /
@@ -66,6 +67,21 @@ function M.setup(user_opts)
   local ok_sm, sm_info = pcall(vim.api.nvim_get_option_info2, "shortmess", {})
   if not (ok_sm and type(sm_info) == "table" and sm_info.was_set) then
     opt.shortmess:append("I") -- suppress default Neovim intro in favor of aVim dashboard
+  end
+
+  -- Suppress line-number gutter strictly on the initial empty/directory startup window (scope = "local"
+  -- so global vim.go.number / relativenumber / signcolumn / cursorline defaults are never mutated).
+  if vim.v.vim_did_enter == 0 and #vim.api.nvim_list_uis() > 0 then
+    local argc = vim.fn.argc()
+    local is_dash_launch = (argc == 0)
+      or (argc == 1 and vim.fn.isdirectory(tostring(vim.fn.argv(0) or "")) == 1)
+    if is_dash_launch then
+      local win0 = vim.api.nvim_get_current_win()
+      vim.api.nvim_set_option_value("number", false, { scope = "local", win = win0 })
+      vim.api.nvim_set_option_value("relativenumber", false, { scope = "local", win = win0 })
+      vim.api.nvim_set_option_value("signcolumn", "no", { scope = "local", win = win0 })
+      vim.api.nvim_set_option_value("cursorline", false, { scope = "local", win = win0 })
+    end
   end
 
   -- Editing defaults (thin, native)

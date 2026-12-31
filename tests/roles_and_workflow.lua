@@ -103,8 +103,8 @@ local ok_test, test_err = pcall(function()
   assert_eq(ap.configure().roles.auditor, nil, "clearing auditor role resets agent-powers roles.auditor to nil")
   assert_eq(ab.get_env().AVIM_ROLE_AUDITOR, nil, "clearing auditor removes AVIM_ROLE_AUDITOR from agent-buffer env")
 
-  -- 2. Flat 2-key <leader>p* surface (7 keys, zero Develop) + top-level <leader>A / <leader>W sidebar toggles
-  for _, lhs in ipairs({ "<leader>pp", "<leader>ps", "<leader>pS", "<leader>pa", "<leader>pA", "<leader>pw", "<leader>pW", "<leader>A", "<leader>W" }) do
+  -- 2. Flat 2-key <leader>p* surface (7 keys, zero Develop) + <leader>l* layout submenu
+  for _, lhs in ipairs({ "<leader>pp", "<leader>ps", "<leader>pS", "<leader>pa", "<leader>pA", "<leader>pw", "<leader>pW", "<leader>la", "<leader>lc", "<leader>lw" }) do
     local km = vim.fn.maparg(lhs, "n", false, true)
     assert_true(type(km) == "table" and (km.rhs ~= nil or km.callback ~= nil), "keymap bound: " .. lhs)
   end
@@ -347,7 +347,7 @@ local ok_test, test_err = pcall(function()
   -- Press `a` hotkey inside popup to drill into +Agent submenu, then `<BS>` to go back to root
   vim.api.nvim_feedkeys("a", "x", false)
   local cm_sub_txt = table.concat(vim.api.nvim_buf_get_lines(cm_buf, 0, -1, false), "\n")
-  assert_true(cm_sub_txt:find("Back", 1, true) ~= nil and cm_sub_txt:find("Default", 1, true) ~= nil and cm_sub_txt:find("␣aa", 1, true) ~= nil, "Leader Menu drills into concise which-key +Agent submenu")
+  assert_true(cm_sub_txt:find("Back", 1, true) ~= nil and cm_sub_txt:find("Default", 1, true) ~= nil and cm_sub_txt:find("␣a␣", 1, true) ~= nil, "Leader Menu drills into concise which-key +Agent submenu")
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<BS>", true, false, true), "x", false)
   local cm_back_txt = table.concat(vim.api.nvim_buf_get_lines(cm_buf, 0, -1, false), "\n")
   assert_true(cm_back_txt:find("+Workflow", 1, true) ~= nil, "Leader Menu <BS> returns cleanly to root")

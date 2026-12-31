@@ -13,9 +13,9 @@ local function wire_keymaps()
     actions.map("n", lhs, rhs, opts)
   end
 
-  -- Quick double-tap: open/toggle default Agent in right vertical split (+ <M-a> from terminal)
-  amap("<leader>aa", agent.toggle_agent, {
-    key = "<leader>aa / <M-a>",
+  -- Quick default trigger (<leader>a<space> / <M-a>): open/toggle default Agent in right vertical split
+  amap("<leader>a<space>", agent.toggle_agent, {
+    key = "<leader>a<space> / <M-a>",
     desc = "Default",
     label = "Open / toggle default Agent in right vertical split",
   })
@@ -37,7 +37,7 @@ local function wire_keymaps()
     replace_builtin_desc = ":previous",
   })
 
-  -- Streamlined per-Agent submenus using standard split keys: v (vertical) / s (horizontal) / t (tab) / f (chat with file)
+  -- Streamlined per-Agent submenus: v (vertical) / s (horizontal) / t (tab) / f (send file) / m (send visual)
   local AGENT_KEYS = {
     { key = "c", profile = "claude", label = "Claude Code" },
     { key = "x", profile = "codex", label = "Codex" },
@@ -71,17 +71,25 @@ local function wire_keymaps()
     },
     {
       key = "f",
-      label = "Chat with current file",
+      label = "Send current file to Agent",
       default_desc = "Default",
       open = function(prof) require("agent-buffer").open_current_file({ profile = prof }) end,
+    },
+    {
+      key = "m",
+      modes = { "n", "x" },
+      label = "Send visual selection to Agent",
+      default_desc = "Default",
+      open = function(prof) agent.send_visual({ profile = prof, submit = false }) end,
     },
   }
   for _, om in ipairs(OPEN_MODES) do
     local prefix = "<leader>a" .. om.key
-    map("n", prefix .. om.key, function() om.open(nil) end, { desc = om.default_desc })
+    local map_modes = om.modes or "n"
+    map(map_modes, prefix .. "<space>", function() om.open(nil) end, { desc = om.default_desc })
     for _, ak in ipairs(AGENT_KEYS) do
       if configured[ak.profile] then
-        map("n", prefix .. ak.key, function() om.open(ak.profile) end, { desc = ak.label })
+        map(map_modes, prefix .. ak.key, function() om.open(ak.profile) end, { desc = ak.label })
       end
     end
     actions.register({
@@ -92,35 +100,6 @@ local function wire_keymaps()
       when = has_ab,
     })
   end
-
-  -- Send / Message to Agent submenu (<leader>am*)
-  amap("<leader>amf", function() agent.send_current_file({ submit = false }) end, {
-    desc = "File",
-    label = "Send current file to Agent",
-  })
-  amap("<leader>aml", function() agent.send_location({ submit = false }) end, {
-    desc = "Line",
-    label = "Send current file:line to Agent",
-  })
-  map("x", "<leader>amv", function() agent.send_visual({ submit = false }) end, { desc = "Selection" })
-  actions.register({
-    group = "Agent",
-    key = "<leader>amv",
-    label = "Send visual selection to Agent",
-    cmd = function() agent.send_visual({ submit = false }) end,
-    when = has_ab,
-  })
-  amap("<leader>amm", function() agent.message_agent() end, {
-    desc = "Message",
-    label = "Send custom message to Agent",
-  })
-  map("x", "<leader>amm", function()
-    local mode = vim.fn.mode()
-    local region = vim.fn.getregion(vim.fn.getpos("v"), vim.fn.getpos("."), { type = mode })
-    local esc = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
-    vim.api.nvim_feedkeys(esc, "nx", false)
-    agent.message_agent({ selection = table.concat(region, "\n") })
-  end, { desc = "Message" })
 
   -- Keep advanced Agent lifecycle actions searchable in aVim Menu without cluttering <leader>a
   actions.register_many({

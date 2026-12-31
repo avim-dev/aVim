@@ -77,7 +77,7 @@ function M.apply_chrome()
   if vim.fn.exists("+winborder") == 1 then
     local ok_info, info = pcall(vim.api.nvim_get_option_info2, "winborder", {})
     if not (ok_info and type(info) == "table" and info.was_set) then
-      vim.opt.winborder = "single"
+      vim.opt.winborder = "solid"
     end
   end
 end
@@ -93,6 +93,8 @@ function M.apply()
   end
 
   local normal_hl = vim.api.nvim_get_hl(0, { name = "Normal", link = false }) or {}
+  local normal_sb_hl = vim.api.nvim_get_hl(0, { name = "NormalSB", link = false }) or {}
+  local normal_float_hl = vim.api.nvim_get_hl(0, { name = "NormalFloat", link = false }) or {}
   local stl_hl = vim.api.nvim_get_hl(0, { name = "StatusLine", link = false }) or {}
   local wb_hl = vim.api.nvim_get_hl(0, { name = "WinBar", link = false }) or {}
   local sep_hl = vim.api.nvim_get_hl(0, { name = "WinSeparator", link = false }) or {}
@@ -106,7 +108,8 @@ function M.apply()
   end
   set_default_hl("AVimCardBorder", { fg = border_fg })
 
-  -- Signature aVim wordmark matching assets/logo.svg (accessible dark/light contrast pairs)
+  -- Delegate float border/title/footer styling to the active colorscheme (loong.nvim sets unified surface bg)
+  local float_bg = normal_float_hl.bg or (lp and lp.surface)
   local word_fg = (lp and lp.fg) or normal_hl.fg or (is_light and "#111827" or "#F8FAFC")
   local accent_fg = (lp and (lp.ui_primary or lp.gold or lp.accent)) or title_hl.fg or (is_light and "#0F766E" or "#34D17F")
   local shadow_fg = (lp and lp.muted2) or (is_light and "#94A3B8" or "#525C70")
@@ -115,6 +118,12 @@ function M.apply()
   local brand_cyan = is_light and "#0369A1" or "#06B4CF"
   local future_purple = is_light and "#6D28D9" or "#A78BFA"
   local quote_muted = (lp and lp.muted) or (is_light and "#475569" or "#8B95A8")
+
+  set_default_hl("AVimFloatBorder", { link = "FloatBorder" })
+  set_default_hl("AVimFloatBorderActive", { fg = brand_teal, bg = float_bg })
+  set_default_hl("AVimFloatTitle", { link = "FloatTitle" })
+  set_default_hl("AVimFloatFooter", { link = "FloatFooter" })
+  set_default_hl("BufferLineOffsetTitle", { fg = accent_fg, bg = float_bg, bold = true })
 
   -- Clean upright UI typography hierarchy (never inherit italic Comment for panel labels/metadata)
   set_default_hl("AVimSection", { fg = brand_teal, bold = true, italic = false })
@@ -161,13 +170,19 @@ function M.apply()
   set_default_hl("AVimCatMuted", { fg = cat_dim })
   set_default_hl("AVimCatZzz", { fg = shadow_fg, italic = true })
 
-  -- LazyVim-inspired Settings Center tab pills & restrained value highlights
+  -- Settings Center segmented pills & iOS-style switch highlights
   local tab_pill_bg = (lp and (lp.surface or lp.surface2)) or (is_light and "#E2E8F0" or "#1A2226")
   local tab_active_fg = (lp and lp.bg) or (is_light and "#FFFFFF" or "#0F1117")
   local value_fg = (lp and lp.fg_dim) or (is_light and "#334155" or "#CBD5E1")
+  local sb_bg_ref = normal_sb_hl.bg or (lp and lp.bg_alt) or (is_light and "#E9DFCC" or "#12171A")
   set_default_hl("AVimSettingsTabActive", { fg = tab_active_fg, bg = brand_teal, bold = true, italic = false })
   set_default_hl("AVimSettingsTab", { fg = quote_muted, bg = tab_pill_bg, italic = false })
   set_default_hl("AVimSettingsTabKey", { fg = brand_teal, bg = tab_pill_bg, bold = true, italic = false })
+  set_default_hl("AVimSettingsNavSel", { fg = accent_fg, bg = (lp and lp.dousha) or tab_pill_bg, bold = true, italic = false })
+  set_default_hl("AVimSettingsNavItem", { fg = word_fg, bg = sb_bg_ref, italic = false })
+  set_default_hl("AVimSettingsNavMuted", { fg = quote_muted, bg = sb_bg_ref, italic = false })
+  set_default_hl("AVimSettingsSwitchOn", { fg = brand_green, bold = true, italic = false })
+  set_default_hl("AVimSettingsSwitchOff", { fg = quote_muted, italic = false })
   set_default_hl("AVimSettingsValue", { fg = value_fg, italic = false })
   set_default_hl("AVimSettingsValueAccent", { fg = brand_green, bold = true, italic = false })
 
@@ -237,23 +252,18 @@ function M.apply()
   set_default_hl("AVimAgentCursor", { fg = is_light and "#0E7490" or "#67E8F9", bold = true })
   set_default_hl("AVimAgentCustom", { fg = accent_fg, bold = true })
 
-  -- Canvas-matched sidebar surfaces so dynamic-height top/bottom rounded cards float cleanly with zero corner bleed
+  -- Sidebar surfaces inherit directly from the active colorscheme's NormalSB (owned by loong.nvim)
   if normal_hl.bg ~= nil then
-    local canvas_bg = (lp and lp.bg) or normal_hl.bg
-    set_default_hl("AVimDockNormal", { fg = word_fg, bg = canvas_bg })
-    set_default_hl("AVimDockNormalNC", { fg = stl_muted, bg = canvas_bg })
-    set_default_hl("AVimDockEndOfBuffer", { fg = canvas_bg, bg = canvas_bg })
-    set_default_hl("AVimCardTitleExplorer", { fg = (lp and (lp.cyan or lp.blue)) or "#06B4CF", bg = canvas_bg, bold = true })
-    set_default_hl("AVimCardTitleAgent", { fg = (lp and lp.green_bright) or "#5CF086", bg = canvas_bg, bold = true })
-    set_default_hl("AVimCardTitleWorkflow", { fg = (lp and (lp.gold or lp.cyan)) or "#24D198", bg = canvas_bg, bold = true })
-
-    vim.api.nvim_set_hl(0, "NvimTreeNormal", { fg = word_fg, bg = canvas_bg })
-    vim.api.nvim_set_hl(0, "NvimTreeNormalNC", { fg = stl_muted, bg = canvas_bg })
-    vim.api.nvim_set_hl(0, "NvimTreeEndOfBuffer", { fg = canvas_bg, bg = canvas_bg })
-    vim.api.nvim_set_hl(0, "NvimTreeWinSeparator", { fg = border_fg, bg = canvas_bg })
+    local sb_bg = normal_sb_hl.bg or (lp and lp.bg_alt) or normal_hl.bg
+    set_default_hl("AVimDockNormal", { fg = word_fg, bg = sb_bg })
+    set_default_hl("AVimDockNormalNC", { fg = stl_muted, bg = sb_bg })
+    set_default_hl("AVimDockEndOfBuffer", { fg = sb_bg, bg = sb_bg })
+    set_default_hl("AVimCardTitleExplorer", { fg = (lp and (lp.cyan or lp.blue)) or "#06B4CF", bg = sb_bg, bold = true })
+    set_default_hl("AVimCardTitleAgent", { fg = (lp and lp.green_bright) or "#5CF086", bg = sb_bg, bold = true })
+    set_default_hl("AVimCardTitleWorkflow", { fg = (lp and (lp.gold or lp.cyan)) or "#24D198", bg = sb_bg, bold = true })
   else
-    set_default_hl("AVimDockNormal", { link = "Normal" })
-    set_default_hl("AVimDockNormalNC", { link = "NormalNC" })
+    set_default_hl("AVimDockNormal", { link = "NormalSB" })
+    set_default_hl("AVimDockNormalNC", { link = "NormalSB" })
     set_default_hl("AVimDockEndOfBuffer", { link = "EndOfBuffer" })
     set_default_hl("AVimCardTitleExplorer", { fg = "#06B4CF", bold = true })
     set_default_hl("AVimCardTitleAgent", { fg = "#5CF086", bold = true })

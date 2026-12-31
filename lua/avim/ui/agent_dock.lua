@@ -489,11 +489,11 @@ function M.launch(entry, opts)
         or ab.open(entry.id, { smods = open_smods, cwd = cwd })
       if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
         local target_w = vim.api.nvim_get_current_win()
-        vim.wo[target_w].number = false
-        vim.wo[target_w].relativenumber = false
-        vim.wo[target_w].signcolumn = "no"
-        vim.wo[target_w].cursorline = false
-        vim.wo[target_w].wrap = false
+        pcall(vim.api.nvim_set_option_value, "number", false, { scope = "local", win = target_w })
+        pcall(vim.api.nvim_set_option_value, "relativenumber", false, { scope = "local", win = target_w })
+        pcall(vim.api.nvim_set_option_value, "signcolumn", "no", { scope = "local", win = target_w })
+        pcall(vim.api.nvim_set_option_value, "cursorline", false, { scope = "local", win = target_w })
+        pcall(vim.api.nvim_set_option_value, "wrap", false, { scope = "local", win = target_w })
         agent.mark_focused(bufnr)
         if #vim.api.nvim_list_uis() > 0 then
           pcall(vim.cmd, "startinsert")
@@ -610,6 +610,8 @@ local function render_dock(buf, win, state)
     return #body_lines
   end
 
+  push_blank()
+
   -- Active filter pill (when filtering)
   if filter ~= "" then
     local f_txt = truncate_display("Filter: " .. filter .. " (<Esc> clear)", inner_w)
@@ -617,33 +619,35 @@ local function render_dock(buf, win, state)
     push_blank()
   end
 
-  -- Installed section header with ready count
-  local inst_left = "Installed"
-  local inst_right = ("%d ready"):format(#installed_list)
-  local hdr_gap = math.max(1, inner_w - vim.fn.strdisplaywidth(inst_left) - vim.fn.strdisplaywidth(inst_right))
-  push({
-    { pad },
-    { inst_left, "AVimSection" },
-    { string.rep(" ", hdr_gap) },
-    { inst_right, #installed_list > 0 and "AVimBadgeActive" or "AVimMuted" },
-  })
+  -- Calm single-line grouped list (panel title lives in the top header bar; body uses section eyebrows)
+  local inst_left = "INSTALLED"
+  local inst_right = #installed_list > 0 and ("%d ready"):format(#installed_list) or ""
+  if inst_right ~= "" then
+    local hdr_gap = math.max(1, inner_w - vim.fn.strdisplaywidth(inst_left) - vim.fn.strdisplaywidth(inst_right))
+    push({
+      { pad },
+      { inst_left, "AVimSection" },
+      { string.rep(" ", hdr_gap) },
+      { inst_right, "AVimBadgeActive" },
+    })
+  else
+    push({ { pad }, { inst_left, "AVimSection" } })
+  end
   push_blank()
 
   if #installed_list == 0 then
-    local empty_msg = filter ~= "" and "No matching installed CLI" or "No CLI Agent on PATH"
+    local empty_msg = filter ~= "" and "No matching CLI" or "No CLI Agent on PATH"
     push({ { pad }, { truncate_display(empty_msg, inner_w), "AVimBadgeGate" } })
-    if filter == "" then
-      push({ { pad }, { truncate_display("Select below for install", inner_w), "AVimMuted" } })
-    end
-    push_blank()
   else
-    for idx, entry in ipairs(installed_list) do
+    for _, entry in ipairs(installed_list) do
       local dot = entry.running and "●" or "○"
       local dot_hl = entry.running and "AVimBadgeActive" or "AVimSubtle"
       local role_badge, is_main_role = roles.badge_for(entry.id, scan.roles_snapshot)
-      -- Only render explicit role badges (omit noisy default [READY] tags so real roles pop clearly)
       local tag_txt, tag_hl = "", nil
-      if role_badge then
+      if entry.running and entry.running_count > 1 then
+        tag_txt = "×" .. tostring(entry.running_count)
+        tag_hl = "AVimBadgeActive"
+      elseif role_badge then
         tag_txt = role_badge
         tag_hl = is_main_role and "AVimBrandGreen" or "AVimBadgeGate"
       elseif entry.is_default then
@@ -653,7 +657,7 @@ local function render_dock(buf, win, state)
 
       local prefix_w = 1 + 1 + vim.fn.strdisplaywidth(entry.logo) + 1 -- "● ✽ "
       local tag_w = vim.fn.strdisplaywidth(tag_txt)
-      local name_max = math.max(7, inner_w - prefix_w - (tag_w > 0 and (tag_w + 1) or 0))
+      local name_max = math.max(7, inner_w - prefix_w - (tag_w > 0 and (tag_w + 2) or 0))
       local name_txt = truncate_display(entry.name, name_max)
       local segs1 = {
         { pad },
@@ -661,7 +665,7 @@ local function render_dock(buf, win, state)
         { " " },
         { entry.logo, entry.hl },
         { " " },
-        { name_txt, "AVimLabel" },
+        { name_txt, entry.running and "AVimTitle" or "AVimLabel" },
       }
       if tag_w > 0 then
         local gap = math.max(1, inner_w - prefix_w - vim.fn.strdisplaywidth(name_txt) - tag_w)
@@ -670,40 +674,17 @@ local function render_dock(buf, win, state)
       end
       local r1 = push(segs1)
 
-      local state_txt = entry.running
-          and (entry.running_count > 1 and ("running ×" .. tostring(entry.running_count)) or "running")
-        or "idle"
-      local state_hl = entry.running and "AVimBadgeActive" or "AVimSubtle"
-      local key_txt = entry.hotkey or ""
-      local key_w = key_txt ~= "" and (vim.fn.strdisplaywidth(key_txt) + 1) or 0
-      local vendor_max = math.max(5, inner_w - 4 - vim.fn.strdisplaywidth(state_txt) - 3 - key_w)
-      local vendor_txt = truncate_display(entry.vendor, vendor_max)
-      local sub_left_w = 4 + vim.fn.strdisplaywidth(state_txt) + 3 + vim.fn.strdisplaywidth(vendor_txt)
-      local sub_gap = math.max(1, inner_w - sub_left_w - vim.fn.strdisplaywidth(key_txt))
-      local r2 = push({
-        { pad .. "    " },
-        { state_txt, state_hl },
-        { " · ", "AVimSubtle" },
-        { vendor_txt, "AVimMuted" },
-        { string.rep(" ", sub_gap) },
-        { key_txt, "AVimSubtle" },
-      })
-
       body_row_entries[r1] = entry
-      body_row_entries[r2] = entry
       body_nav_items[#body_nav_items + 1] = { rel_row = r1, section = "installed", entry = entry }
-
-      if idx < #installed_list then
-        push_blank()
-      end
     end
   end
 
   -- Discover section (collapsed by default for clean vertical breathing; press `H` to expand/collapse)
   if #scan.discover > 0 then
     push_blank()
-    local disc_left = (show_discover and "▾ " or "▸ ") .. "Discover"
-    local disc_right = show_discover and tostring(#discover_list) or (tostring(#scan.discover) .. " [H]")
+    push_blank()
+    local disc_left = (show_discover and "▾ " or "▸ ") .. "DISCOVER"
+    local disc_right = show_discover and tostring(#discover_list) or tostring(#scan.discover)
     local d_gap = math.max(1, inner_w - vim.fn.strdisplaywidth(disc_left) - vim.fn.strdisplaywidth(disc_right))
     push({
       { pad },
@@ -719,34 +700,20 @@ local function render_dock(buf, win, state)
       else
         for _, entry in ipairs(discover_list) do
           local logo_w = vim.fn.strdisplaywidth(entry.logo)
-          local left_fixed = 1 + 1 + logo_w + 1 -- "· ✧ "
-          local vendor_w = vim.fn.strdisplaywidth(entry.vendor)
-          local show_vendor = (inner_w - left_fixed - vendor_w - 2) >= 10
-          local name_max = show_vendor and (inner_w - left_fixed - vendor_w - 1) or math.max(8, inner_w - left_fixed)
-          local name_txt = truncate_display(entry.name, name_max)
-          local segs = {
+          local left_fixed = 1 + 1 + logo_w + 1
+          local name_txt = truncate_display(entry.name, math.max(8, inner_w - left_fixed))
+          local r = push({
             { pad .. "· ", "AVimSubtle" },
             { entry.logo, "AVimMuted" },
             { " " },
             { name_txt, "AVimMuted" },
-          }
-          if show_vendor then
-            local gap = math.max(1, inner_w - left_fixed - vim.fn.strdisplaywidth(name_txt) - vendor_w)
-            segs[#segs + 1] = { string.rep(" ", gap) }
-            segs[#segs + 1] = { entry.vendor, "AVimSubtle" }
-          end
-          local r = push(segs)
+          })
           body_row_entries[r] = entry
           body_nav_items[#body_nav_items + 1] = { rel_row = r, section = "discover", entry = entry }
         end
       end
     end
   end
-
-  push_blank()
-  local foot_raw = inner_w >= 26 and "d main · m role · H more" or "d main · m role · ? help"
-  local foot = truncate_display(foot_raw, inner_w)
-  push({ { pad }, { foot, "AVimSubtle" } })
 
   -- Top-anchored dynamic height: row 0 is reserved by winbar for the titled top border;
   -- append one trailing blank row so the dynamic bottom border never overlaps the footer hint.
@@ -851,14 +818,17 @@ function M.open(opts)
   local win = vim.api.nvim_get_current_win()
   vim.api.nvim_win_set_buf(win, buf)
 
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].foldcolumn = "0"
-  vim.wo[win].cursorline = true
-  vim.wo[win].wrap = false
-  vim.wo[win].winfixwidth = true
-  vim.wo[win].winhighlight = "Normal:AVimDockNormal,NormalNC:AVimDockNormalNC,EndOfBuffer:AVimDockEndOfBuffer"
+  local function lwo(k, v)
+    pcall(vim.api.nvim_set_option_value, k, v, { scope = "local", win = win })
+  end
+  lwo("number", false)
+  lwo("relativenumber", false)
+  lwo("signcolumn", "no")
+  lwo("foldcolumn", "0")
+  lwo("cursorline", true)
+  lwo("wrap", false)
+  lwo("winfixwidth", true)
+  lwo("winhighlight", "Normal:AVimDockNormal,NormalNC:AVimDockNormalNC,EndOfBuffer:AVimDockEndOfBuffer")
 
   local ns = vim.api.nvim_create_namespace("avim_agent_dock_" .. buf)
   local state = {
@@ -1132,7 +1102,7 @@ function M.setup()
   actions.map("n", "<leader>al", "<cmd>AVimAgentDock<cr>", {
     group = "Agent",
     module = "dashboard",
-    desc = "List",
+    desc = "Agent list",
     label = "Toggle Agent list (:AVimAgentDock)",
     cmd = "AVimAgentDock",
   })

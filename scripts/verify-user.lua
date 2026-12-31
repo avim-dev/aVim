@@ -12,7 +12,6 @@ assert(raw_root and raw_root ~= "", "failed to resolve aVim root")
 vim.opt.rtp:prepend(raw_root)
 
 local backup = require("avim.customize.backup")
-local fs = require("avim.core.fs")
 local platform = require("avim.core.platform")
 local normalize = platform.normalize
 
@@ -64,7 +63,6 @@ local check_status = {
   startup = "PASS",
   core_plugins = "PASS",
   workflows = "PASS",
-  local_plugins = "PASS",
 }
 local skipped_reasons = {}
 
@@ -164,81 +162,24 @@ local ok_all, err_all = pcall(function()
       check_status.workflows = "FAIL"
       error("invalid agent_powers.profile in lua/user/config.lua: " .. tostring(ap_user_opts.profile))
     end
+    if type(ap_cfg.validate_user_workflows) == "function" then
+      local wf_report = ap_cfg.validate_user_workflows(udir .. "/workflows")
+      if type(wf_report) == "table" and type(wf_report.errors) == "table" and #wf_report.errors > 0 then
+        check_status.workflows = "FAIL"
+        error("invalid user workflow(s) under lua/user/workflows/:\n" .. table.concat(wf_report.errors, "\n"))
+      end
+    end
   else
     check_status.workflows = "SKIPPED"
     skipped_reasons[#skipped_reasons + 1] = "agent-powers.nvim unavailable for workflow schema validation"
   end
 
-  -- 5. Unified local plugin verification: delegate lua/user/local/* to plugin-creator.verify
-  local local_dir = normalize(udir .. "/local")
-  local verified_local_count = 0
-  local candidate_dirs = fs.list_local_plugin_dirs(udir)
-  if #candidate_dirs > 0 then
-    local disabled = type(vim.g.avim_disabled_plugins) == "table" and vim.g.avim_disabled_plugins.plugin_creator == true
-    if disabled then
-      check_status.local_plugins = "SKIPPED"
-      skipped_reasons[#skipped_reasons + 1] = "modules.plugin_creator = false"
-      orig_notify("aVim verify: skipped " .. tostring(#candidate_dirs) .. " local plugin(s) because modules.plugin_creator = false", vim.log.levels.WARN)
-    else
-      -- In installed (non-sibling) layouts, reuse the resolved host lazy root
-      local lazy_root = host_lazy_root
-      if lazy_root ~= "" and not package.loaded["plugin-creator.verify"] then
-        local lazy_pc = lazy_root .. "/plugin-creator.nvim"
-        if vim.fn.isdirectory(lazy_pc .. "/lua") == 1 then
-          vim.opt.rtp:append(lazy_pc)
-          local ok_pc_cfg, pc_cfg_tmp = pcall(require, "plugin-creator.config")
-          if ok_pc_cfg and type(pc_cfg_tmp.setup) == "function" then
-            pc_cfg_tmp.setup({ plugins_dir = local_dir })
-          end
-        end
-      end
-
-      local ok_cfg, pc_cfg = pcall(require, "plugin-creator.config")
-      local ok_sc, pc_scaffold = pcall(require, "plugin-creator.scaffold")
-      local ok_vf, pc_verify = pcall(require, "plugin-creator.verify")
-      if not (ok_cfg and ok_sc and ok_vf) then
-        local parent_for_sib = vim.fs.dirname(root)
-        local has_sibling = parent_for_sib and vim.fn.isdirectory(normalize(parent_for_sib .. "/plugin-creator.nvim")) == 1
-        if has_sibling or vim.env.AVIM_VERIFY_STRICT == "1" then
-          check_status.local_plugins = "FAIL"
-          error(
-            ("local plugin(s) present under %s (%s), but plugin-creator.nvim failed to load"):format(
-              local_dir,
-              table.concat(candidate_dirs, ", ")
-            )
-          )
-        end
-        check_status.local_plugins = "SKIPPED"
-        skipped_reasons[#skipped_reasons + 1] = "plugin-creator.nvim not installed in isolated verifier"
-        print("AVIM_LOCAL_PLUGINS_SKIPPED=" .. tostring(#candidate_dirs) .. " (plugin-creator.nvim not installed in isolated verifier)")
-      else
-        local configured_dir = normalize(pc_cfg.plugins_dir())
-        if configured_dir ~= local_dir then
-          check_status.local_plugins = "FAIL"
-          error(("plugin-creator plugins_dir mismatch: expected %s, got %s"):format(local_dir, configured_dir))
-        end
-        local inner_timeout = tonumber(vim.env.AVIM_VERIFY_LOCAL_TIMEOUT) or 8000
-        for _, item in ipairs(pc_scaffold.list_local()) do
-          local ok_p, pout = pc_verify.verify_sync(item.dir, {
-            module_name = item.module_name,
-            timeout = inner_timeout,
-          })
-          if not ok_p then
-            check_status.local_plugins = "FAIL"
-            error(("local plugin '%s' verification failed:\n%s"):format(item.name, tostring(pout)))
-          end
-          verified_local_count = verified_local_count + 1
-        end
-      end
-    end
-  end
-
-  -- 6. Read-only dirty-tree warning for sibling plugin repos (active customize session or AVIM_VERIFY_STRICT=1 only)
+  -- 5. Read-only dirty-tree warning for sibling plugin repos (active customize session or AVIM_VERIFY_STRICT=1 only)
   if vim.env.AVIM_VERIFY_CHECK_SIBLINGS == "1" or vim.env.AVIM_VERIFY_STRICT == "1" then
     local git_exe = platform.resolve_executable("git")
     local parent_dir = vim.fs.dirname(root)
     if git_exe and parent_dir and parent_dir ~= "" then
-      for _, sib in ipairs({ "agent-buffer.nvim", "agent-powers.nvim", "plugin-creator.nvim" }) do
+      for _, sib in ipairs({ "agent-buffer.nvim", "agent-powers.nvim" }) do
         local sdir = normalize(parent_dir .. "/" .. sib)
         if vim.fn.isdirectory(sdir .. "/.git") == 1 or vim.fn.filereadable(sdir .. "/.git") == 1 then
           local ok_g, proc = pcall(vim.system, { git_exe, "-C", sdir, "status", "--porcelain=v1" }, { text = true, timeout = 3000 })
@@ -267,8 +208,6 @@ local ok_all, err_all = pcall(function()
   if vim.env.AVIM_VERIFY_STRICT == "1" and #skipped_reasons > 0 then
     error("strict verification failed because check(s) were SKIPPED: " .. table.concat(skipped_reasons, "; "))
   end
-
-  print("AVIM_LOCAL_PLUGINS_VERIFIED=" .. tostring(verified_local_count))
 end)
 
 vim.fn.delete(tmp_state, "rf")
@@ -277,7 +216,6 @@ print("AVIM_CHECK_USER_SYNTAX=" .. check_status.user_syntax)
 print("AVIM_CHECK_STARTUP=" .. check_status.startup)
 print("AVIM_CHECK_CORE_PLUGINS=" .. check_status.core_plugins)
 print("AVIM_CHECK_WORKFLOWS=" .. check_status.workflows)
-print("AVIM_CHECK_LOCAL_PLUGINS=" .. check_status.local_plugins)
 
 if not ok_all then
   error(err_all)

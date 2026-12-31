@@ -439,150 +439,130 @@ local ok_test, test_err = pcall(function()
   vim.api.nvim_buf_delete(gs_test_buf, { force = true })
   vim.g.avim_plugin_opts = prev_popts
 
-  -- 12. Unified verification: failing tests in lua/user/local/<plugin>/tests/*.lua fail verify-user.lua (when sibling plugin-creator is present)
-  local sibling_pc = vim.fs.dirname(avim_root) .. "/plugin-creator.nvim"
-  if vim.fn.isdirectory(sibling_pc) == 1 then
-    vim.fn.writefile({ "return {}" }, tmp_user .. "/config.lua")
-    local bad_local = tmp_user .. "/local/bad-local.nvim"
-    vim.fn.mkdir(bad_local .. "/lua/bad_local", "p")
-    vim.fn.mkdir(bad_local .. "/tests", "p")
-    vim.fn.writefile({ "local M = {}", "function M.setup() end", "return M" }, bad_local .. "/lua/bad_local/init.lua")
-    vim.fn.writefile({ 'error("local plugin test failed")' }, bad_local .. "/tests/bad_local.lua")
-    local local_bad_res = vim.system(
-      { vim.v.progpath, "--headless", "-u", "NONE", "-l", avim_root .. "/scripts/verify-user.lua" },
-      { text = true, env = { AVIM_VERIFY_ROOT = avim_root, AVIM_VERIFY_USER_DIR = tmp_user } }
-    ):wait()
-    assert_true(local_bad_res.code ~= 0, "verify-user.lua delegates lua/user/local/* to plugin-creator and catches failing tests")
-    vim.fn.delete(bad_local, "rf")
+  -- 12. User Workflow schema validation in verify-user.lua + core_plugin_opts delivery + Day-0 static vs strict mode
+  vim.fn.writefile({ "return {}" }, tmp_user .. "/config.lua")
+  local bad_uwf = tmp_user .. "/workflows/bad-wf"
+  vim.fn.mkdir(bad_uwf, "p")
+  vim.fn.writefile({ '{"label":"Broken","layout":"invalid_layout"}' }, bad_uwf .. "/workflow.json")
+  vim.fn.writefile({ "# Broken" }, bad_uwf .. "/SKILL.md")
+  local uwf_bad_res = vim.system(
+    { vim.v.progpath, "--headless", "-u", "NONE", "-l", avim_root .. "/scripts/verify-user.lua" },
+    { text = true, env = { AVIM_VERIFY_ROOT = avim_root, AVIM_VERIFY_USER_DIR = tmp_user } }
+  ):wait()
+  assert_true(uwf_bad_res.code ~= 0, "verify-user.lua rejects invalid user workflow layout")
+  assert_true((uwf_bad_res.stderr or ""):find("invalid_layout", 1, true) ~= nil, "verify-user.lua reports invalid user workflow layout")
+  vim.fn.delete(bad_uwf, "rf")
 
-    -- Passing local plugin prints explicit AVIM_LOCAL_PLUGINS_VERIFIED=1 sentinel & core_plugin_opts reaches agent-powers
+  -- Valid User Workflow + core_plugin_opts reaches agent-powers cleanly
+  vim.fn.writefile({
+    "return {",
+    '  core_plugin_opts = { ["agent-powers"] = { default_workflow = "audit" } },',
+    "}",
+  }, tmp_user .. "/config.lua")
+  local good_uwf = tmp_user .. "/workflows/api-sync"
+  vim.fn.mkdir(good_uwf, "p")
+  vim.fn.writefile({ '{"label":"API Sync","role":"main","fresh":false,"supports_mode":false,"layout":"agent"}' }, good_uwf .. "/workflow.json")
+  vim.fn.writefile({ "# API Sync" }, good_uwf .. "/SKILL.md")
+  local uwf_ok_res = vim.system(
+    { vim.v.progpath, "--headless", "-u", "NONE", "-l", avim_root .. "/scripts/verify-user.lua" },
+    { text = true, env = { AVIM_VERIFY_ROOT = avim_root, AVIM_VERIFY_USER_DIR = tmp_user } }
+  ):wait()
+  assert_eq(uwf_ok_res.code, 0, "verify-user.lua passes valid user workflow: " .. tostring(uwf_ok_res.stderr))
+  assert_true((uwf_ok_res.stdout or ""):find("AVIM_VERIFY_MODE=full", 1, true) ~= nil, "full verify reports AVIM_VERIFY_MODE=full")
+  assert_true((uwf_ok_res.stdout or ""):find("AVIM_FULL_VERIFY_OK", 1, true) ~= nil, "full verify prints AVIM_FULL_VERIFY_OK")
+  assert_true((uwf_ok_res.stdout or ""):find("AVIM_VERIFY_SIBLING_WARN=", 1, true) == nil, "sibling dirty warning stays silent outside active customize session")
+  avim._reset_for_test()
+  avim.setup()
+  ap_spec.config(ap_spec, ap_spec.opts or {})
+  assert_eq(require("agent-powers.config").options.default_workflow, "audit", "core_plugin_opts['agent-powers'] delivered to agent-powers")
+
+  -- Non-sibling standalone install copy without core plugins reports STATIC mode honestly (never spoofs FULL OK)
+  local standalone_copy = vim.fn.tempname() .. "/avim_copy"
+  vim.fn.mkdir(standalone_copy, "p")
+  local function copy_dir_simple(src, dst)
+    vim.fn.mkdir(dst, "p")
+    local uv = vim.uv or vim.loop
+    local sh = uv.fs_scandir(src)
+    if not sh then return end
+    while true do
+      local n, t = uv.fs_scandir_next(sh)
+      if not n then break end
+      if t == "directory" then
+        copy_dir_simple(src .. "/" .. n, dst .. "/" .. n)
+      elseif t == "file" then
+        vim.fn.writefile(vim.fn.readfile(src .. "/" .. n, "b"), dst .. "/" .. n, "b")
+      end
+    end
+  end
+  vim.fn.writefile(vim.fn.readfile(avim_root .. "/init.lua", "b"), standalone_copy .. "/init.lua", "b")
+  copy_dir_simple(avim_root .. "/lua/avim", standalone_copy .. "/lua/avim")
+  copy_dir_simple(avim_root .. "/scripts", standalone_copy .. "/scripts")
+  local fake_lazy_root = vim.fs.dirname(standalone_copy) .. "/fake_lazy"
+  local sib_parent = vim.fs.dirname(avim_root)
+  if vim.fn.isdirectory(sib_parent .. "/agent-buffer.nvim/lua") == 1 and vim.fn.isdirectory(sib_parent .. "/agent-powers.nvim/lua") == 1 then
+    copy_dir_simple(sib_parent .. "/agent-buffer.nvim/lua", fake_lazy_root .. "/agent-buffer.nvim/lua")
+    copy_dir_simple(sib_parent .. "/agent-powers.nvim/lua", fake_lazy_root .. "/agent-powers.nvim/lua")
+    local full_wf_user = vim.fs.dirname(standalone_copy) .. "/wf_user"
+    vim.fn.mkdir(full_wf_user, "p")
     vim.fn.writefile({
       "return {",
-      '  core_plugin_opts = { ["agent-powers"] = { default_workflow = "audit" } },',
+      "  agent_powers = {",
+      '    default_workflow = "audit",',
+      '    mode = "preset",',
+      "  },",
       "}",
-    }, tmp_user .. "/config.lua")
-    local good_local = tmp_user .. "/local/good-local.nvim"
-    vim.fn.mkdir(good_local .. "/lua/good_local", "p")
-    vim.fn.mkdir(good_local .. "/tests", "p")
-    vim.fn.writefile({ "local M = {}", "function M.setup() end", "return M" }, good_local .. "/lua/good_local/init.lua")
-    vim.fn.writefile({ 'print("good_local ok")' }, good_local .. "/tests/good_local.lua")
-    local local_ok_res = vim.system(
-      { vim.v.progpath, "--headless", "-u", "NONE", "-l", avim_root .. "/scripts/verify-user.lua" },
-      { text = true, env = { AVIM_VERIFY_ROOT = avim_root, AVIM_VERIFY_USER_DIR = tmp_user } }
-    ):wait()
-    assert_eq(local_ok_res.code, 0, "verify-user.lua passes valid local plugin: " .. tostring(local_ok_res.stderr))
-    assert_true((local_ok_res.stdout or ""):find("AVIM_VERIFY_MODE=full", 1, true) ~= nil, "full verify reports AVIM_VERIFY_MODE=full")
-    assert_true((local_ok_res.stdout or ""):find("AVIM_FULL_VERIFY_OK", 1, true) ~= nil, "full verify prints AVIM_FULL_VERIFY_OK")
-    assert_true((local_ok_res.stdout or ""):find("AVIM_LOCAL_PLUGINS_VERIFIED=1", 1, true) ~= nil, "verify-user.lua explicitly reports 1 verified local plugin")
-    assert_true((local_ok_res.stdout or ""):find("AVIM_VERIFY_SIBLING_WARN=", 1, true) == nil, "sibling dirty warning stays silent outside active customize session")
-    avim._reset_for_test()
-    avim.setup()
-    ap_spec.config(ap_spec, ap_spec.opts or {})
-    assert_eq(require("agent-powers.config").options.default_workflow, "audit", "core_plugin_opts['agent-powers'] delivered to agent-powers")
-
-    -- Non-sibling standalone install copy without plugin-creator on rtp reports STATIC mode honestly (never spoofs FULL OK)
-    local standalone_copy = vim.fn.tempname() .. "/avim_copy"
-    vim.fn.mkdir(standalone_copy, "p")
-    local function copy_dir_simple(src, dst)
-      vim.fn.mkdir(dst, "p")
-      local uv = vim.uv or vim.loop
-      local sh = uv.fs_scandir(src)
-      if not sh then return end
-      while true do
-        local n, t = uv.fs_scandir_next(sh)
-        if not n then break end
-        if t == "directory" then
-          copy_dir_simple(src .. "/" .. n, dst .. "/" .. n)
-        elseif t == "file" then
-          vim.fn.writefile(vim.fn.readfile(src .. "/" .. n, "b"), dst .. "/" .. n, "b")
-        end
-      end
-    end
-    vim.fn.writefile(vim.fn.readfile(avim_root .. "/init.lua", "b"), standalone_copy .. "/init.lua", "b")
-    copy_dir_simple(avim_root .. "/lua/avim", standalone_copy .. "/lua/avim")
-    copy_dir_simple(avim_root .. "/scripts", standalone_copy .. "/scripts")
-    -- Standalone non-sibling install: (a) with plugin-creator in lazy root -> verified, (b) without -> static-only, (c) strict -> fails
-    local fake_lazy_root = vim.fs.dirname(standalone_copy) .. "/fake_lazy"
-    copy_dir_simple(sibling_pc .. "/lua", fake_lazy_root .. "/plugin-creator.nvim/lua")
-    local nosib_with_lazy = vim.system(
+    }, full_wf_user .. "/config.lua")
+    local nosib_full_res = vim.system(
       { vim.v.progpath, "--headless", "-u", "NONE", "-l", standalone_copy .. "/scripts/verify-user.lua" },
-      { text = true, env = { AVIM_VERIFY_ROOT = standalone_copy, AVIM_VERIFY_USER_DIR = tmp_user, AVIM_VERIFY_LAZY_ROOT = fake_lazy_root } }
+      { text = true, env = { AVIM_VERIFY_ROOT = standalone_copy, AVIM_VERIFY_USER_DIR = full_wf_user, AVIM_VERIFY_LAZY_ROOT = fake_lazy_root, AVIM_VERIFY_STRICT = "1" } }
     ):wait()
-    assert_eq(nosib_with_lazy.code, 0, "standalone install with lazy plugin-creator passes: " .. tostring(nosib_with_lazy.stderr))
-    assert_true((nosib_with_lazy.stdout or ""):find("AVIM_LOCAL_PLUGINS_VERIFIED=1", 1, true) ~= nil, "standalone install verifies local plugin via lazy root")
+    local nosib_full_out = nosib_full_res.stdout or ""
+    assert_eq(nosib_full_res.code, 0, "installed non-sibling layout validates custom workflow strictly: " .. tostring(nosib_full_res.stderr))
+    assert_true(nosib_full_out:find("AVIM_CHECK_CORE_PLUGINS=PASS", 1, true) ~= nil, "installed layout reports core_plugins=PASS")
+    assert_true(nosib_full_out:find("AVIM_CHECK_WORKFLOWS=PASS", 1, true) ~= nil, "installed layout reports workflows=PASS")
+    assert_true(nosib_full_out:find("AVIM_FULL_VERIFY_OK", 1, true) ~= nil, "installed layout reports AVIM_FULL_VERIFY_OK")
 
-    -- Installed non-sibling layout with ALL 3 core plugins in lazy root + custom workflow -> FULL verify passes!
-    local sib_parent = vim.fs.dirname(avim_root)
-    if vim.fn.isdirectory(sib_parent .. "/agent-buffer.nvim/lua") == 1 and vim.fn.isdirectory(sib_parent .. "/agent-powers.nvim/lua") == 1 then
-      copy_dir_simple(sib_parent .. "/agent-buffer.nvim/lua", fake_lazy_root .. "/agent-buffer.nvim/lua")
-      copy_dir_simple(sib_parent .. "/agent-powers.nvim/lua", fake_lazy_root .. "/agent-powers.nvim/lua")
-      if vim.fn.isdirectory(sib_parent .. "/agent-powers.nvim/prompts") == 1 then
-        copy_dir_simple(sib_parent .. "/agent-powers.nvim/prompts", fake_lazy_root .. "/agent-powers.nvim/prompts")
-      end
-      local full_wf_user = vim.fs.dirname(standalone_copy) .. "/wf_user"
-      vim.fn.mkdir(full_wf_user, "p")
-      vim.fn.writefile({
-        "return {",
-        "  agent_powers = {",
-        '    default_workflow = "audit",',
-        '    mode = "preset",',
-        "  },",
-        "}",
-      }, full_wf_user .. "/config.lua")
-      local nosib_full_res = vim.system(
-        { vim.v.progpath, "--headless", "-u", "NONE", "-l", standalone_copy .. "/scripts/verify-user.lua" },
-        { text = true, env = { AVIM_VERIFY_ROOT = standalone_copy, AVIM_VERIFY_USER_DIR = full_wf_user, AVIM_VERIFY_LAZY_ROOT = fake_lazy_root, AVIM_VERIFY_STRICT = "1" } }
-      ):wait()
-      local nosib_full_out = nosib_full_res.stdout or ""
-      assert_eq(nosib_full_res.code, 0, "installed non-sibling layout validates custom workflow strictly: " .. tostring(nosib_full_res.stderr))
-      assert_true(nosib_full_out:find("AVIM_CHECK_CORE_PLUGINS=PASS", 1, true) ~= nil, "installed layout reports core_plugins=PASS")
-      assert_true(nosib_full_out:find("AVIM_CHECK_WORKFLOWS=PASS", 1, true) ~= nil, "installed layout reports workflows=PASS")
-      assert_true(nosib_full_out:find("AVIM_FULL_VERIFY_OK", 1, true) ~= nil, "installed layout reports AVIM_FULL_VERIFY_OK")
-
-      -- Manual invocation WITHOUT AVIM_VERIFY_LAZY_ROOT or NVIM_APPNAME auto-discovers <data_parent>/<appname>[-data]/lazy
-      local manual_xdg_data = vim.fs.dirname(standalone_copy) .. "/manual_xdg_data"
-      local is_win = vim.fn.has("win32") == 1 or vim.fn.has("win64") == 1
-      local appname_dir = manual_xdg_data .. "/" .. (is_win and "avim_copy-data" or "avim_copy") .. "/lazy"
-      copy_dir_simple(fake_lazy_root, appname_dir)
-      local manual_res = vim.system(
-        { vim.v.progpath, "--headless", "-u", "NONE", "-l", standalone_copy .. "/scripts/verify-user.lua" },
-        {
-          text = true,
-          env = {
-            XDG_DATA_HOME = manual_xdg_data,
-            AVIM_VERIFY_ROOT = standalone_copy,
-            AVIM_VERIFY_USER_DIR = full_wf_user,
-            AVIM_VERIFY_STRICT = "1",
-          },
-        }
-      ):wait()
-      local manual_out = manual_res.stdout or ""
-      assert_eq(manual_res.code, 0, "manual verify-user.lua auto-discovers isolated appname lazy root: " .. tostring(manual_res.stderr))
-      assert_true(manual_out:find("AVIM_FULL_VERIFY_OK", 1, true) ~= nil, "manual verify-user.lua reaches AVIM_FULL_VERIFY_OK without env override")
-    end
-
-    local empty_lazy = vim.fs.dirname(standalone_copy) .. "/empty_lazy"
-    vim.fn.mkdir(empty_lazy, "p")
-    local nosib_res = vim.system(
+    local manual_xdg_data = vim.fs.dirname(standalone_copy) .. "/manual_xdg_data"
+    local is_win = vim.fn.has("win32") == 1 or vim.fn.has("win64") == 1
+    local appname_dir = manual_xdg_data .. "/" .. (is_win and "avim_copy-data" or "avim_copy") .. "/lazy"
+    copy_dir_simple(fake_lazy_root, appname_dir)
+    local manual_res = vim.system(
       { vim.v.progpath, "--headless", "-u", "NONE", "-l", standalone_copy .. "/scripts/verify-user.lua" },
-      { text = true, env = { AVIM_VERIFY_ROOT = standalone_copy, AVIM_VERIFY_USER_DIR = tmp_user, AVIM_VERIFY_LAZY_ROOT = empty_lazy } }
+      {
+        text = true,
+        env = {
+          XDG_DATA_HOME = manual_xdg_data,
+          AVIM_VERIFY_ROOT = standalone_copy,
+          AVIM_VERIFY_USER_DIR = full_wf_user,
+          AVIM_VERIFY_STRICT = "1",
+        },
+      }
     ):wait()
-    local nosib_out = nosib_res.stdout or ""
-    assert_eq(nosib_res.code, 0, "standalone non-sibling Day-0 install passes static verify: " .. tostring(nosib_res.stderr))
-    assert_true(nosib_out:find("AVIM_LOCAL_PLUGINS_SKIPPED=1", 1, true) ~= nil, "Day-0 logs skipped local plugin count")
-    assert_true(nosib_out:find("AVIM_CHECK_CORE_PLUGINS=SKIPPED", 1, true) ~= nil, "Day-0 reports AVIM_CHECK_CORE_PLUGINS=SKIPPED")
-    assert_true(nosib_out:find("AVIM_STATIC_VERIFY_OK", 1, true) ~= nil, "Day-0 reports AVIM_STATIC_VERIFY_OK")
-    assert_true(nosib_out:find("AVIM_FULL_VERIFY_OK", 1, true) == nil, "Day-0 MUST NOT claim AVIM_FULL_VERIFY_OK when checks were skipped")
-    assert_true(nosib_out:find("AVIM_USER_VERIFY_OK", 1, true) == nil, "Day-0 MUST NOT print AVIM_USER_VERIFY_OK when checks were skipped")
-
-    local strict_res = vim.system(
-      { vim.v.progpath, "--headless", "-u", "NONE", "-l", standalone_copy .. "/scripts/verify-user.lua" },
-      { text = true, env = { AVIM_VERIFY_ROOT = standalone_copy, AVIM_VERIFY_USER_DIR = tmp_user, AVIM_VERIFY_LAZY_ROOT = empty_lazy, AVIM_VERIFY_STRICT = "1" } }
-    ):wait()
-    assert_true(strict_res.code ~= 0, "AVIM_VERIFY_STRICT=1 fails loudly when any check is SKIPPED")
-    vim.fn.delete(vim.fs.dirname(standalone_copy), "rf")
-    vim.fn.delete(good_local, "rf")
+    local manual_out = manual_res.stdout or ""
+    assert_eq(manual_res.code, 0, "manual verify-user.lua auto-discovers isolated appname lazy root: " .. tostring(manual_res.stderr))
+    assert_true(manual_out:find("AVIM_FULL_VERIFY_OK", 1, true) ~= nil, "manual verify-user.lua reaches AVIM_FULL_VERIFY_OK without env override")
   end
+
+  local empty_lazy = vim.fs.dirname(standalone_copy) .. "/empty_lazy"
+  vim.fn.mkdir(empty_lazy, "p")
+  local nosib_res = vim.system(
+    { vim.v.progpath, "--headless", "-u", "NONE", "-l", standalone_copy .. "/scripts/verify-user.lua" },
+    { text = true, env = { AVIM_VERIFY_ROOT = standalone_copy, AVIM_VERIFY_USER_DIR = tmp_user, AVIM_VERIFY_LAZY_ROOT = empty_lazy } }
+  ):wait()
+  local nosib_out = nosib_res.stdout or ""
+  assert_eq(nosib_res.code, 0, "standalone non-sibling Day-0 install passes static verify: " .. tostring(nosib_res.stderr))
+  assert_true(nosib_out:find("AVIM_CHECK_CORE_PLUGINS=SKIPPED", 1, true) ~= nil, "Day-0 reports AVIM_CHECK_CORE_PLUGINS=SKIPPED")
+  assert_true(nosib_out:find("AVIM_STATIC_VERIFY_OK", 1, true) ~= nil, "Day-0 reports AVIM_STATIC_VERIFY_OK")
+  assert_true(nosib_out:find("AVIM_FULL_VERIFY_OK", 1, true) == nil, "Day-0 MUST NOT claim AVIM_FULL_VERIFY_OK when checks were skipped")
+  assert_true(nosib_out:find("AVIM_USER_VERIFY_OK", 1, true) == nil, "Day-0 MUST NOT print AVIM_USER_VERIFY_OK when checks were skipped")
+
+  local strict_res = vim.system(
+    { vim.v.progpath, "--headless", "-u", "NONE", "-l", standalone_copy .. "/scripts/verify-user.lua" },
+    { text = true, env = { AVIM_VERIFY_ROOT = standalone_copy, AVIM_VERIFY_USER_DIR = tmp_user, AVIM_VERIFY_LAZY_ROOT = empty_lazy, AVIM_VERIFY_STRICT = "1" } }
+  ):wait()
+  assert_true(strict_res.code ~= 0, "AVIM_VERIFY_STRICT=1 fails loudly when any check is SKIPPED")
+  vim.fn.delete(vim.fs.dirname(standalone_copy), "rf")
+  vim.fn.delete(good_uwf, "rf")
 
   -- 13. Empty/corrupted backup snapshot refuses rollback instead of wiping lua/user/
   local empty_snap = cust.backups_root() .. "/99999999-999999-9999999999-000000-9999"

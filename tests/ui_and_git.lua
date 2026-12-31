@@ -48,7 +48,7 @@ local ok_test, test_err = pcall(function()
   assert_true(vim.api.nvim_win_is_valid(hwin), "help palette floating window valid")
   assert_eq(vim.bo[hbuf].filetype, "avim-help", "help palette filetype")
   local htext = table.concat(vim.api.nvim_buf_get_lines(hbuf, 0, -1, false), "\n")
-  for _, needle in ipairs({ "[Agent]", "[Workflow]", "[Review]", "[Test & UAT]", "[Debug]", "[Settings]", ":AVimReviewStage", ":AVimReviewRevert", ":AVimReviewClose", ":AVimTestStop", ":AVimDebugStop", ":AVimCustomizeEdit", ":AVimCustomizeRestore!", "<leader>gs", "<leader>gu", "<leader>gx", "<leader>tx", "<leader>dl", "<leader>aa", "<leader>A", "<leader>W", "]d", "[d", "gd", "gr", "K" }) do
+  for _, needle in ipairs({ "[Agent]", "[Workflow]", "[Review]", "[Test & UAT]", "[Debug]", "[Settings]", ":AVimReviewStage", ":AVimReviewRevert", ":AVimReviewClose", ":AVimTestStop", ":AVimDebugStop", ":AVimCustomizeEdit", ":AVimCustomizeRestore!", "<leader>gs", "<leader>gu", "<leader>gx", "<leader>tx", "<leader>dl", "<leader>a<space>", "<leader>la", "<leader>lw", "<leader>lc", "]d", "[d", "gd", "gr", "K" }) do
     assert_true(htext:find(needle, 1, true) ~= nil, "help palette contains " .. needle)
   end
   -- Every registered AVim* user command (except AVimHelp itself) is discoverable in aVim Menu
@@ -351,16 +351,33 @@ local ok_test, test_err = pcall(function()
   local spaced_dir = tmp_repo .. "/dir with spaces"
   vim.fn.mkdir(spaced_dir, "p")
   vim.fn.writefile({ "token a+b/c|d found here" }, spaced_dir .. "/note.txt")
+  local plat_mod = require("avim.core.platform")
+  local orig_resolve_exe = plat_mod.resolve_executable
   local orig_input = vim.ui.input
   local orig_mp = package.loaded["mini.pick"]
   package.loaded["mini.pick"] = false
+  plat_mod.resolve_executable = function(bin)
+    if bin == "rg" then return nil end
+    return orig_resolve_exe(bin)
+  end
   vim.ui.input = function(_, cb) cb("a+b/c|d") end
   require("avim.picker").grep(spaced_dir)
+  plat_mod.resolve_executable = orig_resolve_exe
   vim.ui.input = orig_input
   package.loaded["mini.pick"] = orig_mp
   local grep_qf = vim.fn.getqflist()
   assert_true(#grep_qf >= 1, "picker.grep fallback finds special-char literal in spaced directory")
   pcall(vim.cmd, "cclose")
+  -- Live rg floating grep_pattern also finds regex-like literals cleanly in spaced directories
+  if orig_resolve_exe("rg") then
+    local gh = require("avim.picker").grep_pattern("a+b/c|d", spaced_dir)
+    assert_true(gh ~= nil and gh.is_active(), "live rg grep_pattern opens floating picker")
+    local rg_hit = vim.wait(4000, function()
+      return #(gh.state.all_items or {}) >= 1
+    end, 20)
+    assert_true(rg_hit, "live rg grep_pattern finds special-char literal in spaced directory")
+    gh.close()
+  end
   vim.fn.delete(spaced_dir, "rf")
 
   -- 4. Optional which-key Extra spec valid & lazy-loaded

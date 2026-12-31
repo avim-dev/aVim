@@ -60,13 +60,6 @@ local ok_test, test_err = pcall(function()
   assert_eq(ap_spec.name, "agent-powers.nvim", "agent-powers spec registered")
   assert_eq(ap_spec.dependencies[1], "agent-buffer.nvim", "agent-powers depends on agent-buffer")
 
-  if require("avim.core.platform").sibling_dir("plugin-creator.nvim") then
-    local pc_ok, pc = pcall(require, "plugin-creator")
-    assert_true(pc_ok and type(pc.create) == "function", "plugin-creator.nvim loaded in sibling fallback")
-    assert_eq(vim.fn.exists(":PluginCreate"), 2, ":PluginCreate command registered")
-    assert_eq(vim.fn.exists(":PluginList"), 2, ":PluginList command registered")
-  end
-
   -- 2b. Built-in picker commands & zero <leader>f prefix collision + gitsigns/picker specs
   assert_eq(vim.fn.exists(":AVimFiles"), 2, ":AVimFiles command registered")
   assert_eq(vim.fn.exists(":AVimGrep"), 2, ":AVimGrep command registered")
@@ -208,7 +201,7 @@ local ok_test, test_err = pcall(function()
   assert_true(type(pf_data.cli_agents) == "table" and type(pf_data.cli_agents.detected) == "table", "preflight reports cli_agents.detected")
   assert_true(type(pf_data.launcher) == "string" and pf_data.launcher:find("bin/avim", 1, true) ~= nil, "preflight reports launcher path")
 
-  -- 11b. Setup Kit mandatory skill installer (scripts/install-skills.lua) links sdd/audit/wiki/engineering-principles/buffer
+  -- 11b. Setup Kit mandatory skill installer (scripts/install-skills.lua) links avim/sdd/audit/wiki/workflow/engineering-principles/buffer
   local tmp_skill_dest = vim.fn.tempname()
   local sk_res = vim.system(
     { vim.v.progpath, "--headless", "-u", "NONE", "-l", avim_root .. "/scripts/install-skills.lua" },
@@ -217,8 +210,8 @@ local ok_test, test_err = pcall(function()
   assert_eq(sk_res.code, 0, "scripts/install-skills.lua exited 0: " .. tostring(sk_res.stderr))
   local ok_sk, sk_data = pcall(vim.json.decode, vim.trim(sk_res.stdout or ""))
   assert_true(ok_sk and type(sk_data) == "table" and sk_data.status == "ok", "install-skills.lua emits ok JSON")
-  assert_eq(sk_data.linked + sk_data.fallback_copied, 5, "install-skills.lua installs all 5 mandatory skills (sdd, audit, wiki, engineering-principles, buffer)")
-  for _, sname in ipairs({ "sdd", "audit", "wiki", "engineering-principles", "buffer" }) do
+  assert_true(sk_data.linked + sk_data.fallback_copied >= 7, "install-skills.lua installs all 7 mandatory skills")
+  for _, sname in ipairs({ "avim", "sdd", "audit", "wiki", "workflow", "engineering-principles", "buffer" }) do
     assert_eq(vim.fn.filereadable(tmp_skill_dest .. "/" .. sname .. "/SKILL.md"), 1, "mandatory skill installed: " .. sname)
   end
   vim.fn.delete(tmp_skill_dest, "rf")
@@ -276,7 +269,6 @@ local ok_test, test_err = pcall(function()
   assert_eq(type(fs_mod.open_file), "function", "avim.core.fs exports open_file")
   assert_eq(type(fs_mod.write_bytes_atomic), "function", "avim.core.fs exports write_bytes_atomic")
   assert_eq(type(fs_mod.write_file_atomic), "function", "avim.core.fs exports write_file_atomic")
-  assert_eq(type(fs_mod.list_local_plugin_dirs), "function", "avim.core.fs exports list_local_plugin_dirs")
 
   local orig_hidden = vim.o.hidden
   local target_f = tmp_state .. "/open_file_safe.txt"

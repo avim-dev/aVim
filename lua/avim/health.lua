@@ -97,19 +97,15 @@ function M.check()
     health.info("agent-powers.nvim not loaded")
   end
 
-  if package.loaded["plugin-creator"] then
-    local pc = package.loaded["plugin-creator"]
-    local count = (type(pc.list) == "function") and #pc.list() or 0
-    health.ok(("plugin-creator.nvim loaded (%d local plugin(s))"):format(count))
-  else
-    health.info("plugin-creator.nvim not loaded")
-  end
-
   health.info(
-    ("Built-in Infra: nvim-tree=%s, mini.pick=%s, gitsigns=%s"):format(
-      package.loaded["nvim-tree"] and "loaded" or "lazy/fallback",
+    ("Built-in Infra: snacks=%s, mini.pick=%s, gitsigns=%s, bufferline=%s, noice=%s, render-markdown=%s, lazygit=%s"):format(
+      package.loaded["snacks"] and "loaded" or "lazy/fallback",
       package.loaded["mini.pick"] and "loaded" or "lazy/fallback",
-      package.loaded["gitsigns"] and "loaded" or "lazy"
+      package.loaded["gitsigns"] and "loaded" or "lazy",
+      package.loaded["bufferline"] and "loaded" or "lazy",
+      package.loaded["noice"] and "loaded" or "lazy",
+      package.loaded["render-markdown"] and "loaded" or "lazy",
+      package.loaded["lazygit"] and "loaded" or "lazy"
     )
   )
 

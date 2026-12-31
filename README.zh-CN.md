@@ -15,61 +15,111 @@
   </p>
 </div>
 
-**Built on Neovim. Designed for Agentic Development.**
+**CLI Agent 无关 · 原生多 Agent 协同 · 基于 Neovim 0.13+。**
 
-**aVim** 是一个基于 Neovim **0.13+** 构建的 **AI Native、轻量、克制** 的 Agentic Development Environment（ADE）。
-它将任意 CLI Coding Agent 作为原生 Buffer 中的一等公民，配合人机协同的 AI 工作流工具包（内置 **SDD**、**Fresh-Context Audit** 与 **LLM Wiki**），把编辑器体验聚焦在**规划、验证、代码审阅、测试与调试**上——让 Agent 写出的代码更容易被验证、审查和信任，同时兼顾新手友好与资深 Neovim 用户的完整键盘自由。
+**aVim** 是一个基于 Neovim **0.13+** 的**原生多 Agent 协同开发环境（ADE）**。
+它坚持 **CLI Agent 无关**：无论你手头已经在用 Claude Code、Codex、OpenCode、Copilot CLI、Pi、Antigravity、Gemini CLI 还是任何终端 Coding Agent，都能**零成本、零改造、零厂商绑定**直接接入同一个 Neovim 编辑器；多个 Agent 可在同一项目里并行分工、交接上下文与交叉审阅，并内置老司机在产业界沉淀下来的工程工作流。
 
 > **脱胎于 [agent-buffer.nvim](https://github.com/dusk1644/agent-buffer.nvim)。**
-> 如果你喜欢自己搭建、打磨个人 Neovim 配置，直接单独安装 `agent-buffer.nvim` 即可享受纯粹、零依赖的原生 CLI Agent Runtime；
-> 如果你认同 `agent-buffer.nvim` 的理念，想开箱体验一整套轻量、克制的 AI-Native Neovim 开发环境，**aVim** 正是为你准备的。
+> 如果你喜欢自己搭建个人 Neovim 配置，直接单独安装 `agent-buffer.nvim` 即可享受纯粹、零依赖的原生 CLI Agent Runtime；
+> 如果你想要一套开箱即用、轻量克制、与原有 `nvim` 零冲突共存的多 Agent 协同 Neovim 发行版，**aVim** 正是为你准备的。
 
-## 为什么是 aVim — 不做又一个 Agent Control Plane
+## 1. 零成本兼容任意 CLI Agent（开放接入层）
 
-市面上不少自称“ADE”的工具，本质上是 **Agent Control Plane** 或套壳 Codex / Claude Code 的聊天界面：它们在 Agent 周围堆砌了看板、Worktree 或聊天卡片，却把“真正看懂和接管代码”丢回了外部编辑器——只要需要顺着调用链排查、细审复杂 Diff 或亲手改几行代码，你依然得切走。
+不绑死某家厂商 SDK，不做套壳聊天 UI，不收额外订阅费。
+只要一个 Coding Agent 能在终端里跑，就能原封不动地跑在 aVim 的原生终端缓冲区里：
 
-**aVim 走相反的路：编辑器本身就是开发环境，Agent 是其中的原生一等公民。** 不做重型桌面控制平面，不做套壳聊天 UI，也不堆传统 IDE 式的庞大补全插件栈——直接在 Neovim 0.13+ 原生终端缓冲区运行任意未经阉割的 CLI Agent，把全部设计集中在规范规划（SDD）、代码跳转与审阅（Diff Review）、物理隔离盲审与 Test/Debug 验证闭环上。
+- **装好即认本机已有 CLI**：aVim 自动检测 `PATH` 上的 `claude`、`codex`、`opencode`、`pi`、`copilot`、`agy`——按 `<leader><space>`（Quick Open）或 `<leader>a<space>` / `<leader>av{c,x,o,a,g,p}`，立刻把你正在用的 CLI 拉到代码旁边。
+- **2 行配置接入任何其他 CLI**（`lua/user/config.lua`）——不管是 Gemini CLI、Aider、Qwen 还是公司内部自研 CLI：
+
+```lua
+-- lua/user/config.lua
+return {
+  core_plugin_opts = {
+    ["agent-buffer"] = {
+      profiles = {
+        gemini = { cmd = { "gemini" } },
+      },
+    },
+  },
+}
+```
+
+- **原汁原味保留完整原生 TUI**：每个 CLI 自身的斜杠命令、鉴权、MCP、模型切换与流式渲染零阉割；aVim 在此基础上补齐智能 `<Esc>`、滚轮透传、统一 CLI 配置编辑（`<leader>S` / `:AVimAgentConfig`）以及后台保活收放（`<M-a>`）。
+
+## 2. 同一编辑器内的原生多 Agent 协同（编排协同层）
+
+真实研发很少靠单个 Agent 闷头写完所有事。aVim 把 Neovim 变成**多个异构 Agent 在同一份代码上分工协作的共享工作台**：
+
+```text
+  [ 你的代码 / Git Diff / 测试输出 / LSP 诊断 ]
+        │
+        ├─ <leader>avc  ──▶  Claude Code  (Main / 实现者)
+        ├─ <leader>avx  ──▶  Codex        (Auditor / 独立审阅)
+        └─ <leader>avp  ──▶  Pi / Gemini  (Helper / 调研与测试)
+                 ▲
+                 └── 无 MCP 原生 RPC ($AGENT_BUFFER_CLI) + 统一角色映射 (AVIM_ROLE_*)
+```
+
+- **多 CLI 异构并行**：在同一个仓库里同时拉起 Claude Code + Codex（或 Antigravity + Pi），用 `]a` / `[a` 快速切换，或用标签式 **Pane 组**（`]g` / `[g`）成组管理。
+- **跨 CLI 角色分工**：在 **Agent list**（`<leader>al`）里按需指派 `Main`、`Worker`、`Helper`、`Auditor`（持久化在 `stdpath("state")/avim/roles.json` 并导出 `AVIM_ROLE_*`），随时替换任意角色的底层 CLI。
+- **精准上下文投喂**：把 Visual / 鼠标选中的代码（`<leader>am{<space>,c,x,o,a,g,p}`）、当前文件（`<leader>af*`）、左右分栏 Git Diff Review 评论（`<leader>gr`）、LSP 诊断（`:AVimSendDiagnostics`）或异步测试失败日志（`<leader>ts`）一键定向发给负责下一环的 Agent。
+- **零 MCP 的 Agent ↔ Agent 通信**：同一 aVim 会话里的多个 Agent 可通过 `agent-buffer.nvim` 原生 RPC（`$AGENT_BUFFER_CLI`）直接互相发消息与交接任务，无需配置任何 MCP Server。
+
+## 3. 产业界老司机工作流沉淀（内置协同范例 + `/workflow`）
+
+建立在开放 CLI 接入与多 Agent 协同之上，aVim 沉淀了几套经过真实工程打磨的协同工作流**作为开箱范例**，同时允许你通过 `/workflow` 沉淀自己的团队流程：
+
+- **SDD（`<leader>ps` / `<leader>pS`）** — *规范驱动的协同研发范例。* Main 维护实时真相文档（右侧同屏预览 `spec.md`、`AGENTS.md`、`README.md`），Worker 实现，Helper 调研，默认 `submit = false` 保留关键节点人工拍板。
+- **Fresh-Context Audit（`<leader>pa` / `<leader>pA`）** — *协同交付中的独立盲审环节。* 用异构 CLI 以 `fresh = true` 零上下文隔离启动，报告写入仓库外状态目录（`audit_storage = "state"`），避免审阅者被开发过程对话带偏。
+- **LLM Wiki（`<leader>pw` / `<leader>pW`）** — *Git 驱动的复利式项目知识库。* 从不可变 `raw/` 提炼交叉链接的 `wiki/` + `INDEX.md`，基于 `git diff` 增量同步。
+- **自定义工作流（`/workflow`）与 AI 自配置（`/avim`）** — 用 `/workflow` 生成声明式 **User Workflows**（`lua/user/workflows/<name>/workflow.json` + `SKILL.md`），或用 `/avim`（`:AVimCustomize`）自然语言定制 `lua/user/`；所有 Skills 自动软链共享到本机已检测到的全部 CLI Agent。
+
+## 为什么是 aVim — 编辑器原生的多 Agent ADE，不做聊天套壳
+
+市面上不少自称“ADE”的工具，本质上是 **Agent Control Plane** 或**单厂商聊天套壳**：它们在某个 CLI 外面套了看板或卡片，但只要你需要顺着调用链排查、细审复杂 Diff 或亲手改几行代码，依然得切回真正的编辑器。
+
+**aVim 把真正的编辑器留在中心，让任意 CLI Agent 成为其中的原生一等公民。**
 
 | | **aVim** | **[Orca](https://github.com/stablyai/orca)** | **[Herdr](https://github.com/ogulcancelik/herdr)** | **[Codex](https://github.com/openai/codex) / 聊天套壳** | **[LazyVim](https://github.com/LazyVim/LazyVim)** |
 |---|---|---|---|---|---|
-| **本质定位** | 编辑器原生的 ADE | 桌面端 Agent Control Plane | 面向 Agent 的终端复用器 | 厂商桌面端 / 聊天 UI 壳 | 传统全功能 Neovim 发行版 |
-| **代码阅读与编辑** | 原生 Neovim 0.13+（Treesitter、只读 LSP、左右 Diff Review、Quickfix） | 轻量 Diff / 文件预览（非完整编辑器） | 无内置（需在 pane 中自备编辑器） | Diff / 卡片预览（非代码编辑器） | 完整手写 IDE 栈（重度补全、格式化与插件） |
-| **Agent 接入** | 原生终端透传任意 CLI TUI + 零 MCP RPC（不绑死任何厂商） | 多 CLI 调度、Worktree 与 Bot 编排 | Rust 常驻 PTY 托管原生 CLI TUI | 深度绑定特定厂商 SDK / 聊天协议 | 需自行加装社区 AI 插件 |
-| **体量与重心** | 单进程轻量 Neovim；聚焦 SDD、盲审与验证闭环 | 重型桌面工作台；聚焦多任务与远程调度 | 轻量 C/S 复用器；聚焦会话保活与状态监控 | 独立桌面 App；聚焦单一厂商对话流 | 大型插件集合；聚焦人工编码效率 |
+| **本质定位** | 编辑器原生的多 Agent ADE | 桌面端 Agent Control Plane | 面向 Agent 的终端复用器 | 厂商桌面端 / 聊天 UI 壳 | 传统全功能 Neovim 发行版 |
+| **CLI Agent 兼容性** | **零成本接入任意原生 CLI** + 无 MCP 原生 RPC | 多 CLI 调度与 Worktree | Rust PTY 托管原生 TUI | 深度绑定特定厂商 SDK / UI | 需自行拼装社区 AI 插件 |
+| **多 Agent 协同** | 角色预设、Pane 组、跨 Agent RPC、编辑器上下文投喂 | 异步任务与 Bot 编排 | 多窗格复用 | 单厂商单对话流 | 无内置协同层 |
+| **代码阅读与验证** | 原生 Neovim 0.13+（Treesitter、只读 LSP、左右 Diff Review、Test/Debug） | 轻量 Diff / 文件预览 | 需自备编辑器 | Diff / 卡片预览 | 重型人工手写补全 IDE 栈 |
 
 ## 架构层次
 
 | 层次 | 组件 | 职责 |
 |---|---|---|
-| **Product Layer** | `aVim` | AI Native Dashboard、aVim Menu 命令中心、左右分栏 Diff Review、只读 LSP 与诊断投喂、Test/UAT/Debug、CLI Agent 配置编辑、轻量 Workspace |
-| **Runtime Layer** | [agent-buffer.nvim](https://github.com/dusk1644/agent-buffer.nvim) | 任意 CLI Agent 原生 Terminal Buffer 托管（`claude`、`codex`、`opencode`、`pi`、`copilot`、`agy`）、智能 `<Esc>`、滚动转发、无 MCP 的 Agent ↔ Agent RPC |
-| **Workflow Layer** | [agent-powers.nvim](https://github.com/dusk1644/agent-powers.nvim) | 原生 CLI Skill 工作流（**`sdd`**、**`audit`**、**`wiki`**）、3 窗格角色预设编排（`preset` 多 Agent 协同 / `simple` 单 Agent）、`fresh = true` 仓库外隔离盲审与软链共享内置 Skills（`sdd`、`audit`、`wiki`、`engineering-principles`、`buffer`） |
-| **Plugin Authoring** | [plugin-creator.nvim](https://github.com/dusk1644/plugin-creator.nvim) | AI 辅助本地 Neovim 插件脚手架、内置工程 Skill、隔离无头测试验证、热重载与独立仓库导出 |
+| **Product Layer** | `aVim` | 居中三窗 Quick Open（`<leader><space>`）、Dashboard、统一设置中心（`<leader>S`）、顶部标签卡（`bufferline.nvim`）、悬浮命令行（`noice.nvim`）、持久速记本（`<leader>.`）、阅读优先 Markdown（`render-markdown.nvim`）、左右分栏 Diff Review 与 LazyGit（`<leader>gg`）、只读 LSP 与诊断投喂、Test/UAT/Debug、CLI Agent 配置编辑 |
+| **Runtime Layer** | [agent-buffer.nvim](https://github.com/dusk1644/agent-buffer.nvim) | 零成本托管任意 CLI Agent 原生 Terminal Buffer（`claude`、`codex`、`opencode`、`pi`、`copilot`、`agy` 或自定义 CLI）、智能 `<Esc>`、滚轮透传、无 MCP 的 Agent ↔ Agent RPC |
+| **Workflow Layer** | [agent-powers.nvim](https://github.com/dusk1644/agent-powers.nvim) | 多 Agent 协同工程工作流（**`sdd`**、**`audit`**、**`wiki`** 及 `/workflow` 定义的声明式 **User Workflows**）、3 窗格角色预设编排（`preset` 协同 / `simple` 单人）、`fresh = true` 隔离盲审与跨 CLI 软链全局 Skills（`avim`、`sdd`、`audit`、`wiki`、`workflow`、`engineering-principles`、`buffer`） |
+| **Theme Layer** | [loong.nvim](https://github.com/dusk1644/loong.nvim) | 签名配色主题与 UI 组件套件（aVim 默认选用 `只此青綠` 子主题，支持 `loong` / `loong-blade` / `loong-paper` 变体、回纹分屏边线与侧栏卡片边框） |
 | **Foundation Layer** | Neovim 0.13+ | 原生 Buffer/Window/Tab、filewatcher 驱动的 `autoread`、内置 Treesitter 与 LSP API |
 
 ## 核心特性
 
-- **零冲突共存（`NVIM_APPNAME=aVim`）** — 配置与数据目录完全独立（Windows 下为 `aVim-data`，Linux/macOS 下为 `~/.local/share/aVim`），不碰原有 Neovim 配置
-- **鼠标 + 原生键盘与 aVim Menu** — 默认开启鼠标支持（点击、滚轮、拖拽分屏、双击 Dashboard / Review 侧栏 / Workflow 状态板），完整保留原生 Vim 键盘体验与可模糊搜索的 **aVim Menu**（`<leader>?`）
-- **策展默认审美与统一语义主题（`:AVimTheme`）** — 开箱内置 [loong.nvim](https://github.com/dusk1644/loong.nvim) 签名主题，默认采用 **只此青綠**（`song`）子主题（`loong` / `loong-blade` / `loong-paper`，离线自动回退 `habamax`），Dashboard、状态栏、Menu 与各工作台共享 `AVim*` 语义高亮，`<leader>uC` 一键切换并持久化至状态目录
-- **原生 CLI Agent 与多 Agent 协同** — 多 Agent 并行运行、按最近聚焦精准投递，复用 `agent-buffer.nvim` 无 MCP 原生 RPC 跨 Agent 通信
-- **SDD、Fresh-Context Audit 与 LLM Wiki 工作流（`agent-powers.nvim`）** — *充分定义，持续实现，独立审计。* 原生 CLI Skill 工作流（`sdd`、`audit` 与 Git 驱动的 `wiki`），独立标签页打开并配备 Pane Group 与实时文档预览（`spec.md` / `AGENTS.md` / `README.md`），默认 `submit = false` 预填人工确认、多 CLI 异构 `fresh = true` 零上下文盲审与仓库外状态目录隔离报告（`audit_storage = "state"`）
-- **原生左右分栏 Git Diff Review 与行内标记** — 三窗格工作台（支持中文/空格/重命名与 `+N/-M` 改动规模轮廓的变更文件树、`HEAD` 基准、依托 `autoread` 自动刷新的真实工作树 Buffer），支持文件/Hunk 级暂存与还原、文件级（`c`）与选区级（`<leader>amc`）评论投喂，以及 `gitsigns.nvim` 轻量行内标记与 Blame 切换
-- **侧边栏文件树、轻量 Picker 与只读 LSP** — 一键开关侧边栏目录树（`<leader>ue`，`nvim-tree.lua` 自带清晰 Unicode 缩进线与 Git 状态）、基于 `mini.pick` 的模糊找文件/搜索/切缓冲区（离线自动回退原生实现），并自动启用本机已安装的只读 LSP 导航（`gd`/`gr`/`K`）与诊断投喂（`<leader>amd`）
+- **零成本兼容任意 CLI Agent** — 原生终端缓冲区直接托管任意未阉割 CLI TUI，多 Agent 并行运行、按最近聚焦精准投递，依托 `agent-buffer.nvim` 无 MCP 原生 RPC 跨 Agent 通信
+- **原生多 Agent 协同与工程工作流（`agent-powers.nvim`）** — 跨 CLI 指派 `Main` / `Worker` / `Helper` / `Auditor` 角色，内置 `sdd` / `audit` / `wiki` 协同范例（默认 `submit = false` 预填人工确认与实时文档预览），并支持 `/workflow` 沉淀声明式 **User Workflows**
+- **零冲突共存（`NVIM_APPNAME=avim`）** — 配置、数据与状态目录完全独立（Windows 下为 `%LOCALAPPDATA%\avim` 与 `%LOCALAPPDATA%\avim-data`，Linux/macOS 下为 `~/.config/avim`、`~/.local/share/avim` 与 `~/.local/state/avim`），绝不碰原有 `nvim` 配置
+- **居中三窗 Quick Open、可拖拽缩放文件树、顶部标签卡与悬浮命令行** — `<leader><space>` 居中悬浮窗置顶已安装 Agent 与 Workflow + 模糊文件搜索，`<leader>fe` 一键开关侧边栏文件树（`snacks.explorer`，顶部常驻搜索框、`│ ├ └ ─` 树线、文件夹与文件分层背景、鼠标拖拽调宽窄、滚轮移动选中文件、异步不卡顿），顶部 `bufferline.nvim` 顺序展示打开的标签卡，`noice.nvim` 居中悬浮命令行弹窗，自动启用只读 LSP（`gd`/`gr`/`K`）与诊断投喂（`:AVimSendDiagnostics`）
+- **持久速记本与内生阅读优先 Markdown** — Agent 执行任务时随时按 `<leader>.` / `<M-n>` 呼出专用速记本（独立 Neovim Buffer、`<C-w>m` 浮窗↔普通窗口切换、关闭仅隐藏、退出非空时询问 Discard / 另存为文件 / 发往 `wiki`/`sdd`/`audit` 工作流）；开箱即用 `render-markdown.nvim` 渲染标题色带、代码块、Callout、表格与复选框，并原生支持 `gO` 大纲、`]]`/`[[` 跳标题与 `gx` 本地/外链跳转
+- **原生左右分栏 Git Diff Review、LazyGit 与行内标记** — 三窗格 Diff Review 工作台（`<leader>gr`）支持文件/Hunk 暂存还原与评论投喂，`<leader>gg` / `<leader>gG` 一键呼出悬浮 **LazyGit**（`lazygit.nvim`），外加 `gitsigns.nvim` 行内标记与 Blame
 - **AI 驱动的 Test、UAT 与 Debug** — 异步测试与 Quickfix 集成、失败输出投喂、可交互 `uat.md` 清单、复现上下文包（输出 + `git diff --stat`），以及按需懒加载的 `neotest` 和 `nvim-dap` Extras
-- **原生 CLI Agent 配置编辑** — 统一编辑各 CLI 全局与项目配置（`settings.json`、`config.toml`、`CLAUDE.md`、`AGENTS.md`），走 Neovim 原生 `:write` 写盘并内置 JSON/JSONC 写前结构校验（`:w!` 强制写盘）及一键/关闭重启提示
-- **AI 自配置与本地插件创作** — 在 `lua/user/` 内通过 `:AVimCustomize` 自然语言定制主题、键位、工作流或 Extras（自带快照回滚与核心完整性校验），或经 `plugin-creator.nvim`（`:PluginCreate`）脚手架生成、无头测试、热重载与独立导出本地插件
+- **原生 CLI Agent 配置编辑与 `/avim` 自配置** — 统一编辑各 CLI 全局与项目配置（`settings.json`、`config.toml`、`CLAUDE.md`、`AGENTS.md`）并带 JSON/JSONC 写前校验与重启提示，或通过全局 `/avim`（`:AVimCustomize`）自然语言定制 `lua/user/`（快照回滚 + 无头校验）
+- **鼠标 + 原生键盘与签名主题（`:AVimTheme`）** — 完整鼠标支持与可模糊搜索的 **aVim Menu**（`<leader>?`），内置 [loong.nvim](https://github.com/dusk1644/loong.nvim) 签名主题（默认 **只此青綠**，`loong` / `loong-blade` / `loong-paper`，离线自动回退 `habamax`）
 
 ## 环境要求
 
 - **Neovim 0.13+** *（更低版本会给出启动告警并以降级模式运行）*
 - `PATH` 上可用的 `git`
-- 至少安装一个 CLI Coding Agent（`claude`、`codex`、`opencode`、`pi`、`copilot` 或 `agy`）
+- 至少安装一个 CLI Coding Agent（`claude`、`codex`、`opencode`、`pi`、`copilot`、`agy` 或任意自定义终端 CLI）
 - **Nerd Font** *（推荐用于图标与文件树；如未安装，可在 `lua/user/init.lua` 中设置 `vim.g.have_nerd_font = false` 回退纯 Unicode 图标）*
 
-## 快速开始 — 用你的 CLI Agent 安装
+## 快速开始 — 用你现有的 CLI Agent 安装
 
-aVim 从**安装的第一步起就是 AI Native**。把下面这句 Prompt 直接丢进你的 CLI Coding Agent（`claude`、`codex`、`opencode`、`copilot`、`pi` 或 `agy`），或者直接把 [`avim-setup.md`](./avim-setup.md) 拖进会话：
+aVim 从**安装的第一步起就是 AI Native**。把下面这句 Prompt 直接丢进你已经在用的任意 CLI Coding Agent，或者直接把 [`avim-setup.md`](./avim-setup.md) 拖进会话：
 
 ```text
 Read https://raw.githubusercontent.com/avim-dev/aVim/main/avim-setup.md and install aVim for me interactively.
@@ -78,15 +128,17 @@ Read https://raw.githubusercontent.com/avim-dev/aVim/main/avim-setup.md and inst
 你的 Agent 会先运行内置只读体检脚本（`scripts/preflight.lua`），按 [`avim-setup.md`](./avim-setup.md) 确认你的偏好，在不触碰原有 Neovim 配置的前提下生成 `lua/user/config.lua`，并通过 `scripts/verify-user.lua` 无头校验门禁。
 
 <details>
-<summary>更偏好手动安装？（3 行命令）</summary>
+<summary>更偏好手动安装？（2 行命令）</summary>
 
 ```sh
-git clone https://github.com/avim-dev/aVim.git
-cd aVim
-./bin/avim          # macOS / Linux（Windows 运行 .\bin\avim.cmd）
+git clone https://github.com/avim-dev/aVim.git ~/.config/avim
+~/.config/avim/bin/avim
+# Windows:
+# git clone https://github.com/avim-dev/aVim.git "%LOCALAPPDATA%\avim"
+# "%LOCALAPPDATA%\avim\bin\avim.cmd"
 ```
 
-启动脚本默认以 `NVIM_APPNAME=aVim` 隔离运行，与你现有的 Neovim 配置零冲突共存。首次启动需要联网自动引导 `lazy.nvim` 并拉取内置插件（若同级目录存在本地插件仓库，离线时自动回退加载）。
+启动脚本默认以 `NVIM_APPNAME=avim` 隔离运行，与你现有的 Neovim 配置零冲突共存。首次启动需要联网自动引导 `lazy.nvim` 并拉取内置插件（若同级目录存在本地插件仓库，离线时自动回退加载）。
 
 </details>
 
@@ -94,18 +146,18 @@ cd aVim
 
 ## 核心键位与命令
 
-随时按 `<leader>?` 可模糊搜索并执行任意功能。下面 8 组快捷键覆盖 90% 的日常流程：
+随时按 `<leader>?` 可模糊搜索并执行任意功能。下面 7 组快捷键覆盖 90% 的日常流程：
 
 | 键位 | 高频场景 |
 |---|---|
-| `<leader>?` / `<leader>h` / `<C-/>` | **Help**（`:AVimHelp`） / **Dashboard**（`:AVimDashboard`，退出当前布局） / 开关底部终端 |
-| `<leader>c` / `<leader>A` / `<leader>W` | **三大模式布局**：**Coding**（`:AVimCode`，目录树+编辑器） / **Agent**（`:AVimAgentMode`，列表+会话） / **Workflow**（`:AVimWorkflowMode`，列表+编排） |
-| `<leader>aa` / `<M-a>` | **右侧垂直分屏打开默认 Agent**（`<M-a>` 支持在 Terminal Mode 下快速收放） |
-| `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` | 三键组合 `<leader>a{v,s,t,f}{c,x,o,a,g,p}`（`c` claude / `x` codex / `o` opencode / `a` agy / `g` copilot / `p` pi / 连按同键为默认）垂直分屏 / 水平分屏 / 新标签页 / 带当前文件聊天 |
-| `<leader>am`（`f` / `l` / `v` / `c` / `d` / `m`） | **发送到 Agent**：当前文件 / 当前行 / 选区 / 审阅评论 / 诊断 / 自定义消息 |
-| `<leader>pp` / `<leader>p`（`s`/`S` · `a`/`A` · `w`/`W`） | **工作流**：角色预设（`pp`）、SDD 预设/快速（`ps`/`pS` + 实时文档预览）、Audit 预设/快速（`pa`/`pA`）、Wiki Bot/Init（`pw`/`pW`） |
-| `<leader><space>` / `<leader>sg` / `<leader>gr` / `<leader>tt` | 找文件（`<leader>ff`） / 全局搜索 / 左右分栏 Git Diff Review / 异步运行测试（`:AVimTest`） |
-| `<leader>S`（`S`/`p`/`c`/`m`/`u`/`U`/`h`）· `<leader>u`（`C`/`l`/`e`/`n`/`w`/`d`） | **设置中心**（`:AVimSettings`）与配置 · **UI 与龍紋**（`:AVimTheme`、`<leader>ul*` 龍紋二级菜单） |
+| `<leader><space>` | **快速打开**（`:AVimQuickOpen`）— 居中三窗悬浮搜索，置顶已安装 Agent 与 Workflow + 项目文件实时预览 |
+| `<leader>a<space>` / `<M-a>` | **右侧垂直分屏打开默认 Agent**（`<M-a>` 支持在 Terminal Mode 下快速收放） |
+| `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` / `<leader>am` | 三键组合 `<leader>a{v,s,t,f,m}{<space>,c,x,o,a,g,p}`（`<space>` 默认 / `c` claude / `x` codex / `o` opencode / `a` agy / `g` copilot / `p` pi）垂直分屏 / 水平分屏 / 新标签页 / 发送当前文件 / 发送 Visual 选中文字 |
+| `<leader>l`（`c` / `a` / `w`） | **预设布局**：**Coding**（`<leader>lc`）、**Agent**（`<leader>la`）、**Workflow**（`<leader>lw`） |
+| `<leader>pp` / `<leader>p`（`s`/`S` · `a`/`A` · `w`/`W`） | **协同工作流**：角色预设（`pp`）、SDD 预设/快速（`ps`/`pS` + 实时文档预览）、Audit 预设/快速（`pa`/`pA`）、Wiki Bot/Init（`pw`/`pW`） |
+| `<leader>f`（`f`/`e`/`r`/`b`）· `<leader>sg` · `<leader>gg` / `<leader>gr` · `<leader>tt` | 找文件（`ff`）/ 文件树（`fe`）/ 最近（`fr`）/ 缓冲（`fb`） · 全局搜索 · LazyGit（`gg`）/ Diff Review（`gr`） · 运行测试 |
+| `<leader>.` / `<M-n>` | **速记本**（`:AVimScratch`，`<C-w>m` 浮窗↔分屏，退出可分流至 `wiki`/`sdd`/`audit`） |
+| `<leader>?` / `<leader>h` / `<C-/>` · `<leader>S` / `<leader>u` | **Help**（`:AVimHelp`） / **Dashboard**（`:AVimDashboard`） / 终端 · **统一设置中心**（`<leader>S`）与 **UI/龍紋**（`<leader>uC`、`<leader>ul*`） |
 
 <details>
 <summary>完整键位与命令参考（按场景分组，亦可在编辑器内按 &lt;leader&gt;? 搜索）</summary>
@@ -114,17 +166,15 @@ cd aVim
 
 | 键位 / 命令 | 说明 |
 |---|---|
-| `<leader>aa` / `<M-a>` | **右侧垂直分屏打开默认 Agent**（收放不杀后台进程） |
-| `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` | 三键组合 `<leader>a{v,s,t,f}{c,x,o,a,g,p}`（`c` claude / `x` codex / `o` opencode / `a` agy / `g` copilot / `p` pi / 连按同键为默认）垂直分屏 / 水平分屏 / 新 Tab / 带当前文件聊天 |
-| `<leader>amf` / `<leader>aml` / `<leader>amv` / `<leader>amm` | 带当前文件 / 当前行 / Visual 选区 / 自定义消息发给 Agent |
-| `<leader>amc` / `<leader>amd` | 带审阅评论 / 当前行诊断发给 Agent |
-| `<leader>A` / `<leader>al` / `]a` / `[a` / `:AgentBufferRestart` / `:AgentBufferKill` | 进入 **Agent 模式布局**（`:AVimAgentMode`） / 开关 Agent 列表（`:AVimAgentDock`，`d` 设 `MAIN`、`m` 分配全局角色，持久化于 `stdpath("state")/avim/roles.json` 并导出 `AVIM_ROLES_FILE` / `AVIM_ROLE_*`） / 切换运行中 Agent / 重启 / 终止当前 Agent |
+| `<leader>a<space>` / `<M-a>` | **右侧垂直分屏打开默认 Agent**（收放不杀后台进程） |
+| `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` / `<leader>am` | 三键组合 `<leader>a{v,s,t,f,m}{<space>,c,x,o,a,g,p}`（`<space>` 默认 / `c` claude / `x` codex / `o` opencode / `a` agy / `g` copilot / `p` pi）垂直分屏 / 水平分屏 / 新 Tab / 发送当前文件 / 发送 Visual 或鼠标选中文字 |
+| `<leader>la` / `<leader>al` / `]a` / `[a` / `:AgentBufferRestart` / `:AgentBufferKill` | 进入 **Agent layout**（`:AVimAgentMode`） / 开关 **Agent list**（`:AVimAgentDock`，`d` 设 `MAIN`、`m` 分配全局角色，持久化于 `stdpath("state")/avim/roles.json` 并导出 `AVIM_ROLES_FILE` / `AVIM_ROLE_*`） / 切换运行中 Agent / 重启 / 终止当前 Agent |
 
-### 工作流：SDD、盲审 Audit 与 LLM Wiki（`<leader>p*`）
+### 协同工作流（`<leader>p*`）
 
 | 键位 / 命令 | 说明 |
 |---|---|
-| `<leader>W` / `<leader>pp` / `<leader>pl` | 进入 **Workflow 模式布局**（`:AVimWorkflowMode`） / **角色预设浮窗**（支持 **SDD / Audit / Wiki**） / 开关 **Workflow List** 侧栏（`:AVimWorkflowDock`） |
+| `<leader>lw` / `<leader>pp` / `<leader>pl` | 进入 **Workflow 模式布局**（`:AVimWorkflowMode`） / **角色预设浮窗**（支持 **SDD / Audit / Wiki / User Workflows**） / 开关 **Workflow List** 侧栏（`:AVimWorkflowDock`，`c` 触发 `/workflow` 创建用户工作流） |
 | `<leader>ps` / `<leader>pS` | **SDD**（预设多 Agent 编排） / **SDD 快速**（单 Agent）——左 Agent Pane 组 + 右实时文档预览组（`spec.md` / `AGENTS.md` / `README.md`） |
 | `<leader>pa` / `<leader>pA` | **Audit**（预设多 Agent 编排） / **Audit 快速**（单 Agent 盲审）——独立标签页隔离 `fresh = true` Agent Pane 组 |
 | `<leader>pw` / `<leader>pW` | **Wiki Bot**（左目录树 + 右 Agent 问答与 `git diff` 增量同步） / **Wiki Init**（一键建 `raw/`、`wiki/`、`INDEX.md` + `git init`） |
@@ -135,7 +185,8 @@ cd aVim
 
 | 键位 / 命令 | 说明 |
 |---|---|
-| `<leader>gr` / `<leader>amc` | 打开左右分栏 Git Diff Review / 发送选区与评论（`:AVimReviewComment[!]`） |
+| `<leader>gg` / `<leader>gG` | 在项目根目录（`:LazyGit`） / 当前文件目录（`:LazyGitCurrentFile`）呼出悬浮 **LazyGit** |
+| `<leader>gr` / `:AVimReviewComment[!]` | 打开左右分栏 Git Diff Review / 发送选区与审阅评论 |
 | `:AVimReviewFileComment[!] [msg]` | 发送文件级架构或风格评论给 Agent（侧栏快捷键：`c`） |
 | `:AVimReviewRefresh[!]` / `:AVimReviewClose` | 刷新 Diff Review 变更列表（`!` 重锚定 cwd） / 关闭 Review 标签页 |
 | `:AVimReviewStage` / `:AVimReviewRevert[!]` | 暂存 / 还原当前审阅文件 |
@@ -146,13 +197,14 @@ cd aVim
 
 | 键位 / 命令 | 说明 |
 |---|---|
-| `<C-/>` / `<leader>ft` / `<leader>c` / `<leader>ue` | 开关底部常驻终端（`<Esc><Esc>` 退回普通模式、`q` 隐藏、`<C-h/j/k/l>` 切窗） / 进入 **Coding** 模式（`:AVimCode`） / 开关文件树（`:AVimExplorer`，`h`/`l` 折叠展开、`?` 查快捷键） |
-| `<leader><space>` / `<leader>ff` / `<leader>fr` / `<leader>fn` / `<leader>fb` / `<leader>fp` | 模糊找文件 / 最近文件 / 新建文件 / 缓冲区 / 切换项目（`:AVimConfigFiles` 找 aVim 配置） |
+| `<C-/>` / `<leader>ft` / `<leader>lc` / `<leader>fe` | 开关底部常驻终端（`<Esc><Esc>` 退回普通模式、`q` 隐藏、`<C-h/j/k/l>` 切窗） / 进入 **Coding layout**（`:AVimCode`） / 开关文件树（`:AVimExplorer`，`h`/`l` 折叠展开、`/` 实时搜索、`<`/`>` 调宽窄、`?` 查快捷键） |
+| `<leader>.` / `<M-n>` | 呼出/隐藏持久**速记本**（`:AVimScratch`，`<C-w>m` 切换浮窗/普通窗口、`q` 隐藏，退出非空时询问丢弃/另存/发往工作流） |
+| `<leader><space>` / `<leader>ff` / `<leader>fr` / `<leader>fn` / `<leader>fb` / `<leader>fp` | **快速打开**（`:AVimQuickOpen`，置顶 Agent 与 Workflow + 文件搜索） / 模糊找文件 / 最近文件 / 新建文件 / 缓冲区 / 切换项目（`:AVimConfigFiles` 找 aVim 配置） |
 | `<leader>sg` / `<leader>sw` / `<leader>sb` / `<leader>sh` / `<leader>sk` / `<leader>sd` | 全局搜索 / 搜光标词或选区 / 搜当前缓冲行 / 搜帮助 / 搜快捷键 / 搜诊断（`:AVimCommands` / `:AVimCommandHistory` / `:AVimHighlights`） |
 | `<S-h>` / `<S-l>` / `[b` / `]b` / `<leader>bb` / `<leader>bn` / `<leader>bw` / `<leader>bd` / `<leader>bo` | 上/下缓冲 / 切上一缓冲 / 新建 / 保存 / 关闭 / 关闭其余文件缓冲 |
 | `<C-h/j/k/l>` / `<C-方向键>` / `<leader>-` / `<leader>\|` / `<leader>w-`/`w\|`/`wd`/`wo`/`w=`/`wm` | 切换焦点 / 调整大小 / 水平或垂直分屏 / 关窗 / 均分 / 最大化还原 |
 | `<leader><tab><tab>` / `<leader><tab>d` / `<leader><tab>]` / `<leader><tab>[` / `<leader><tab>o` / `<leader>ql` / `<leader>qc` / `<leader>qq` | 标签页（新建/关闭/下/上/仅留当前） / 退出当前布局（`:AVimModeExit`） / 智能关窗 / 退出 aVim |
-| `<leader>dd` / `]d` / `[d` / `<leader>amd` | 浮窗查看诊断 / 跳转诊断 / 发送当前行诊断给 Agent |
+| `<leader>dd` / `]d` / `[d` / `:AVimSendDiagnostics[!]` | 浮窗查看诊断 / 跳转诊断 / 发送当前行诊断给 Agent |
 
 ### Test、UAT 与 Debug（`<leader>t*` 与 `<leader>d*`）
 
@@ -165,15 +217,14 @@ cd aVim
 | `<leader>dr` / `<leader>ds` / `<leader>dl` | 运行调试复现（`:AVimDebugRun[!]`，`:AVimDebugStop`） / 发送复现包 / 发送日志尾部（`:AVimDebugLog`） |
 | `<leader>db/du/dA` | 按需启用 `extras.debug` DAP（断点 / UI / 发送调用栈给 Agent） |
 
-### UI（`<leader>u*`）与设置（`<leader>S*`）
+### UI（`<leader>u*`）与设置（`<leader>S`）
 
 | 键位 / 命令 | 说明 |
 |---|---|
 | `<leader>h` / `<leader>?` | 退出当前布局返回 **Dashboard**（`:AVimDashboard`） / 可搜索 **Help**（`:AVimHelp`） |
-| `<leader>SS` / `<leader>Sp` / `<leader>Sh` | 悬浮 **Settings Center**（`:AVimSettings`） / 插件管理（`:Lazy`） / `:checkhealth avim` |
-| `<leader>Sc` / `<leader>Sm` / `<leader>Su` / `<leader>SU` | 编辑 CLI 配置 / 鼠标或 Vim 模式（`:AVimMode`） / AI 自配置（`:AVimCustomizeEdit` / `:AVimCustomizeVerify` / `:AVimCustomizeRollback` / `:AVimCustomizeRestore!`） / 更新 aVim |
-| `<leader>uC` / `<leader>ul*` / `<leader>ue` / `<leader>un` / `<leader>uw` / `<leader>ud` | 切换主题 / 龍紋外觀子菜單（邊線、邊框、明暗、配色、模式、組件） / 文件树 / 行号 / 自动折行 / 诊断显示 |
-| `:PluginCreate` / `:PluginList` / `:AgentPowersLinkSkills` | AI 创建或管理本地插件 / 软链共享安装工作流 Skills |
+| `<leader>S` / `:AVimSettings` | 全局统一悬浮**设置中心**（与 Dashboard `s` 一致：主题与龍紋外观、界面开关、输入模式、CLI 配置编辑、角色预设、`:Lazy`、`:checkhealth avim`、`:AVimCustomize`、`:AVimUpdate`） |
+| `<leader>uC` / `<leader>ul*` / `<leader>un` / `<leader>uw` / `<leader>ud` | 切换主题 / 龍紋外觀子菜單（邊線、邊框、明暗、配色、模式、組件） / 行号 / 自动折行 / 诊断显示 |
+| `:AgentPowersLinkSkills` | 软链共享安装全局 Skills（`avim`、`sdd`、`audit`、`wiki`、`workflow`、`engineering-principles`、`buffer` 及 User Workflows）到全部已检测 CLI |
 
 </details>
 
@@ -181,7 +232,7 @@ cd aVim
 
 所有个人定制统一放在 `lua/user/` 目录内（默认由 `.gitignore` 忽略，绝不触碰核心 `lua/avim/`）：
 
-- **`lua/user/config.lua`** — 声明式配置表，在 `aVim` 初始化**之前**自动读取（控制 `options`、`modules`、`extras`、`lazy`、`agent_powers`、`plugin_creator`、`core_plugin_opts`）。常见调整只需几行（也可直接运行 `:AVimCustomize` 让 AI 代改）：
+- **`lua/user/config.lua`** — 声明式配置表，在 `aVim` 初始化**之前**自动读取（控制 `options`、`modules`、`extras`、`lazy`、`agent_powers`、`core_plugin_opts`）。常见调整只需几行（也可直接通过 `/avim` 或 `:AVimCustomize` 让 AI 代改）：
 
 ```lua
 -- lua/user/config.lua
@@ -217,7 +268,6 @@ return {
     picker = true,
     gitsigns = true,
     im_switch = true, -- Windows / macOS 下通过 im-switch.nvim 自动切换中英文输入法
-    plugin_creator = true,
     workflow = true,
     spec = true,
     review = true,
@@ -227,6 +277,10 @@ return {
     agent_config = true,
     customize = true,
     help = true,
+    scratch = true, -- 持久速记本（<leader>. / <M-n>），支持浮窗/分屏切换与退出分流
+    markdown = true, -- Treesitter Markdown 阅读渲染（render-markdown.nvim）与大纲/导航
+    tabline = true, -- 顶部顺序标签卡（bufferline.nvim）
+    cmdline = true, -- 悬浮命令行弹窗（noice.nvim）
     winbar = true,
     statusline = true, -- 可传 { showmode = true, override_statusline = false }
     dashboard = true, -- 可传 { tree = true, workflow_dock = true, agent_dock = true } 单独开关驾驶舱侧栏
@@ -247,10 +301,6 @@ return {
     -- roles = { main = "claude", worker = nil, helper = nil, auditor = "codex" },
     -- role_notes = { worker = "Execute & code", helper = "Search & assist", auditor = "Review & guard" },
   },
-  -- 为 lua/user/local/ 下的本地自造插件透传显式配置：
-  plugin_creator = {
-    -- plugin_opts = { my_tool = { enabled = true } },
-  },
   -- 内置核心插件参数覆盖（新增社区插件 Spec 请放在 lua/user/plugins/*.lua）：
   core_plugin_opts = {
     -- ["loong"] = { mode = "colorscheme", variant = "default" },
@@ -258,7 +308,10 @@ return {
     -- ["agent-buffer"] = { auto_insert = true },
     -- ["gitsigns"] = { current_line_blame = true },
     -- ["mini.pick"] = {},
-    -- ["nvim-tree"] = {},
+    -- ["snacks"] = {},
+    -- ["bufferline"] = {},
+    -- ["noice"] = {},
+    -- ["render-markdown"] = {},
   },
 }
 ```
@@ -266,7 +319,8 @@ return {
 </details>
 
 - **`lua/user/init.lua`** — 命令式配置入口，在 `aVim` 初始化**之后**执行（适合自定义键位、autocmd 或动态插件逻辑；常规 `vim.opt` 选项如 `number`/`relativenumber`/`cursorline`/`wrap` 既可在 `lua/user/config.lua` 的 `options` 中声明，也可在此覆写）。
-- **`lua/user/plugins/*.lua`** — 额外社区插件的 `lazy.nvim` Spec 与覆写（使用 AI 从零创作的独立本地插件统一放在 `lua/user/local/`，通过 `:PluginCreate` 管理）。
+- **`lua/user/plugins/*.lua`** — 额外社区插件的 `lazy.nvim` Spec 与个人 Lua 扩展。
+- **`lua/user/workflows/<name>/`** — 声明式用户工作流（`workflow.json` + `SKILL.md`），通过 `/workflow` 创建并自动软链到本机所有已检测 CLI。
 
 若需在传统 Vim 下编辑项目纯文本工作流文件，仓库附带一份极简基础配置 `vim/vimrc`。
 

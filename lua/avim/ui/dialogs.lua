@@ -56,7 +56,7 @@ local function open_dialog_win(buf, opts)
     row = row,
     col = col,
     style = "minimal",
-    border = "single",
+    border = "solid",
     title = opts.title,
     title_pos = "center",
     zindex = opts.zindex or 80,
@@ -69,7 +69,7 @@ local function open_dialog_win(buf, opts)
   local win = vim.api.nvim_open_win(buf, true, win_cfg)
   vim.wo[win].cursorline = opts.cursorline ~= false
   vim.wo[win].wrap = opts.wrap == true
-  vim.wo[win].winhighlight = "Normal:NormalFloat,FloatBorder:AVimBorder,FloatTitle:AVimTitle,FloatFooter:AVimMuted"
+  vim.wo[win].winhighlight = "Normal:NormalFloat,FloatBorder:AVimFloatBorder,FloatTitle:AVimFloatTitle,FloatFooter:AVimFloatFooter"
   return win
 end
 
@@ -130,7 +130,7 @@ function M.confirm(opts, on_choice)
 
     if #msg_lines > 0 then
       for _, ml in ipairs(msg_lines) do
-        local l, sp = board.build_row({ { "  " }, { ml, "AVimLabel" } })
+        local l, sp = board.build_row({ { "   " }, { ml, "AVimLabel" }, { "   " } })
         lines[#lines + 1] = l
         spans_by_row[#lines] = sp
       end
@@ -142,11 +142,12 @@ function M.confirm(opts, on_choice)
       local ptr = active and "▸" or " "
       local key_hint = c.key and ("[" .. c.key .. "]") or tostring(i)
       local l, sp = board.build_row({
-        { "  " },
+        { "   " },
         { ptr .. " ", active and "AVimTitle" or "AVimMuted" },
         { key_hint, active and "AVimKey" or "AVimMuted", 4 },
         { " " },
         { c.label, active and (c.hl or "AVimTitle") or "AVimLabel" },
+        { "   " },
       })
       lines[#lines + 1] = l
       spans_by_row[#lines] = sp
@@ -156,14 +157,14 @@ function M.confirm(opts, on_choice)
 
     board.render(buf, ns, lines, spans_by_row)
     if win and vim.api.nvim_win_is_valid(win) and choice_rows[sel_idx] then
-      pcall(vim.api.nvim_win_set_cursor, win, { choice_rows[sel_idx], 2 })
+      pcall(vim.api.nvim_win_set_cursor, win, { choice_rows[sel_idx], 3 })
     end
   end
 
   win = open_dialog_win(buf, {
     title = clean_title(opts.title, "Confirm"),
     footer = " ↵ confirm · q/esc cancel ",
-    width = math.min(68, math.max(40, max_line_w + 4)),
+    width = math.min(72, math.max(44, max_line_w + 6)),
     height = total_h,
     zindex = 85,
   })
@@ -301,10 +302,11 @@ function M.select(items, opts, on_choice)
       local ptr = active and "▸" or " "
       local num = i <= 9 and tostring(i) or "·"
       local l, sp = board.build_row({
-        { "  " },
+        { "   " },
         { ptr .. " ", active and "AVimTitle" or "AVimMuted" },
         { num .. " ", active and "AVimKey" or "AVimMuted" },
         { label, active and "AVimTitle" or "AVimLabel" },
+        { "   " },
       })
       lines[#lines + 1] = l
       spans_by_row[#lines] = sp
@@ -312,7 +314,7 @@ function M.select(items, opts, on_choice)
     lines[#lines + 1] = ""
     board.render(buf, ns, lines, spans_by_row)
     if win and vim.api.nvim_win_is_valid(win) then
-      pcall(vim.api.nvim_win_set_cursor, win, { sel_idx + 1, 2 })
+      pcall(vim.api.nvim_win_set_cursor, win, { sel_idx + 1, 3 })
     end
   end
 
@@ -320,7 +322,7 @@ function M.select(items, opts, on_choice)
   win = open_dialog_win(buf, {
     title = clean_title(opts.prompt, "Select"),
     footer = " j/k · ↵ select · q/esc close ",
-    width = math.min(76, math.max(38, max_w + 2)),
+    width = math.min(78, math.max(42, max_w + 4)),
     height = height,
     zindex = 80,
   })

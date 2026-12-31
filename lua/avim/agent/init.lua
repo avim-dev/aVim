@@ -198,7 +198,7 @@ function M.with_target(cb, opts)
     items = M.running()
   end
   if #items == 0 then
-    vim.notify("aVim: no running agent buffer (press <leader>aa to open one)", vim.log.levels.WARN)
+    vim.notify("aVim: no running agent buffer (press <leader>a<space> to open one)", vim.log.levels.WARN)
     if opts.on_cancel then opts.on_cancel() end
     return false, "empty"
   end
@@ -289,7 +289,7 @@ end
 
 ---Ensure a running Agent exists (auto-opening a vertical split if none is running) and send `text`.
 ---@param text string
----@param opts? { submit?: boolean, cwd?: string, root?: string, prompt_multi?: boolean }
+---@param opts? { profile?: string, submit?: boolean, cwd?: string, root?: string, prompt_multi?: boolean, focus?: boolean }
 ---@return boolean|nil, string
 function M.send_or_open(text, opts)
   opts = opts or {}
@@ -299,25 +299,45 @@ function M.send_or_open(text, opts)
     return false, "failed"
   end
   local target_root = opts.root or opts.cwd or project.workspace_root()
-  local items = target_root and M.running_for(target_root) or {}
+  local function filter_profile(list)
+    if type(opts.profile) ~= "string" or opts.profile == "" then
+      return list
+    end
+    local out = {}
+    for _, item in ipairs(list) do
+      if item.profile == opts.profile then
+        out[#out + 1] = item
+      end
+    end
+    return out
+  end
+  local items = target_root and filter_profile(M.running_for(target_root)) or {}
   if #items == 0 then
-    items = M.running()
+    items = filter_profile(M.running())
   end
   if #items > 0 then
     local bufnr = items[1].bufnr
     -- Make sure the target Agent is visible in a vertical split if currently hidden
-    local visible = false
+    local target_win = nil
     for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
       if vim.api.nvim_win_get_buf(w) == bufnr then
-        visible = true
+        target_win = w
         break
       end
     end
-    if not visible and vim.api.nvim_buf_is_valid(bufnr) then
+    if not target_win and vim.api.nvim_buf_is_valid(bufnr) then
       pcall(vim.cmd, "botright vertical sbuffer " .. bufnr)
+      target_win = vim.api.nvim_get_current_win()
+      M.mark_focused(bufnr)
+    elseif opts.focus and target_win and vim.api.nvim_win_is_valid(target_win) then
+      vim.api.nvim_set_current_win(target_win)
       M.mark_focused(bufnr)
     end
-    return M.send(text, { bufnr = bufnr, submit = opts.submit, prompt_multi = opts.prompt_multi })
+    local sent, st = M.send(text, { bufnr = bufnr, submit = opts.submit, prompt_multi = opts.prompt_multi })
+    if sent and opts.focus and #vim.api.nvim_list_uis() > 0 then
+      pcall(vim.cmd, "startinsert")
+    end
+    return sent, st
   end
 
   local dock = package.loaded["avim.ui.agent_dock"]
@@ -333,9 +353,9 @@ function M.send_or_open(text, opts)
   if dock_win and vim.api.nvim_win_is_valid(dock_win) then
     vim.api.nvim_set_current_win(dock_win)
     dock.prepare_win_for_agent(dock_win)
-    new_buf = ab.open(nil, open_opts)
+    new_buf = ab.open(opts.profile, open_opts)
   else
-    new_buf = ab.open(nil, open_opts)
+    new_buf = ab.open(opts.profile, open_opts)
   end
   if not new_buf or not vim.api.nvim_buf_is_valid(new_buf) then
     return false, "failed"
@@ -345,7 +365,7 @@ function M.send_or_open(text, opts)
 end
 
 ---Send the current file path to an Agent (opening a vertical split automatically if needed).
----@param opts? { submit?: boolean }
+---@param opts? { profile?: string, submit?: boolean }
 function M.send_current_file(opts)
   opts = opts or {}
   local buf = vim.api.nvim_get_current_buf()
@@ -355,11 +375,11 @@ function M.send_current_file(opts)
     return
   end
   local rel = project.relative_path(name)
-  M.send_or_open("@" .. rel .. " ", { submit = opts.submit == true })
+  M.send_or_open("@" .. rel .. " ", { profile = opts.profile, submit = opts.submit == true })
 end
 
 ---Send the current file:line location (and line content) to an Agent, opening a vertical split if needed.
----@param opts? { submit?: boolean }
+---@param opts? { profile?: string, submit?: boolean }
 function M.send_location(opts)
   opts = opts or {}
   local buf = vim.api.nvim_get_current_buf()
@@ -370,28 +390,76 @@ function M.send_location(opts)
       and ("@" .. project.relative_path(name) .. ":L" .. tostring(lnum))
     or ("L" .. tostring(lnum))
   local payload = ("%s\n```\n%s\n```"):format(loc, line)
-  M.send_or_open(payload, { submit = opts.submit == true })
+  M.send_or_open(payload, { profile = opts.profile, submit = opts.submit == true })
 end
 
----Send the current visual selection with file:L1-L2 location to an Agent, opening a vertical split if needed.
----@param opts? { submit?: boolean }
+---Send the active (or last) visual/mouse selection with file:L1-L2 location to an Agent,
+---opening a vertical split automatically if needed.
+---@param opts? { profile?: string, submit?: boolean }
+---@return boolean
 function M.send_visual(opts)
   opts = opts or {}
   local buf = vim.api.nvim_get_current_buf()
   local name = vim.api.nvim_buf_get_name(buf)
   local mode = vim.fn.mode()
-  local p1 = vim.fn.getpos("v")
-  local p2 = vim.fn.getpos(".")
+  local region_type, p1, p2
+  local in_visual = false
+
+  if mode == "v" or mode == "V" or mode == "\22" then
+    in_visual = true
+    region_type = mode
+    p1 = vim.fn.getpos("v")
+    p2 = vim.fn.getpos(".")
+  elseif mode == "s" or mode == "S" or mode == "\19" then
+    in_visual = true
+    region_type = mode == "s" and "v" or (mode == "S" and "V" or "\22")
+    p1 = vim.fn.getpos("v")
+    p2 = vim.fn.getpos(".")
+  else
+    local vm = vim.fn.visualmode()
+    if vm == "s" then
+      vm = "v"
+    elseif vm == "S" then
+      vm = "V"
+    elseif vm == "\19" then
+      vm = "\22"
+    end
+    region_type = vm
+    p1 = vim.fn.getpos("'<")
+    p2 = vim.fn.getpos("'>")
+  end
+
+  local max_line = vim.api.nvim_buf_line_count(buf)
+  if not region_type or region_type == "" or p1[2] <= 0 or p2[2] <= 0 or p1[2] > max_line or p2[2] > max_line then
+    vim.notify("aVim: no visual selection in current buffer", vim.log.levels.WARN)
+    return false
+  end
+
+  local ok_reg, region = pcall(vim.fn.getregion, p1, p2, { type = region_type })
+  if in_visual then
+    local esc = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
+    vim.api.nvim_feedkeys(esc, "nx", false)
+  end
+  if not ok_reg or type(region) ~= "table" or #region == 0 then
+    vim.notify("aVim: no visual selection in current buffer", vim.log.levels.WARN)
+    return false
+  end
+
+  local text = table.concat(region, "\n")
+  if text == "" then
+    vim.notify("aVim: visual selection is empty", vim.log.levels.WARN)
+    return false
+  end
+
   local l1 = math.min(p1[2], p2[2])
   local l2 = math.max(p1[2], p2[2])
-  local region = vim.fn.getregion(p1, p2, { type = mode })
-  local esc = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
-  vim.api.nvim_feedkeys(esc, "nx", false)
+  local range = l1 == l2 and ("L" .. tostring(l1)) or ("L" .. tostring(l1) .. "-L" .. tostring(l2))
   local loc = (name ~= "" and vim.bo[buf].buftype == "")
-      and ("@" .. project.relative_path(name) .. ":L" .. tostring(l1) .. "-L" .. tostring(l2))
-    or ("L" .. tostring(l1) .. "-L" .. tostring(l2))
-  local payload = ("%s\n```\n%s\n```"):format(loc, table.concat(region, "\n"))
-  M.send_or_open(payload, { submit = opts.submit == true })
+      and ("@" .. project.relative_path(name) .. ":" .. range)
+    or range
+  local payload = ("%s\n```\n%s\n```"):format(loc, text)
+  local ok_send = M.send_or_open(payload, { profile = opts.profile, submit = opts.submit == true, focus = true })
+  return ok_send ~= false
 end
 
 ---Shared profile picker (consistent split behavior across keymaps and Dashboard).
@@ -443,7 +511,7 @@ end
 function M.switch_running()
   local items = M.running()
   if #items == 0 then
-    vim.notify("aVim: no running agent buffers (press <leader>aa to start one)", vim.log.levels.INFO)
+    vim.notify("aVim: no running agent buffers (press <leader>a<space> to start one)", vim.log.levels.INFO)
     return
   end
   vim.ui.select(items, {

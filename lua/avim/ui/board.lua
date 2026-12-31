@@ -97,13 +97,13 @@ function M.open_centered_float(buf, opts)
     row = row,
     col = col,
     style = "minimal",
-    border = "single",
+    border = "solid",
     title = opts.title,
     title_pos = opts.title and "center" or nil,
   })
   vim.wo[win].cursorline = true
   vim.wo[win].wrap = false
-  vim.wo[win].winhighlight = "FloatBorder:AVimBorder,FloatTitle:AVimTitle"
+  vim.wo[win].winhighlight = "Normal:NormalFloat,FloatBorder:AVimFloatBorder,FloatTitle:AVimFloatTitle,FloatFooter:AVimFloatFooter"
   return win
 end
 

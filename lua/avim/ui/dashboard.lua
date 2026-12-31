@@ -17,24 +17,14 @@ local M = {}
 local SPACER_FT = "avim-spacer"
 
 local function is_sidebar_ft(ft)
-  return ft == "NvimTree" or ft == "neo-tree" or ft == agent_dock.FILETYPE or ft == workflow_dock.FILETYPE or ft == SPACER_FT
+  return ft == "snacks_picker_list" or ft == "snacks_picker_input" or ft == "snacks_layout_box"
+    or ft == "NvimTree" or ft == "neo-tree" or ft == agent_dock.FILETYPE or ft == workflow_dock.FILETYPE or ft == SPACER_FT
 end
 
 local function close_tree_in_tab(tab)
-  local ok_api, api = pcall(require, "nvim-tree.api")
-  if ok_api and type(api) == "table" and type(api.tree) == "table" and type(api.tree.close) == "function" then
-    if tab == vim.api.nvim_get_current_tabpage() then
-      pcall(api.tree.close)
-      return
-    end
-  end
-  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
-    if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
-      local b = vim.api.nvim_win_get_buf(w)
-      if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == "NvimTree" and #vim.api.nvim_tabpage_list_wins(tab) > 1 then
-        pcall(vim.api.nvim_win_close, w, true)
-      end
-    end
+  local ok_exp, explorer = pcall(require, "avim.explorer")
+  if ok_exp and type(explorer.close_in_tab) == "function" then
+    pcall(explorer.close_in_tab, tab)
   end
 end
 
@@ -143,13 +133,14 @@ local A_COL_LIMIT = 9
 
 -- Restrained "A BRIEF HISTORY OF THE AI BOOM" timeline (chronological order; muted unified spine)
 local AI_TIMELINE = {
-  { year = "1986", label = "Backpropagation",  dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
-  { year = "2012", label = "AlexNet",          dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
-  { year = "2022", label = "ChatGPT moment",   dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
-  { year = "2025", label = "DeepSeek moment",  dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
-  { year = "2025", label = "Claude Code",      dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
-  { year = "2026", label = "aVim released",    dot_hl = "AVimBrandGreen",     year_hl = "AVimBrandGreen",     label_hl = "AVimBrandWord" },
-  { year = "????", label = "AGI is coming...", dot_hl = "AVimTimelineFuture", year_hl = "AVimTimelineFuture", label_hl = "AVimTimelineFutureItalic" },
+  { year = "1986", label = "Backpropagation",      dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2012", label = "AlexNet",              dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2016", label = "AlphaGo win",          dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2022", label = "ChatGPT moment",       dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2025", label = "DeepSeek moment",      dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2025", label = "Claude Code released", dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2026", label = "aVim released",        dot_hl = "AVimBrandGreen",     year_hl = "AVimBrandGreen",     label_hl = "AVimBrandWord" },
+  { year = "????", label = "AGI is coming...",     dot_hl = "AVimTimelineFuture", year_hl = "AVimTimelineFuture", label_hl = "AVimTimelineFutureItalic" },
 }
 
 local function logo_segments(raw_line, row_idx)
@@ -353,7 +344,6 @@ local function build_timeline_column(right_w)
     rows[#rows + 1] = { { string.rep(" ", right_w) } }
   end
 
-  push_blank()
   local title = "A Brief History of the AI Boom"
   push({
     { truncate_display(title, right_w), "AVimTimelineTitle" },
@@ -379,7 +369,6 @@ local function build_timeline_column(right_w)
     end
   end
 
-  push_blank()
   return rows
 end
 
@@ -555,23 +544,28 @@ function M.open(opts)
   local win = vim.api.nvim_get_current_win()
   local prev_buf = vim.api.nvim_win_get_buf(win)
   local from_dash = vim.api.nvim_buf_is_valid(prev_buf) and vim.bo[prev_buf].filetype == "avim-dashboard"
+  local use_global_wo = opts.from_startup == true or (not from_dash and not vim.wo[win].number and vim.go.number)
   local saved_wo = from_dash and vim.b[prev_buf].avim_dash_saved_wo or {
-    number = vim.wo[win].number,
-    relativenumber = vim.wo[win].relativenumber,
-    signcolumn = vim.wo[win].signcolumn,
-    cursorline = vim.wo[win].cursorline,
-    wrap = vim.wo[win].wrap,
+    number = use_global_wo and vim.go.number or vim.wo[win].number,
+    relativenumber = use_global_wo and vim.go.relativenumber or vim.wo[win].relativenumber,
+    signcolumn = use_global_wo and vim.go.signcolumn or vim.wo[win].signcolumn,
+    cursorline = use_global_wo and vim.go.cursorline or vim.wo[win].cursorline,
+    wrap = use_global_wo and vim.go.wrap or vim.wo[win].wrap,
   }
+
+  local function set_local_wo(w, name, val)
+    pcall(vim.api.nvim_set_option_value, name, val, { scope = "local", win = w })
+  end
 
   local buf = board.create_scratch("avim-dashboard")
   vim.b[buf].avim_dash_saved_wo = saved_wo
   vim.api.nvim_set_current_buf(buf)
 
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].cursorline = false -- selection is rendered by the rounded cyan box (never cuts across timeline)
-  vim.wo[win].wrap = false
+  set_local_wo(win, "number", false)
+  set_local_wo(win, "relativenumber", false)
+  set_local_wo(win, "signcolumn", "no")
+  set_local_wo(win, "cursorline", false) -- selection is rendered by the rounded cyan box (never cuts across timeline)
+  set_local_wo(win, "wrap", false)
 
   local leave_group = vim.api.nvim_create_augroup("avim_dashboard_leave", { clear = false })
   vim.api.nvim_clear_autocmds({ group = leave_group, buffer = buf })
@@ -591,17 +585,19 @@ function M.open(opts)
           return
         end
         if vim.bo[cur].buftype == "terminal" or agent.is_agent_buf(cur) then
-          vim.wo[win].number = false
-          vim.wo[win].relativenumber = false
-          vim.wo[win].signcolumn = "no"
-          vim.wo[win].cursorline = false
-          vim.wo[win].wrap = false
+          set_local_wo(win, "number", false)
+          set_local_wo(win, "relativenumber", false)
+          set_local_wo(win, "signcolumn", "no")
+          set_local_wo(win, "cursorline", false)
+          set_local_wo(win, "wrap", false)
         else
-          vim.wo[win].number = saved_wo.number
-          vim.wo[win].relativenumber = saved_wo.relativenumber
-          vim.wo[win].signcolumn = saved_wo.signcolumn
-          vim.wo[win].cursorline = saved_wo.cursorline
-          vim.wo[win].wrap = saved_wo.wrap
+          set_local_wo(win, "number", saved_wo.number)
+          set_local_wo(win, "relativenumber", saved_wo.relativenumber)
+          set_local_wo(win, "signcolumn", saved_wo.signcolumn)
+          set_local_wo(win, "cursorline", saved_wo.cursorline)
+          if ft ~= "markdown" and ft ~= "md" and ft ~= "mdx" then
+            set_local_wo(win, "wrap", saved_wo.wrap)
+          end
         end
       end)
     end,
@@ -889,18 +885,22 @@ function M.setup()
         return
       end
       local prev_buf = vim.api.nvim_get_current_buf()
+      local prev_lr = vim.o.lazyredraw
+      vim.o.lazyredraw = true
       local ok_dash, err_dash = pcall(function()
         if target_dir then
           pcall(vim.cmd.cd, vim.fn.fnameescape(target_dir))
           project.invalidate_cache()
         end
-        local dash_buf = M.open()
+        local dash_buf = M.open({ from_startup = true })
         if target_dir and prev_buf ~= dash_buf and vim.api.nvim_buf_is_valid(prev_buf) then
           if is_stray_dir_buf(prev_buf) then
             pcall(vim.api.nvim_buf_delete, prev_buf, { force = true })
           end
         end
       end)
+      vim.o.lazyredraw = prev_lr
+      pcall(vim.cmd, "redraw")
       if not ok_dash then
         vim.notify("aVim: failed to open Dashboard: " .. tostring(err_dash), vim.log.levels.ERROR)
       end

@@ -6,7 +6,6 @@
 local comment = require("avim.review.comment")
 local git_ops = require("avim.review.git_ops")
 local hunk = require("avim.review.hunk")
-local keymaps = require("avim.core.keymaps")
 local panes = require("avim.review.panes")
 local platform = require("avim.core.platform")
 local project = require("avim.core.project")
@@ -557,13 +556,8 @@ local function register_actions()
     },
     { group = "Review", module = "review", key = ":AVimReviewRefresh", label = "Refresh Git Diff Review (sidebar: R)", cmd = "AVimReviewRefresh" },
     { group = "Review", module = "review", key = ":AVimReviewClose", label = "Close Git Diff Review tab (sidebar: q)", cmd = "AVimReviewClose" },
+    { group = "Review", module = "review", key = ":AVimReviewComment", label = "Send line/selection + comment to Agent (:AVimReviewComment)", cmd = "AVimReviewComment" },
   })
-  actions.map("n", "<leader>amc", function()
-    M.send_selection({ ask_comment = true })
-  end, { group = "Review", module = "review", desc = "Comment", label = "Send line/selection + comment to Agent (:AVimReviewComment)", cmd = "AVimReviewComment" })
-  keymaps.map_default("x", "<leader>amc", function()
-    comment.send_visual_with_prompt(function() return current_root end)
-  end, { desc = "Comment" })
 end
 
 local function wire_autocmds()

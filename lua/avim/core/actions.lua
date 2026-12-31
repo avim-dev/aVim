@@ -20,16 +20,16 @@ local GROUP_ORDER = {
 }
 
 local LEADER_GROUPS = {
-  { "<leader>a", group = "Agent" },
+  { "<leader>a", group = "Agent", mode = { "n", "x" } },
   { "<leader>av", group = "Split right" },
   { "<leader>as", group = "Split below" },
   { "<leader>at", group = "New tab" },
-  { "<leader>af", group = "File" },
-  { "<leader>am", group = "Send" },
+  { "<leader>af", group = "Send file" },
+  { "<leader>am", group = "Send visual", mode = { "n", "x" } },
+  { "<leader>l", group = "Layout" },
   { "<leader>p", group = "Workflow" },
   { "<leader>f", group = "Files" },
   { "<leader>s", group = "Search" },
-  { "<leader>S", group = "Settings" },
   { "<leader>b", group = "Buffer" },
   { "<leader>w", group = "Window" },
   { "<leader><tab>", group = "Tabs" },

@@ -16,9 +16,12 @@ M.DEFAULT_WIDTH = 32
 
 M.ITEMS = {
   {
-    id = "sdd",
+    id = "sdd_preset",
+    workflow = "sdd",
+    mode = "preset",
+    mode_badge = "team",
     num = "01",
-    name = "SDD",
+    name = "SDD Preset",
     icon = "spec",
     hl = "AVimBrandGreen",
     hotkey = "1",
@@ -26,22 +29,54 @@ M.ITEMS = {
     idle_hint = "spec.md · docs",
   },
   {
-    id = "audit",
+    id = "sdd_fast",
+    workflow = "sdd",
+    mode = "simple",
+    mode_badge = "solo",
     num = "02",
-    name = "Audit",
+    name = "SDD Fast",
+    icon = "spec",
+    hl = "AVimBrandGreen",
+    hotkey = "2",
+    supports_mode = true,
+    idle_hint = "spec.md · docs",
+  },
+  {
+    id = "audit_preset",
+    workflow = "audit",
+    mode = "preset",
+    mode_badge = "team",
+    num = "03",
+    name = "Audit Preset",
     icon = "review",
     hl = "AVimBrandTeal",
-    hotkey = "2",
+    hotkey = "3",
+    supports_mode = true,
+    idle_hint = "blind audit",
+  },
+  {
+    id = "audit_fast",
+    workflow = "audit",
+    mode = "simple",
+    mode_badge = "solo",
+    num = "04",
+    name = "Audit Fast",
+    icon = "review",
+    hl = "AVimBrandTeal",
+    hotkey = "4",
     supports_mode = true,
     idle_hint = "blind audit",
   },
   {
     id = "wiki",
-    num = "03",
+    workflow = "wiki",
+    mode = "simple",
+    mode_badge = "solo",
+    num = "05",
     name = "Wiki",
     icon = "project",
     hl = "AVimBrandCyan",
-    hotkey = "3",
+    hotkey = "5",
     supports_mode = false,
     idle_hint = "raw/ → wiki/",
   },
@@ -89,7 +124,18 @@ local function resolve_auditor_cli(snap)
   return main_id or "auto"
 end
 
----Collect live Workflow entries with active session flags, effective mode, and resolved CLI Agent.
+local function resolve_role_cli(role, snap)
+  if role == "auditor" then
+    return resolve_auditor_cli(snap)
+  elseif role == "wiki" then
+    return snap.roles.wiki or snap.roles.main or "auto"
+  elseif type(role) == "string" and type(snap.roles[role]) == "string" and snap.roles[role] ~= "" then
+    return snap.roles[role]
+  end
+  return snap.roles.main or "auto"
+end
+
+---Collect live Workflow entries (Built-in + declarative User Workflows) with active session flags.
 ---@return table[]
 function M.entries()
   local snap = roles.snapshot()
@@ -99,26 +145,20 @@ function M.entries()
     if item.bufnr and vim.api.nvim_buf_is_valid(item.bufnr) then
       local wf = vim.b[item.bufnr].avim_workflow
       if type(wf) == "string" and wf ~= "" then
-        running_wfs[wf] = item.bufnr
+        local wf_mode = wf == "wiki" and "simple" or (vim.b[item.bufnr].avim_workflow_mode or "preset")
+        running_wfs[wf .. ":" .. wf_mode] = item.bufnr
       end
     end
   end
 
   local out = {}
   for _, def in ipairs(M.ITEMS) do
-    local mode, cli
-    if def.id == "sdd" then
-      mode = (snap.workflow_modes and snap.workflow_modes.sdd) or snap.mode or "preset"
-      cli = snap.roles.main or "auto"
-    elseif def.id == "audit" then
-      mode = (snap.workflow_modes and snap.workflow_modes.audit) or snap.mode or "preset"
-      cli = resolve_auditor_cli(snap)
-    else
-      mode = "simple"
-      cli = snap.roles.wiki or snap.roles.main or "auto"
-    end
+    local cli = resolve_role_cli(def.workflow == "audit" and "auditor" or (def.workflow == "wiki" and "wiki" or "main"), snap)
+    local run_key = def.workflow .. ":" .. def.mode
     out[#out + 1] = {
       id = def.id,
+      workflow = def.workflow,
+      builtin = true,
       num = def.num,
       name = def.name,
       icon = icons.get(def.icon),
@@ -126,12 +166,56 @@ function M.entries()
       hotkey = def.hotkey,
       supports_mode = def.supports_mode,
       idle_hint = def.idle_hint,
-      mode = mode,
+      mode = def.mode,
+      mode_badge = def.mode_badge,
       cli = cli,
-      running = running_wfs[def.id] ~= nil,
-      running_bufnr = running_wfs[def.id],
+      running = running_wfs[run_key] ~= nil,
+      running_bufnr = running_wfs[run_key],
     }
   end
+
+  -- Dynamically append declarative User Workflows from agent-powers (strictly separated from Built-in)
+  local ok_ap, ap = pcall(require, "agent-powers")
+  if ok_ap and type(ap) == "table" and type(ap.workflows) == "function" then
+    local user_wfs = {}
+    for _, wf in ipairs(ap.workflows()) do
+      if wf.builtin == false then
+        user_wfs[#user_wfs + 1] = wf
+      end
+    end
+    table.sort(user_wfs, function(a, b) return a.name < b.name end)
+    local function push_user_card(wf, mode_id, name_suffix, badge)
+      local idx = #out + 1
+      local cli = resolve_role_cli(wf.role, snap)
+      local run_key = wf.name .. ":" .. mode_id
+      out[idx] = {
+        id = wf.supports_mode and (wf.name .. "_" .. mode_id) or wf.name,
+        workflow = wf.name,
+        builtin = false,
+        num = ("%02d"):format(idx),
+        name = name_suffix and (wf.label .. " " .. name_suffix) or wf.label,
+        icon = icons.get("workflow"),
+        hl = "AVimBrandCyan",
+        hotkey = idx <= 9 and tostring(idx) or nil,
+        supports_mode = wf.supports_mode == true,
+        idle_hint = wf.layout or "agent",
+        mode = mode_id,
+        mode_badge = badge,
+        cli = cli,
+        running = running_wfs[run_key] ~= nil,
+        running_bufnr = running_wfs[run_key],
+      }
+    end
+    for _, wf in ipairs(user_wfs) do
+      if wf.supports_mode then
+        push_user_card(wf, "preset", "Preset", "team")
+        push_user_card(wf, "simple", "Fast", "solo")
+      else
+        push_user_card(wf, "simple", nil, "solo")
+      end
+    end
+  end
+
   return out
 end
 
@@ -153,7 +237,8 @@ local function find_tree_win()
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_config(win).relative == "" then
       local buf = vim.api.nvim_win_get_buf(win)
-      if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype == "NvimTree" then
+      local ft = vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype or ""
+      if ft == "snacks_picker_list" or ft == "NvimTree" then
         return win
       end
     end
@@ -206,103 +291,79 @@ local function render_dock(buf, win, state)
     return #lines
   end
 
-  -- Explicit Mode Switcher at top (Preset multi-Agent vs Simple solo; press <CR>, click, or `m` to toggle)
-  local snap = roles.snapshot()
-  local is_preset = (snap.mode or "preset") == "preset"
-  local mode_hdr_r = "m"
-  local mhdr_gap = math.max(1, inner_w - vim.fn.strdisplaywidth("Mode") - vim.fn.strdisplaywidth(mode_hdr_r))
-  push({
-    { pad },
-    { "Mode", "AVimSection" },
-    { string.rep(" ", mhdr_gap) },
-    { mode_hdr_r, "AVimKey" },
-  })
-  local preset_lbl = is_preset and "● Preset" or "○ Preset"
-  local simple_lbl = (not is_preset) and "● Simple" or "○ Simple"
-  local mode_entry = {
-    id = "_mode_toggle",
-    kind = "action",
-    name = "Toggle Preset / Simple Mode",
-    run = function()
-      local next_m = roles.toggle_mode()
-      vim.notify("aVim: Workflow mode -> " .. (next_m == "preset" and "Preset (multi-Agent)" or "Simple (solo)"), vim.log.levels.INFO)
-      M.refresh_all()
-    end,
-  }
-  local r_mode = push({
-    { pad },
-    { preset_lbl, is_preset and "AVimBrandGreen" or "AVimMuted" },
-    { "   " },
-    { simple_lbl, (not is_preset) and "AVimBrandGreen" or "AVimMuted" },
-  })
-  row_entries[r_mode] = mode_entry
-  nav_items[#nav_items + 1] = { row = r_mode, entry = mode_entry }
   push_blank()
 
-  -- Workflows section header
-  local hdr_left = "Workflows"
-  local hdr_right = active_count > 0 and (active_count .. " active") or (#items .. " ready")
-  local hdr_gap = math.max(1, inner_w - vim.fn.strdisplaywidth(hdr_left) - vim.fn.strdisplaywidth(hdr_right))
-  push({
-    { pad },
-    { hdr_left, "AVimSection" },
-    { string.rep(" ", hdr_gap) },
-    { hdr_right, active_count > 0 and "AVimBadgeActive" or "AVimMuted" },
-  })
-  push_blank()
-
-  -- Clean 2-row workflow cards matching CLI Agents visual language (dot + name + mode badge / cli + hint + key)
-  for idx, entry in ipairs(items) do
-    local dot = entry.running and "●" or "○"
-    local dot_hl = entry.running and "AVimBadgeActive" or "AVimSubtle"
-    local mode_tag = entry.supports_mode and entry.mode or "solo"
-    local mode_hl = (entry.supports_mode and entry.mode == "preset") and "AVimBrandTeal" or "AVimMuted"
-    local prefix = dot .. " " .. entry.num .. " "
-    local name_max = math.max(6, inner_w - vim.fn.strdisplaywidth(prefix) - vim.fn.strdisplaywidth(mode_tag) - 1)
-    local name_txt = truncate_display(entry.name, name_max)
-    local gap = math.max(1, inner_w - vim.fn.strdisplaywidth(prefix) - vim.fn.strdisplaywidth(name_txt) - vim.fn.strdisplaywidth(mode_tag))
-
-    local r1 = push({
+  -- Calm single-line grouped list (panel title lives in the top header bar; body uses section eyebrows)
+  local hdr_left = "BUILT-IN"
+  local hdr_right = active_count > 0 and (active_count .. " active") or ""
+  if hdr_right ~= "" then
+    local hdr_gap = math.max(1, inner_w - vim.fn.strdisplaywidth(hdr_left) - vim.fn.strdisplaywidth(hdr_right))
+    push({
       { pad },
-      { dot, dot_hl },
-      { " " },
-      { entry.num .. " ", "AVimSubtle" },
-      { name_txt, "AVimLabel" },
-      { string.rep(" ", gap) },
-      { mode_tag, mode_hl },
+      { hdr_left, "AVimSection" },
+      { string.rep(" ", hdr_gap) },
+      { hdr_right, "AVimBadgeActive" },
     })
+  else
+    push({ { pad }, { hdr_left, "AVimSection" } })
+  end
+  push_blank()
 
-    local sub_left = entry.running and ("running · " .. entry.cli) or (entry.cli .. " · " .. entry.idle_hint)
-    local key_txt = entry.hotkey
-    local sub_max = math.max(8, inner_w - 4 - vim.fn.strdisplaywidth(key_txt) - 2)
-    local sub_txt = truncate_display(sub_left, sub_max)
-    local sub_gap = math.max(1, inner_w - 4 - vim.fn.strdisplaywidth(sub_txt) - vim.fn.strdisplaywidth(key_txt))
-    local r2 = push({
-      { pad .. "    " },
-      { sub_txt, entry.running and "AVimBadgeActive" or "AVimMuted" },
-      { string.rep(" ", sub_gap) },
-      { key_txt, "AVimSubtle" },
-    })
-
-    row_entries[r1] = entry
-    row_entries[r2] = entry
-    nav_items[#nav_items + 1] = { row = r1, entry = entry }
-
-    if idx < #items then
-      push_blank()
+  local builtin_items = {}
+  local user_items = {}
+  for _, entry in ipairs(items) do
+    if entry.builtin == false then
+      user_items[#user_items + 1] = entry
+    else
+      builtin_items[#builtin_items + 1] = entry
     end
   end
 
-  -- Settings & Custom Workflow section
+  local function push_rows(row_list)
+    for _, entry in ipairs(row_list) do
+      local dot = entry.running and "●" or "○"
+      local dot_hl = entry.running and "AVimBadgeActive" or "AVimSubtle"
+      local mode_tag = entry.mode_badge or (entry.mode == "preset" and "team" or "solo")
+      local mode_hl = (entry.supports_mode and entry.mode == "preset") and "AVimBrandTeal" or "AVimMuted"
+      local prefix = dot .. "  "
+      local name_max = math.max(6, inner_w - vim.fn.strdisplaywidth(prefix) - vim.fn.strdisplaywidth(mode_tag) - 2)
+      local name_txt = truncate_display(entry.name, name_max)
+      local gap = math.max(1, inner_w - vim.fn.strdisplaywidth(prefix) - vim.fn.strdisplaywidth(name_txt) - vim.fn.strdisplaywidth(mode_tag))
+
+      local r1 = push({
+        { pad },
+        { dot, dot_hl },
+        { "  " },
+        { name_txt, entry.running and "AVimTitle" or "AVimLabel" },
+        { string.rep(" ", gap) },
+        { mode_tag, mode_hl },
+      })
+
+      row_entries[r1] = entry
+      nav_items[#nav_items + 1] = { row = r1, entry = entry }
+    end
+  end
+
+  push_rows(builtin_items)
+
+  if #user_items > 0 then
+    push_blank()
+    push_blank()
+    push({ { pad }, { "CUSTOM", "AVimSection" } })
+    push_blank()
+    push_rows(user_items)
+  end
+
   push_blank()
-  push({ { pad }, { "Configure", "AVimSection" } })
+  push_blank()
+  push({ { pad }, { "ACTIONS", "AVimSection" } })
   push_blank()
 
   local cfg_entries = {
     {
       id = "_presets",
       kind = "action",
-      name = "Role & Mode Presets",
+      name = "Role Presets",
       hotkey = "p",
       run = function()
         local ok_wf, wf_mod = pcall(require, "avim.workflow")
@@ -314,13 +375,12 @@ local function render_dock(buf, win, state)
     {
       id = "_custom",
       kind = "action",
-      name = "Custom Workflow",
+      name = "New Workflow",
       hotkey = "c",
       run = function()
-        if vim.fn.exists(":AVimCustomize") == 2 then
-          vim.cmd("AVimCustomize")
-        else
-          vim.notify("aVim: add custom workflows in lua/user/config.lua or .agents/skills/<name>/SKILL.md", vim.log.levels.INFO)
+        local ok_wf, wf_mod = pcall(require, "avim.workflow")
+        if ok_wf and type(wf_mod) == "table" and type(wf_mod.create_custom) == "function" then
+          wf_mod.create_custom()
         end
       end,
     },
@@ -328,14 +388,14 @@ local function render_dock(buf, win, state)
 
   for _, ce in ipairs(cfg_entries) do
     local key_txt = ce.hotkey
-    local prefix = "· "
+    local prefix = "·  "
     local name_max = math.max(6, inner_w - vim.fn.strdisplaywidth(prefix) - vim.fn.strdisplaywidth(key_txt) - 2)
     local name_txt = truncate_display(ce.name, name_max)
     local gap = math.max(1, inner_w - vim.fn.strdisplaywidth(prefix) - vim.fn.strdisplaywidth(name_txt) - vim.fn.strdisplaywidth(key_txt))
     local rc = push({
       { pad },
       { prefix, "AVimSubtle" },
-      { name_txt, "AVimLabel" },
+      { name_txt, "AVimMuted" },
       { string.rep(" ", gap) },
       { key_txt, "AVimKey" },
     })
@@ -343,12 +403,6 @@ local function render_dock(buf, win, state)
     nav_items[#nav_items + 1] = { row = rc, entry = ce }
   end
 
-  push_blank()
-  local foot_txt = truncate_display("↵ run · m mode · p presets", inner_w)
-  push({
-    { pad },
-    { foot_txt, "AVimSubtle" },
-  })
   push_blank()
 
   vim.b[buf].loong_card_top_offset = nil
@@ -418,7 +472,8 @@ local function launch_entry(entry, opts)
     vim.notify("aVim: workflow module is unavailable", vim.log.levels.WARN)
     return false
   end
-  if opts.init and entry.id == "wiki" and type(wf_mod.wiki_init) == "function" then
+  local wf_id = entry.workflow or entry.id
+  if opts.init and wf_id == "wiki" and type(wf_mod.wiki_init) == "function" then
     wf_mod.wiki_init()
     return true
   end
@@ -430,7 +485,7 @@ local function launch_entry(entry, opts)
     launch_opts.keep_workflow_dock = true
     launch_opts.dedicated_tab = false
   end
-  wf_mod.open_workflow(entry.id, launch_opts)
+  wf_mod.open_workflow(wf_id, launch_opts)
   return true
 end
 
@@ -481,14 +536,17 @@ function M.open(opts)
     vim.api.nvim_win_set_buf(win, buf)
   end
 
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].foldcolumn = "0"
-  vim.wo[win].cursorline = true
-  vim.wo[win].wrap = false
-  vim.wo[win].winfixwidth = true
-  vim.wo[win].winhighlight = "Normal:AVimDockNormal,NormalNC:AVimDockNormalNC,EndOfBuffer:AVimDockEndOfBuffer"
+  local function lwo(k, v)
+    pcall(vim.api.nvim_set_option_value, k, v, { scope = "local", win = win })
+  end
+  lwo("number", false)
+  lwo("relativenumber", false)
+  lwo("signcolumn", "no")
+  lwo("foldcolumn", "0")
+  lwo("cursorline", true)
+  lwo("wrap", false)
+  lwo("winfixwidth", true)
+  lwo("winhighlight", "Normal:AVimDockNormal,NormalNC:AVimDockNormalNC,EndOfBuffer:AVimDockEndOfBuffer")
 
   local ns = vim.api.nvim_create_namespace("avim_workflow_dock_" .. buf)
   local state = {
@@ -566,43 +624,37 @@ function M.open(opts)
   vim.keymap.set("n", "s", function() trigger_current({ mode = "simple" }) end, bopts)
   vim.keymap.set("n", "f", function() trigger_current({ mode = "simple" }) end, bopts)
   vim.keymap.set("n", "c", function()
-    if vim.fn.exists(":AVimCustomize") == 2 then
-      vim.cmd("AVimCustomize")
-    else
-      vim.notify("aVim: add custom workflows in lua/user/config.lua or .agents/skills/<name>/SKILL.md", vim.log.levels.INFO)
+    local ok_wf, wf_mod = pcall(require, "avim.workflow")
+    if ok_wf and type(wf_mod) == "table" and type(wf_mod.create_custom) == "function" then
+      wf_mod.create_custom()
     end
   end, bopts)
   vim.keymap.set("n", "p", function()
     local entry = current_entry()
     local ok_wf, wf_mod = pcall(require, "avim.workflow")
     if ok_wf and type(wf_mod) == "table" and type(wf_mod.presets) == "function" then
-      wf_mod.presets({ workflow = entry and entry.id or nil })
+      wf_mod.presets({ workflow = entry and (entry.workflow or entry.id) or nil })
     end
   end, bopts)
   vim.keymap.set("n", "i", function()
     local entry = current_entry()
-    if entry and entry.id == "wiki" then
-      launch_entry(entry, { init = true })
+    if entry and (entry.workflow or entry.id) == "wiki" then
+      launch_entry(entry, { init = true, keep_workflow_dock = state.side == "left" })
     else
       local ok_wf, wf_mod = pcall(require, "avim.workflow")
       if ok_wf and type(wf_mod) == "table" and type(wf_mod.presets) == "function" then
-        wf_mod.presets({ workflow = entry and entry.id or nil })
+        wf_mod.presets({ workflow = entry and (entry.workflow or entry.id) or nil })
       end
     end
-  end, bopts)
-  vim.keymap.set("n", "m", function()
-    local next_mode = roles.toggle_mode()
-    vim.notify("aVim: Workflow mode -> " .. next_mode, vim.log.levels.INFO)
-    rerender()
   end, bopts)
   vim.keymap.set("n", "r", rerender, bopts)
   vim.keymap.set("n", "q", function() M.close() end, bopts)
 
-  for i = 1, #M.ITEMS do
+  for i = 1, 9 do
     vim.keymap.set("n", tostring(i), function()
       local item = state.items and state.items[i]
       if item then
-        launch_entry(item)
+        launch_entry(item, { keep_workflow_dock = state.side == "left" })
       end
     end, bopts)
   end

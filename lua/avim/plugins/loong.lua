@@ -18,7 +18,8 @@ local DEFAULT_LOONG_OPTS = {
   theme = "只此青綠",
   logo = false,
   border = "meander",
-  winborder = "single",
+  winborder = "solid",
+  card_frame = false,
   frame_corner = "square",
 }
 

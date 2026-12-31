@@ -28,7 +28,11 @@ end
 local local_dir = platform.sibling_dir("agent-powers.nvim")
 
 local function resolve_opts(base)
-  return require("avim.core.lazy").merge_plugin_opts("agent-powers", nil, base)
+  local defaults = {
+    user_workflows_dir = platform.user_dir() .. "/workflows",
+    extra_skill_dirs = { platform.config_root() .. "/skills" },
+  }
+  return require("avim.core.lazy").merge_plugin_opts("agent-powers", defaults, base)
 end
 
 local spec = {

@@ -27,6 +27,8 @@ local MODULE_SPECS = {
   { name = "agent_config", mod = "avim.agent_config" },
   { name = "customize", mod = "avim.customize" },
   { name = "help", mod = "avim.ui.help" },
+  { name = "scratch", mod = "avim.scratch" },
+  { name = "markdown", mod = "avim.markdown" },
   { name = "winbar", mod = "avim.ui.winbar" },
   { name = "statusline", mod = "avim.ui.statusline" },
   { name = "dashboard", mod = "avim.ui.dashboard" },
@@ -114,7 +116,6 @@ function M.setup(opts)
   local user_lazy = ensure_table("lazy")
   local user_core_plugin_opts = ensure_table("core_plugin_opts")
   local user_ap = ensure_table("agent_powers")
-  local user_pc = ensure_table("plugin_creator")
 
   -- Warn if user accidentally puts a lazy.nvim spec list into core_plugin_opts
   if #user_core_plugin_opts > 0 then
@@ -130,17 +131,19 @@ function M.setup(opts)
 
   -- Unified runtime contract: merge declarative user opts so core plugin specs always receive them
   local ap_opts = vim.tbl_deep_extend("force", get_core_plugin_opts("agent-powers"), user_ap)
-  local pc_opts = vim.tbl_deep_extend("force", get_core_plugin_opts("plugin-creator"), user_pc)
   vim.g.avim_plugin_opts = {
     ["agent-powers"] = ap_opts,
-    ["plugin-creator"] = pc_opts,
     ["agent-buffer"] = get_core_plugin_opts("agent-buffer"),
     ["loong"] = get_core_plugin_opts("loong"),
     ["im-switch"] = get_core_plugin_opts("im-switch"),
     ["mini.icons"] = get_core_plugin_opts("mini.icons"),
     ["mini.pick"] = get_core_plugin_opts("mini.pick"),
+    ["snacks"] = get_core_plugin_opts("snacks"),
     ["nvim-tree"] = get_core_plugin_opts("nvim-tree"),
     ["gitsigns"] = get_core_plugin_opts("gitsigns"),
+    ["bufferline"] = get_core_plugin_opts("bufferline"),
+    ["noice"] = get_core_plugin_opts("noice"),
+    ["render-markdown"] = get_core_plugin_opts("render-markdown"),
   }
 
   enabled_extras = {}
@@ -158,7 +161,7 @@ function M.setup(opts)
     end
   end
 
-  local known_modules = { gitsigns = true, im_switch = true, plugin_creator = true }
+  local known_modules = { gitsigns = true, im_switch = true, tabline = true, cmdline = true }
   for _, spec in ipairs(MODULE_SPECS) do
     known_modules[spec.name] = true
   end
@@ -177,7 +180,7 @@ function M.setup(opts)
   end
 
   local disabled_plugins = {}
-  for _, pname in ipairs({ "explorer", "picker", "gitsigns", "im_switch", "plugin_creator", "theme" }) do
+  for _, pname in ipairs({ "explorer", "picker", "gitsigns", "im_switch", "theme", "tabline", "cmdline", "markdown", "review" }) do
     local pcfg = user_modules[pname]
     if pcfg == false or (type(pcfg) == "table" and pcfg.enabled == false) then
       disabled_plugins[pname] = true
@@ -186,7 +189,8 @@ function M.setup(opts)
   vim.g.avim_disabled_plugins = disabled_plugins
   enabled_modules["gitsigns"] = not disabled_plugins.gitsigns
   enabled_modules["im_switch"] = not disabled_plugins.im_switch
-  enabled_modules["plugin_creator"] = not disabled_plugins.plugin_creator
+  enabled_modules["tabline"] = not disabled_plugins.tabline
+  enabled_modules["cmdline"] = not disabled_plugins.cmdline
 
   run_core("options", function() require("avim.core.options").setup(user_options) end)
   run_core("keymaps", function() require("avim.core.keymaps").setup(user_options) end)

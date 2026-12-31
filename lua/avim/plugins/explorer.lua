@@ -1,5 +1,7 @@
--- Lightweight sidebar project file tree (nvim-tree/nvim-tree.lua).
--- Uses `avim.ui.icons` + `mini.icons` for crisp filetype/folder icons (with automatic Unicode fallback).
+-- LazyVim-grade sidebar project file tree (folke/snacks.nvim — explorer + picker explorer source only).
+-- Gives aVim a persistent top search box, crisp `│ ├ └ ─` tree guides at every depth,
+-- async file & Git scanning (zero Windows git.exe freezes), native mouse-drag width resize,
+-- and mouse-wheel cursor selection — styled natively by `loong.nvim`.
 -- Disable via lua/user/config.lua: `return { modules = { explorer = false } }`.
 
 local function is_disabled()
@@ -7,149 +9,161 @@ local function is_disabled()
   return type(d) == "table" and d.explorer == true
 end
 
-local function explorer_on_attach(bufnr)
-  local ok_api, api = pcall(require, "nvim-tree.api")
-  if not ok_api or type(api) ~= "table" then
-    return
+local function resize_explorer(delta)
+  if delta == 0 then
+    pcall(vim.cmd, "vertical resize 32")
+  else
+    pcall(vim.cmd, ("vertical resize %+d"):format(delta))
   end
-  -- Keep all built-in nvim-tree file operations (a create, d delete, r rename, x/c/p cut/copy/paste, y/Y/gy yank, H/I/R/E/W/g?/q)
-  api.config.mappings.default_on_attach(bufnr)
+end
 
-  local function bopts(desc)
-    return { desc = "Explorer: " .. desc, buffer = bufnr, noremap = true, silent = true, nowait = true }
+local function format_explorer_item(item, picker)
+  -- Snacks prepends a 1-cell selection prefix, so 1 leading space yields a clean 2-cell left margin.
+  local ret = { { " " } }
+  if item.dir then
+    ret[#ret + 1] = {
+      col = 0,
+      line_hl_group = "SnacksExplorerDirLine",
+      priority = 50,
+    }
   end
-
-  local function open_or_expand()
-    local node = api.tree.get_node_under_cursor()
-    if not node then
-      return
-    end
-    if node.type == "directory" then
-      if node.open then
-        local cur = vim.api.nvim_win_get_cursor(0)
-        local last = vim.api.nvim_buf_line_count(bufnr)
-        if cur[1] < last then
-          pcall(vim.api.nvim_win_set_cursor, 0, { cur[1] + 1, cur[2] })
-        end
-      else
-        api.node.open.edit()
-      end
-    else
-      api.node.open.edit()
+  local base = require("snacks.picker.format").file(item, picker)
+  for _, seg in ipairs(base) do
+    ret[#ret + 1] = seg
+    if seg[2] == "SnacksPickerTree" then
+      ret[#ret + 1] = { " " }
     end
   end
-
-  local function collapse_or_parent()
-    local node = api.tree.get_node_under_cursor()
-    if not node then
-      return
-    end
-    if node.type == "directory" and node.open then
-      api.node.open.edit()
-    else
-      api.node.navigate.parent_close()
-    end
-  end
-
-  -- LazyVim-style h/l/<Left>/<Right> directory navigation, v/s/t split/tab open, K info, and ? keymap help
-  vim.keymap.set("n", "l", open_or_expand, bopts("Open file or expand folder"))
-  vim.keymap.set("n", "<Right>", open_or_expand, bopts("Open file or expand folder"))
-  vim.keymap.set("n", "h", collapse_or_parent, bopts("Collapse folder or jump to parent"))
-  vim.keymap.set("n", "<Left>", collapse_or_parent, bopts("Collapse folder or jump to parent"))
-  vim.keymap.set("n", "v", api.node.open.vertical, bopts("Open in vertical split"))
-  vim.keymap.set("n", "s", api.node.open.horizontal, bopts("Open in horizontal split"))
-  vim.keymap.set("n", "t", api.node.open.tab, bopts("Open in new tab"))
-  vim.keymap.set("n", "K", api.node.show_info_popup, bopts("Inspect node details"))
-  vim.keymap.set("n", "?", function()
-    require("avim.explorer").show_help()
-  end, bopts("Show Explorer keymaps"))
+  return ret
 end
 
 local function build_default_opts()
   local icons = require("avim.ui.icons")
-  local nerd = icons.use_nerd()
   return {
-    on_attach = explorer_on_attach,
-    hijack_netrw = false,
-    sync_root_with_cwd = true,
-    respect_buf_cwd = false,
-    update_focused_file = {
-      enable = true,
-      update_root = false,
-    },
-    view = {
-      width = 30,
-      side = "left",
-      signcolumn = "yes",
-      cursorline = true,
-      preserve_window_proportions = true,
-    },
-    renderer = {
-      group_empty = true,
-      highlight_git = "name",
-      highlight_opened_files = "name",
-      root_folder_label = ":t",
-      special_files = { "README.md", "spec.md", "AGENTS.md", "Makefile", "package.json" },
-      indent_markers = {
-        enable = true,
-        inline_arrows = true,
-        icons = {
-          corner = "└",
-          edge = "│",
-          item = "│",
-          bottom = "─",
-          none = " ",
-        },
-      },
-      icons = {
-        show = {
-          file = nerd,
-          folder = nerd,
-          folder_arrow = true,
-          git = true,
-        },
-        glyphs = {
-          default = icons.get("file"),
-          folder = {
-            arrow_closed = icons.get("arrow_closed"),
-            arrow_open = icons.get("arrow_open"),
-            default = icons.get("folder"),
-            open = icons.get("folder_open"),
-            empty = icons.get("folder_empty"),
-            empty_open = icons.get("folder_empty_open"),
-          },
-          git = {
-            unstaged = icons.get("git_unstaged"),
-            staged = icons.get("git_staged"),
-            unmerged = icons.get("git_unmerged"),
-            renamed = icons.get("git_renamed"),
-            untracked = icons.get("git_untracked"),
-            deleted = icons.get("git_deleted"),
-            ignored = icons.get("git_ignored"),
-          },
+    -- Keep every unrelated snacks module disabled so aVim's Dashboard, Picker, and Dialogs stay sovereign.
+    bigfile = { enabled = false },
+    dashboard = { enabled = false },
+    indent = { enabled = false },
+    input = { enabled = false },
+    lazygit = { enabled = false },
+    notifier = { enabled = false },
+    quickfile = { enabled = false },
+    scope = { enabled = false },
+    scroll = { enabled = false },
+    statuscolumn = { enabled = false },
+    terminal = { enabled = false },
+    words = { enabled = false },
+
+    -- Inherit global fillchars (loong.nvim double-line meander split separators) instead of snacks's minimal style reset.
+    styles = {
+      minimal = {
+        wo = {
+          fillchars = "",
         },
       },
     },
-    git = {
-      enable = true,
-      ignore = false,
+
+    explorer = {
+      enabled = true,
+      replace_netrw = false,
     },
-    experimental = {
-      git_async_load = true,
-    },
-    filters = {
-      dotfiles = false,
-      custom = { "^\\.git$" },
-    },
-    actions = {
-      open_file = {
-        quit_on_open = false,
-        resize_window = true,
-        window_picker = {
-          enable = false,
-          exclude = {
-            filetype = { "avim-agent-dock", "avim-workflow-dock", "avim-spacer", "notify", "qf", "diff", "fugitive", "fugitiveblame" },
-            buftype = { "terminal", "help" },
+    picker = {
+      enabled = true,
+      sources = {
+        explorer = {
+          tree = true,
+          follow_file = true,
+          auto_close = false,
+          hidden = true,
+          ignored = false,
+          git_status = true,
+          diagnostics = true,
+          jump = { close = false },
+          prompt = " " .. icons.get("files") .. " ",
+          format = format_explorer_item,
+          formatters = {
+            file = {
+              filename_only = true,
+              icon_width = 3,
+            },
+            severity = { pos = "right" },
+          },
+          layout = {
+            preview = false,
+            layout = {
+              backdrop = false,
+              position = "left",
+              width = 32,
+              min_width = 24,
+              height = 0,
+              border = "none",
+              box = "vertical",
+              {
+                win = "input",
+                height = 1,
+                border = "bottom",
+              },
+              {
+                win = "list",
+                border = "none",
+              },
+            },
+          },
+          icons = {
+            tree = {
+              vertical = "│ ",
+              middle = "├╴",
+              last = "└╴",
+            },
+          },
+          win = {
+            input = {
+              keys = {
+                ["<Esc>"] = { "focus_list", mode = { "i", "n" } },
+                ["q"] = { "close", mode = { "n" } },
+              },
+              wo = {
+                number = false,
+                relativenumber = false,
+                signcolumn = "no",
+                foldcolumn = "0",
+                winfixwidth = true,
+                winhighlight = "Normal:SnacksPickerInput,NormalNC:SnacksPickerInput,FloatBorder:SnacksPickerInputBorder,WinSeparator:WinSeparator",
+              },
+            },
+            list = {
+              keys = {
+                ["?"] = function()
+                  require("avim.explorer").show_help()
+                end,
+                [">"] = function()
+                  resize_explorer(4)
+                end,
+                ["<"] = function()
+                  resize_explorer(-4)
+                end,
+                ["<C-Right>"] = function()
+                  resize_explorer(4)
+                end,
+                ["<C-Left>"] = function()
+                  resize_explorer(-4)
+                end,
+                ["="] = function()
+                  resize_explorer(0)
+                end,
+                ["<ScrollWheelDown>"] = { "list_down", mode = { "n", "i" } },
+                ["<ScrollWheelUp>"] = { "list_up", mode = { "n", "i" } },
+              },
+              wo = {
+                number = false,
+                relativenumber = false,
+                signcolumn = "no",
+                foldcolumn = "0",
+                cursorline = true,
+                winfixwidth = true,
+                winhighlight = "Normal:SnacksExplorerNormal,NormalNC:SnacksExplorerNormal,EndOfBuffer:SnacksExplorerNormal,CursorLine:SnacksPickerListCursorLine,WinSeparator:WinSeparator",
+              },
+            },
           },
         },
       },
@@ -159,20 +173,20 @@ end
 
 return {
   {
-    "nvim-tree/nvim-tree.lua",
+    "folke/snacks.nvim",
     lazy = true,
-    cmd = { "NvimTreeToggle", "NvimTreeFocus", "NvimTreeFindFile", "NvimTreeOpen" },
+    cmd = { "Snacks" },
     enabled = function()
       return not is_disabled() and not vim.g.avim_no_bootstrap
     end,
     opts = function(_, base)
-      return require("avim.core.lazy").merge_plugin_opts("nvim-tree", build_default_opts(), base)
+      return require("avim.core.lazy").merge_plugin_opts("snacks", build_default_opts(), base)
     end,
     config = function(_, opts)
-      local merged = require("avim.core.lazy").merge_plugin_opts("nvim-tree", build_default_opts(), opts)
-      local ok, ntree = pcall(require, "nvim-tree")
-      if ok and type(ntree) == "table" and type(ntree.setup) == "function" then
-        ntree.setup(merged)
+      local merged = require("avim.core.lazy").merge_plugin_opts("snacks", build_default_opts(), opts)
+      local ok, snacks = pcall(require, "snacks")
+      if ok and type(snacks) == "table" and type(snacks.setup) == "function" then
+        snacks.setup(merged)
       end
     end,
   },

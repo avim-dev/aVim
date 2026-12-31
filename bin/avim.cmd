@@ -22,7 +22,7 @@ if /I "%EXISTING_TARGET%"=="%AVIM_REPO%" (
   set "XDG_CONFIG_HOME=%AVIM_PARENT%"
   set "NVIM_APPNAME=%AVIM_DIRNAME%"
   if /I "%AVIM_DIRNAME%"=="nvim" (
-    echo aVim notice: repo directory is named "nvim"; rename it ^(e.g. "aVim"^) to isolate data/state dirs. 1>&2
+    echo aVim notice: repo directory is named "nvim"; rename it ^(e.g. "avim"^) to isolate data/state dirs. 1>&2
   )
 )
 

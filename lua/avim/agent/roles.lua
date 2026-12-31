@@ -352,6 +352,8 @@ function M.sync_runtime(opts)
   end
 
   local env = {
+    AVIM_ROOT = platform.config_root(),
+    AVIM_USER_WORKFLOWS_DIR = platform.user_dir() .. "/workflows",
     AVIM_ROLES_FILE = path,
     AVIM_WORKFLOW_MODE = snap.mode,
     AVIM_PROFILE = snap.profile,

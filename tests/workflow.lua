@@ -83,9 +83,116 @@ local ok_test, test_err = pcall(function()
   -- 6. Tri-state workspace switching (File-only <-> Split <-> Agent-only) + Multi-Agent coordination
   local av_agent = require("avim.agent")
   local km = require("avim.core.keymaps")
-  for _, lhs in ipairs({ "<leader>aa", "<M-a>", "<leader>A", "<leader>W", "]a", "[a", "<leader>amf", "<leader>amm" }) do
+  for _, lhs in ipairs({
+    "<leader>a<space>", "<M-a>", "<leader>la", "<leader>lc", "<leader>lw", "<leader>fe",
+    "]a", "[a", "<leader>av<space>", "<leader>as<space>", "<leader>at<space>",
+    "<leader>af<space>", "<leader>am<space>", "<leader>amc",
+  }) do
     assert_eq(km.has_keymap("n", lhs), true, "workspace/multi-agent keymap registered: " .. lhs)
   end
+  for _, lhs in ipairs({ "<leader>am<space>", "<leader>amc", "<leader>amx" }) do
+    assert_eq(km.has_keymap("x", lhs), true, "visual send keymap registered: " .. lhs)
+  end
+  for _, removed_lhs in ipairs({ "<leader>aa", "<leader>A", "<leader>c", "<leader>W", "<leader>e", "<leader>aff", "<leader>amm", "<leader>amf", "<leader>aml", "<leader>amv", "<leader>amd", "<leader>ue" }) do
+    assert_eq(km.has_keymap("n", removed_lhs), false, "removed keymap not bound: " .. removed_lhs)
+  end
+  assert_eq(vim.fn.maparg("<leader>al", "n", false, true).desc, "Agent list", "<leader>al desc is Agent list")
+  assert_eq(vim.fn.maparg("<leader>la", "n", false, true).desc, "Agent", "<leader>la desc is Agent")
+  assert_eq(vim.fn.maparg("<leader>lc", "n", false, true).desc, "Coding", "<leader>lc desc is Coding")
+  assert_eq(vim.fn.maparg("<leader>lw", "n", false, true).desc, "Workflow", "<leader>lw desc is Workflow")
+
+  -- Quick Open (<leader><space>) pins installed Agents and defined Workflows with icons & streams project files into 3-pane floating picker
+  local picker_mod = require("avim.picker")
+  local qitems = picker_mod.quick_items(tmp_proj)
+  local saw_wf_sdd_preset, saw_wf_sdd_fast = false, false
+  for _, qi in ipairs(qitems) do
+    assert_true(type(qi.icon) == "string" and qi.icon ~= "", "quick_items entry has icon glyph")
+    assert_true(qi.text:find("[Agent]", 1, true) == nil and qi.text:find("[Workflow]", 1, true) == nil, "quick_items uses icons instead of bracketed prefixes")
+    if qi.kind == "workflow" and qi.text:find("SDD Preset", 1, true) then saw_wf_sdd_preset = true end
+    if qi.kind == "workflow" and qi.text:find("SDD Fast", 1, true) then saw_wf_sdd_fast = true end
+  end
+  assert_true(saw_wf_sdd_preset and saw_wf_sdd_fast, "quick_items pins SDD Preset and SDD Fast workflows at top")
+
+  -- 3-pane floating Quick Open loads real project files (including hidden dotfiles), matches path & multi-token queries, supports toggle_ignored, and renders preview
+  vim.fn.mkdir(tmp_proj .. "/nested/sub", "p")
+  vim.fn.mkdir(tmp_proj .. "/.config_dir", "p")
+  vim.fn.writefile({ "ignored_local.lua" }, tmp_proj .. "/.gitignore")
+  vim.fn.writefile({ "local secret = true" }, tmp_proj .. "/ignored_local.lua")
+  vim.fn.writefile({ "local hello = 'picker_test_marker'", "return hello" }, tmp_proj .. "/nested/sub/demo_quick.lua")
+  vim.fn.writefile({ "hidden = true" }, tmp_proj .. "/.config_dir/dot_sample.toml")
+  local orig_q_cols, orig_q_lines = vim.o.columns, vim.o.lines
+  vim.o.columns = 140
+  vim.o.lines = 36
+  local qh = picker_mod.quick_open(tmp_proj)
+  assert_true(qh ~= nil and qh.is_active(), "quick_open opens centered floating picker")
+  assert_true(vim.api.nvim_win_is_valid(qh.wins.prompt), "picker prompt float valid")
+  assert_true(vim.api.nvim_win_is_valid(qh.wins.list), "picker list float valid")
+  assert_true(vim.api.nvim_win_is_valid(qh.wins.preview), "picker preview float valid on wide screen")
+  local files_loaded = vim.wait(4000, function()
+    local saw_nested, saw_dot = false, false
+    for _, it in ipairs(qh.state.all_items or {}) do
+      if it.kind == "file" and it.rel == "nested/sub/demo_quick.lua" then saw_nested = true end
+      if it.kind == "file" and it.rel == ".config_dir/dot_sample.toml" then saw_dot = true end
+    end
+    return saw_nested and saw_dot
+  end, 20)
+  assert_true(files_loaded, "quick_open asynchronously streams project files and hidden dotfiles alongside pinned Agents & Workflows")
+  qh.toggle_ignored()
+  local ignored_loaded = vim.wait(4000, function()
+    for _, it in ipairs(qh.state.all_items or {}) do
+      if it.kind == "file" and it.rel == "ignored_local.lua" then return true end
+    end
+    return false
+  end, 20)
+  assert_true(ignored_loaded, "toggle_ignored (<M-i>) reveals gitignored files like machine.lua / AGENTS.md")
+  qh.set_query("sub/demo_quick")
+  assert_true(#qh.state.filtered >= 1 and qh.state.filtered[1].label == "demo_quick.lua", "path-order query (`dir/fname`) matches nested file")
+  qh.set_query("demo nested")
+  assert_true(#qh.state.filtered >= 1 and qh.state.filtered[1].label == "demo_quick.lua", "space-separated multi-token query matches file")
+  local pv_text = table.concat(vim.api.nvim_buf_get_lines(qh.bufs.preview, 0, -1, false), "\n")
+  assert_true(pv_text:find("picker_test_marker", 1, true) ~= nil, "live preview renders matched file contents")
+  qh.close()
+  assert_eq(qh.is_active(), false, "picker closes all floating windows cleanly")
+  vim.o.columns, vim.o.lines = orig_q_cols, orig_q_lines
+
+  -- Visual selection handoff works from both active Visual mode and Normal mode (last visual marks) with profile targeting
+  local vis_buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(vis_buf, tmp_proj .. "/vis_sample.lua")
+  vim.api.nvim_buf_set_lines(vis_buf, 0, -1, false, { "local alpha = 1", "local beta = 2", "return alpha + beta" })
+  vim.api.nvim_set_current_buf(vis_buf)
+  local orig_list_vis, orig_send_vis, orig_status_vis = ab.list, ab.send, ab.status
+  local vis_ag_claude = vim.api.nvim_create_buf(false, true)
+  local vis_ag_codex = vim.api.nvim_create_buf(false, true)
+  ab.status = function(b)
+    if b == vis_ag_claude then return { bufnr = vis_ag_claude, profile = "claude", status = "running", running = true, cwd = tmp_proj } end
+    if b == vis_ag_codex then return { bufnr = vis_ag_codex, profile = "codex", status = "running", running = true, cwd = tmp_proj } end
+    return orig_status_vis(b)
+  end
+  ab.list = function()
+    return {
+      { bufnr = vis_ag_claude, profile = "claude", status = "running", cwd = tmp_proj, started_at = 100, focused_at = 50 },
+      { bufnr = vis_ag_codex, profile = "codex", status = "running", cwd = tmp_proj, started_at = 110, focused_at = 10 },
+    }
+  end
+  local vis_sent_buf, vis_sent_text = nil, nil
+  ab.send = function(txt, sopts)
+    vis_sent_text = txt
+    vis_sent_buf = sopts and sopts.bufnr
+    return true
+  end
+  assert_eq(av_agent.send_visual({ profile = "codex" }), false, "send_visual returns false when buffer has no prior visual selection")
+  -- Create a real visual selection on lines 1-2, exit to Normal, and send via Normal-mode fallback to codex
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.cmd("normal! Vj\27")
+  assert_eq(av_agent.send_visual({ profile = "codex" }), true, "send_visual sends last visual/mouse selection in Normal mode")
+  assert_eq(vis_sent_buf, vis_ag_codex, "send_visual respects explicit target profile (codex)")
+  assert_true(tostring(vis_sent_text):find("local alpha = 1\nlocal beta = 2", 1, true) ~= nil, "send_visual payload includes selected lines")
+  assert_true(tostring(vis_sent_text):find("vis_sample.lua:L1-L2", 1, true) ~= nil, "send_visual payload includes file:L1-L2")
+  ab.list, ab.send, ab.status = orig_list_vis, orig_send_vis, orig_status_vis
+  pcall(vim.cmd, "only")
+  pcall(vim.api.nvim_buf_delete, vis_buf, { force = true })
+  pcall(vim.api.nvim_buf_delete, vis_ag_claude, { force = true })
+  pcall(vim.api.nvim_buf_delete, vis_ag_codex, { force = true })
 
   -- Set up a clean tab with 1 Code buffer and 2 running mock Agent buffers
   vim.cmd("tabnew")
@@ -202,12 +309,20 @@ local ok_test, test_err = pcall(function()
   assert_eq(snap_wiki.roles.wiki, "claude", "wiki role persisted independently")
 
   local wf_entries = workflow_dock.entries()
-  assert_eq(#wf_entries, 3, "workflow_dock lists SDD, Audit, and Wiki")
-  assert_eq(wf_entries[1].id, "sdd", "workflow_dock item 1 is SDD")
-  assert_eq(wf_entries[1].cli, "agy", "workflow_dock SDD shows main=agy")
-  assert_eq(wf_entries[3].id, "wiki", "workflow_dock item 3 is Wiki")
-  assert_eq(wf_entries[3].mode, "simple", "workflow_dock Wiki shows simple mode")
-  assert_eq(wf_entries[3].cli, "claude", "workflow_dock Wiki reflects dedicated wiki agent")
+  assert_eq(#wf_entries, 5, "workflow_dock lists SDD Preset, SDD Fast, Audit Preset, Audit Fast, and Wiki")
+  assert_eq(wf_entries[1].id, "sdd_preset", "workflow_dock item 1 is SDD Preset")
+  assert_eq(wf_entries[1].workflow, "sdd", "workflow_dock item 1 workflow is sdd")
+  assert_eq(wf_entries[1].mode, "preset", "workflow_dock item 1 mode is preset")
+  assert_eq(wf_entries[1].cli, "agy", "workflow_dock SDD Preset shows main=agy")
+  assert_eq(wf_entries[2].id, "sdd_fast", "workflow_dock item 2 is SDD Fast")
+  assert_eq(wf_entries[2].mode, "simple", "workflow_dock item 2 mode is simple")
+  assert_eq(wf_entries[3].id, "audit_preset", "workflow_dock item 3 is Audit Preset")
+  assert_eq(wf_entries[3].mode, "preset", "workflow_dock item 3 mode is preset")
+  assert_eq(wf_entries[4].id, "audit_fast", "workflow_dock item 4 is Audit Fast")
+  assert_eq(wf_entries[4].mode, "simple", "workflow_dock item 4 mode is simple")
+  assert_eq(wf_entries[5].id, "wiki", "workflow_dock item 5 is Wiki")
+  assert_eq(wf_entries[5].mode, "simple", "workflow_dock Wiki shows simple mode")
+  assert_eq(wf_entries[5].cli, "claude", "workflow_dock Wiki reflects dedicated wiki agent")
 
   vim.cmd("tabnew")
   local orig_cols, orig_lines = vim.o.columns, vim.o.lines
@@ -222,7 +337,39 @@ local ok_test, test_err = pcall(function()
   local ad_win = agent_dock.open({ side = "left", focus = false, show_discover = true })
   assert_true(ad_win ~= nil and vim.api.nvim_win_is_valid(ad_win), "agent_dock opens cleanly on left")
   local wd_text = table.concat(vim.api.nvim_buf_get_lines(wd_buf, 0, -1, false), "\n")
-  assert_true(wd_text:find("SDD", 1, true) ~= nil and wd_text:find("Audit", 1, true) ~= nil and wd_text:find("Wiki", 1, true) ~= nil, "workflow_dock renders SDD, Audit, and Wiki")
+  assert_true(
+    wd_text:find("SDD Preset", 1, true) ~= nil
+      and wd_text:find("SDD Fast", 1, true) ~= nil
+      and wd_text:find("Audit Preset", 1, true) ~= nil
+      and wd_text:find("Audit Fast", 1, true) ~= nil
+      and wd_text:find("Wiki", 1, true) ~= nil,
+    "workflow_dock renders SDD Preset/Fast, Audit Preset/Fast, and Wiki"
+  )
+
+  -- Declarative User Workflow appears dynamically in workflow_dock under User Workflows AND in quick_items
+  local tmp_uwf_dir = vim.fn.tempname()
+  vim.fn.mkdir(tmp_uwf_dir .. "/release-check", "p")
+  vim.fn.writefile({
+    '{"label":"Release Check","role":"main","fresh":false,"supports_mode":false,"layout":"agent"}',
+  }, tmp_uwf_dir .. "/release-check/workflow.json")
+  vim.fn.writefile({ "---", "name: release-check", "description: Release check", "---", "# Release Check" }, tmp_uwf_dir .. "/release-check/SKILL.md")
+  local orig_uwf_dir = ap.configure().user_workflows_dir
+  ap.configure({ user_workflows_dir = tmp_uwf_dir })
+  local entries_with_user = workflow_dock.entries()
+  assert_eq(#entries_with_user, 6, "workflow_dock dynamically appends User Workflow entry")
+  assert_eq(entries_with_user[6].workflow, "release-check", "user workflow id resolved")
+  assert_eq(entries_with_user[6].builtin, false, "user workflow marked builtin=false")
+  workflow_dock.refresh_all()
+  local wd_text_u = table.concat(vim.api.nvim_buf_get_lines(wd_buf, 0, -1, false), "\n")
+  assert_true(wd_text_u:find("User Workflows", 1, true) ~= nil and wd_text_u:find("Release Check", 1, true) ~= nil, "workflow_dock renders User Workflows section")
+  local qitems_u = picker_mod.quick_items(tmp_proj)
+  local saw_user_wf = false
+  for _, qi in ipairs(qitems_u) do
+    if qi.kind == "workflow" and qi.text:find("Release Check", 1, true) then saw_user_wf = true end
+  end
+  assert_true(saw_user_wf, "quick_items automatically includes User Workflows at top")
+  ap.configure({ user_workflows_dir = orig_uwf_dir or vim.NIL })
+  vim.fn.delete(tmp_uwf_dir, "rf")
   modes_mod.exit_layout()
   assert_eq(workflow_dock.find_win(), nil, "exit_layout closes workflow_dock cleanly")
   assert_eq(agent_dock.find_win(), nil, "exit_layout closes agent_dock cleanly")

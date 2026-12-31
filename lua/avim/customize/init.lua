@@ -3,7 +3,6 @@
 
 local backup = require("avim.customize.backup")
 local baseline_mod = require("avim.customize.baseline")
-local fs = require("avim.core.fs")
 local job = require("avim.core.job")
 local platform = require("avim.core.platform")
 
@@ -157,13 +156,7 @@ function M.verify_headless(on_done, opts)
     vim.fn.mkdir(tmp_xdg .. "/" .. sub, "p")
   end
 
-  local total_local_steps = 0
-  local local_dir = udir .. "/local"
-  for _, name in ipairs(fs.list_local_plugin_dirs(udir)) do
-    local tfiles = vim.fn.glob(local_dir .. "/" .. name .. "/tests/*.lua", false, true)
-    total_local_steps = total_local_steps + 1 + #tfiles
-  end
-  local timeout_ms = opts.timeout_ms or (10000 + total_local_steps * 9000)
+  local timeout_ms = opts.timeout_ms or 12000
 
   local ok_sys, sys_err = pcall(
     vim.system,
@@ -180,7 +173,6 @@ function M.verify_headless(on_done, opts)
         AVIM_VERIFY_ROOT = root,
         AVIM_VERIFY_USER_DIR = udir,
         AVIM_VERIFY_LAZY_ROOT = platform.normalize(vim.fn.stdpath("data") .. "/lazy"),
-        AVIM_VERIFY_LOCAL_TIMEOUT = "8000",
         AVIM_VERIFY_CHECK_SIBLINGS = (base and base.active_session == true) and "1" or "0",
       },
     },
@@ -232,13 +224,13 @@ function M.verify_headless(on_done, opts)
   end
 end
 
----Render the bundled skills/avim-customize/SKILL.md with real paths.
+---Render the bundled skills/avim/SKILL.md with real paths.
 ---@return string
 function M.render_skill()
   local root = M.config_root()
-  local skill_path = root .. "/skills/avim-customize/SKILL.md"
+  local skill_path = root .. "/skills/avim/SKILL.md"
   if vim.fn.filereadable(skill_path) == 0 then
-    skill_path = platform.config_root() .. "/skills/avim-customize/SKILL.md"
+    skill_path = platform.config_root() .. "/skills/avim/SKILL.md"
   end
   if vim.fn.filereadable(skill_path) == 0 then
     return ""
@@ -247,7 +239,7 @@ function M.render_skill()
   return (text:gsub("<AVIM_ROOT>", function() return root end))
 end
 
----Build a structured, guardrail-enforcing prompt embedding the rendered built-in Skill.
+---Build a structured, guardrail-enforcing prompt embedding the rendered built-in `/avim` Skill.
 ---@param request string
 ---@return string
 function M.build_prompt(request)
@@ -257,7 +249,7 @@ function M.build_prompt(request)
   local parts = {
     "You are customizing the user's aVim (Neovim 0.13+) configuration.",
     ("aVim config root: `%s`"):format(root),
-    ("Allowed write directory (STRICT): `%s` (`config.lua`, `init.lua`, `plugins/*.lua`, and `local/**` only)."):format(udir),
+    ("Allowed write directory (STRICT): `%s` (`config.lua`, `init.lua`, `plugins/*.lua`, and `workflows/**` only)."):format(udir),
     "Protected core files (`init.lua`, `lua/avim/**`, `scripts/**`, `skills/**`, `bin/**`, `vim/**`) are checked via Git (`git status` / `git diff --stat`) and restored on clean active sessions.",
     "",
   }
@@ -268,7 +260,7 @@ function M.build_prompt(request)
   parts[#parts + 1] = "User customization request:"
   parts[#parts + 1] = (request and request ~= "")
       and request
-    or "(Ask the user what they want to configure or build in aVim.)"
+    or "(Ask the user what they want to configure or extend in aVim.)"
   return table.concat(parts, "\n")
 end
 
@@ -447,8 +439,8 @@ function M.setup()
   end, { desc = "Open lua/user/init.lua directly in a native buffer" })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>Su", "<cmd>AVimCustomize<cr>", { group = "Settings", module = "customize", desc = "Customize", label = "Customize aVim config/plugins with AI", cmd = "AVimCustomize" })
   actions.register_many({
+    { group = "Settings", module = "customize", key = ":AVimCustomize", label = "Customize aVim config/plugins with AI", cmd = "AVimCustomize" },
     { group = "Settings", module = "customize", key = ":AVimCustomizeVerify", label = "Verify lua/user/ syntax & headless load", cmd = "AVimCustomizeVerify" },
     { group = "Settings", module = "customize", key = ":AVimCustomizeRollback", label = "Restore previous lua/user/ backup (! = undo)", cmd = "AVimCustomizeRollback" },
     { group = "Settings", module = "customize", key = ":AVimCustomizeEdit", label = "Open lua/user/init.lua for manual edits", cmd = "AVimCustomizeEdit" },

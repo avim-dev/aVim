@@ -98,16 +98,11 @@ local ok_test, test_err = pcall(function()
 
   -- 3. Searchable aVim Menu fuzzy matching, default visibility of plugin-backed entries, & pre-filtered open
   assert_eq(avim.is_enabled("gitsigns"), true, "gitsigns reported enabled by default")
-  assert_eq(avim.is_enabled("plugin_creator"), true, "plugin_creator reported enabled by default")
   local help = require("avim.ui.help")
   local abuf, awin = help.open()
   local atext = table.concat(vim.api.nvim_buf_get_lines(abuf, 0, -1, false), "\n")
   vim.api.nvim_win_close(awin, true)
   assert_true(atext:find("<leader>gb", 1, true) ~= nil, "enabled gitsigns <leader>gb visible in default aVim Menu")
-  if require("avim.core.actions").plugin_available("plugin-creator", "plugin_creator") then
-    assert_true(atext:find("PluginCreate", 1, true) ~= nil, "enabled plugin_creator :PluginCreate visible in default aVim Menu")
-    assert_true(atext:find("PluginList", 1, true) ~= nil, "enabled plugin_creator :PluginList visible in default aVim Menu")
-  end
   local matched_theme = help.filter_actions("theme")
   assert_true(#matched_theme >= 1, "fuzzy filter 'theme' finds theme switcher")
   local found_theme_entry = false
@@ -290,9 +285,9 @@ local ok_test, test_err = pcall(function()
   vim.wait(3000, function() return async_dirty ~= nil end, 10)
   assert_eq(async_dirty, false, "async updater safety check blocks dirty git working tree")
 
-  -- 7. Strict module disabling hides theme, updater, gitsigns & plugin_creator from aVim Menu, and statusline tracks cd with workspace=false
+  -- 7. Strict module disabling hides theme, updater & gitsigns from aVim Menu, and statusline tracks cd with workspace=false
   avim._reset_for_test()
-  avim.setup({ modules = { theme = false, updater = false, workspace = false, gitsigns = false, plugin_creator = false } })
+  avim.setup({ modules = { theme = false, updater = false, workspace = false, gitsigns = false } })
   assert_eq(next(avim.module_errors), nil, "zero module_errors on re-setup: " .. vim.inspect(avim.module_errors))
   assert_eq(avim.is_enabled("theme"), false, "theme module disabled")
   assert_eq(avim.is_enabled("updater"), false, "updater module disabled")
@@ -302,7 +297,6 @@ local ok_test, test_err = pcall(function()
   assert_true(mtext:find("AVimTheme", 1, true) == nil, "disabled theme hidden from aVim Menu")
   assert_true(mtext:find("AVimUpdate", 1, true) == nil, "disabled updater hidden from aVim Menu")
   assert_true(mtext:find("<leader>gb", 1, true) == nil, "disabled gitsigns hidden from aVim Menu")
-  assert_true(mtext:find("PluginCreate", 1, true) == nil, "disabled plugin_creator hidden from aVim Menu")
 
   -- Dashboard Settings opens the floating Settings Center and closes cleanly on q
   local dbuf_s = dash.open()
@@ -457,9 +451,8 @@ local ok_test, test_err = pcall(function()
       and lock_tbl["nvim-tree.lua"]
       and lock_tbl["gitsigns.nvim"]
       and lock_tbl["agent-buffer.nvim"]
-      and lock_tbl["agent-powers.nvim"]
-      and lock_tbl["plugin-creator.nvim"],
-    "lazy-lock.json pins all 10 bundled core plugins"
+      and lock_tbl["agent-powers.nvim"],
+    "lazy-lock.json pins all 9 bundled core plugins"
   )
 
   -- Reverse README <leader> keymap check: every literal <leader>... shortcut cited in README.md
@@ -481,9 +474,10 @@ local ok_test, test_err = pcall(function()
     end
   end
   local doc_leader_allowlist = {
-    ["<leader>am"] = true, -- group prefix expanded inline as (`f`/`l`/`v`/`c`/`d`/`m`)
+    ["<leader>l"] = true,  -- group prefix expanded inline as (`c`/`a`/`w`)
+    ["<leader>f"] = true,  -- group prefix expanded inline as (`f`/`e`/`r`/`b`)
     ["<leader>p"] = true,  -- group prefix expanded inline as (`s`/`S` · `a`/`A` · `w`/`W`)
-    ["<leader>u"] = true,  -- group prefix expanded inline as (`C`/`l`/`e`/`n`/`w`/`d`)
+    ["<leader>u"] = true,  -- group prefix expanded inline as (`C`/`l`/`n`/`w`/`d`)
     ["<leader>S"] = true,  -- group prefix expanded inline as (`S`/`p`/`c`/`m`/`u`/`U`/`h`)
     ["<leader>a"] = true,  -- group prefix
     ["<leader>g"] = true,  -- group prefix
@@ -493,6 +487,7 @@ local ok_test, test_err = pcall(function()
     ["<leader>tx"] = true, -- buffer-local uat.md checkbox toggle
     ["<leader>tn"] = true, -- opt-in extras.test
     ["<leader>db"] = true, -- opt-in extras.debug
+    ["<leader>a<space>"] = true,
     ["<leader><space>"] = true,
     ["<leader><tab><tab>"] = true,
     ["<leader><tab>d"] = true,
@@ -517,7 +512,7 @@ local ok_test, test_err = pcall(function()
 
   -- Schema & semantic drift check: top-level keys, special options, module toggles, and extras
   -- must stay synchronized across README.md, README.zh-CN.md, and doc/avim.txt
-  for _, cfg_key in ipairs({ "options", "modules", "extras", "lazy", "agent_powers", "plugin_creator", "core_plugin_opts" }) do
+  for _, cfg_key in ipairs({ "options", "modules", "extras", "lazy", "agent_powers", "core_plugin_opts" }) do
     assert_true(readme_en:find(cfg_key, 1, true) ~= nil, "README.md documents config key " .. cfg_key)
     assert_true(readme_zh:find(cfg_key, 1, true) ~= nil, "README.zh-CN.md documents config key " .. cfg_key)
     assert_true(help_doc:find(cfg_key, 1, true) ~= nil, "doc/avim.txt documents config key " .. cfg_key)
@@ -527,7 +522,7 @@ local ok_test, test_err = pcall(function()
     assert_true(readme_zh:find(opt_key, 1, true) ~= nil, "README.zh-CN.md documents options." .. opt_key)
     assert_true(help_doc:find("`" .. opt_key .. "`", 1, true) ~= nil, "doc/avim.txt documents options." .. opt_key)
   end
-  local all_mod_names = { "gitsigns", "im_switch", "plugin_creator" }
+  local all_mod_names = { "gitsigns", "im_switch" }
   for _, spec in ipairs(avim.MODULE_SPECS) do
     all_mod_names[#all_mod_names + 1] = spec.name
   end

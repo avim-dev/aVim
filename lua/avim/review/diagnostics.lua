@@ -252,7 +252,7 @@ function M.setup(opts)
   end
   if merged_diag.float == nil then
     if cur_diag.float == nil or cur_diag.float == true then
-      merged_diag.float = { border = "single", source = "if_many" }
+      merged_diag.float = { border = "solid", source = "if_many" }
     end
   end
   if next(merged_diag) ~= nil then
@@ -285,9 +285,6 @@ function M.setup(opts)
   })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>amd", function()
-    M.send_to_agent({ all = false, submit = true })
-  end, { group = "Diagnostics", module = "diagnostics", desc = "Diagnostics", label = "Send line diagnostics to Agent (:AVimSendDiagnostics)", cmd = "AVimSendDiagnostics" })
   actions.map("n", "<leader>dd", vim.diagnostic.open_float, { group = "Diagnostics", module = "diagnostics", desc = "Line float", label = "Show line diagnostic float" })
   actions.map("n", "]d", function()
     vim.diagnostic.jump({ count = 1 })
@@ -296,6 +293,7 @@ function M.setup(opts)
     vim.diagnostic.jump({ count = -1 })
   end, { group = "Diagnostics", module = "diagnostics", desc = "Previous diagnostic", label = "Jump to previous diagnostic" })
   actions.register_many({
+    { group = "Diagnostics", module = "diagnostics", key = ":AVimSendDiagnostics", label = "Send line diagnostics to Agent (:AVimSendDiagnostics)", cmd = "AVimSendDiagnostics" },
     { group = "Diagnostics", module = "diagnostics", key = "gd", label = "LSP go to definition", cmd = function() vim.lsp.buf.definition() end },
     { group = "Diagnostics", module = "diagnostics", key = "gr", label = "LSP list references", cmd = function() vim.lsp.buf.references() end },
     { group = "Diagnostics", module = "diagnostics", key = "K", label = "LSP hover documentation", cmd = function() vim.lsp.buf.hover() end },

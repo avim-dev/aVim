@@ -21,17 +21,21 @@ local function get_ap()
   return ap
 end
 
+local function is_explorer_ft(ft)
+  return ft == "snacks_picker_list" or ft == "snacks_picker_input" or ft == "snacks_layout_box" or ft == "NvimTree" or ft == "neo-tree"
+end
+
 local function is_sidebar_ft(ft)
-  return ft == "NvimTree" or ft == "neo-tree" or ft == "avim-agent-dock" or ft == "avim-workflow-dock" or ft == "avim-spacer"
+  return is_explorer_ft(ft) or ft == "avim-agent-dock" or ft == "avim-workflow-dock" or ft == "avim-spacer"
 end
 
 local function apply_terminal_wo(win)
   if win and vim.api.nvim_win_is_valid(win) then
-    vim.wo[win].number = false
-    vim.wo[win].relativenumber = false
-    vim.wo[win].signcolumn = "no"
-    vim.wo[win].cursorline = false
-    vim.wo[win].wrap = false
+    pcall(vim.api.nvim_set_option_value, "number", false, { scope = "local", win = win })
+    pcall(vim.api.nvim_set_option_value, "relativenumber", false, { scope = "local", win = win })
+    pcall(vim.api.nvim_set_option_value, "signcolumn", "no", { scope = "local", win = win })
+    pcall(vim.api.nvim_set_option_value, "cursorline", false, { scope = "local", win = win })
+    pcall(vim.api.nvim_set_option_value, "wrap", false, { scope = "local", win = win })
   end
 end
 
@@ -111,7 +115,7 @@ local function prepare_workspace_win(opts)
       if w ~= cur_win and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
         local b = vim.api.nvim_win_get_buf(w)
         local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
-        if ft ~= "avim-workflow-dock" and not (opts.keep_tree and ft == "NvimTree") and #vim.api.nvim_tabpage_list_wins(0) > 1 then
+        if ft ~= "avim-workflow-dock" and not (opts.keep_tree and is_explorer_ft(ft)) and #vim.api.nvim_tabpage_list_wins(0) > 1 then
           pcall(vim.api.nvim_win_close, w, true)
         end
       end
@@ -145,21 +149,22 @@ local function prepare_workspace_win(opts)
   return nil, false
 end
 
-local function find_displayed_workflow_win(workflow, root, mode)
+local function find_displayed_workflow_win(workflow, root, mode, role)
   local ok_ab, ab = pcall(require, "agent-buffer")
   if not (ok_ab and type(ab) == "table" and type(ab.list) == "function") then
     return nil, nil
   end
-  local want_role = workflow == "wiki" and "wiki" or (workflow == "audit" and "auditor" or "main")
+  local want_role = role or (workflow == "wiki" and "wiki" or (workflow == "audit" and "auditor" or "main"))
   local want_mode = workflow == "wiki" and "simple" or mode
   local want_key = platform.path_key(root)
   local live_set = {}
   for _, item in ipairs(ab.list()) do
     if item.status == "running" and item.bufnr and vim.api.nvim_buf_is_valid(item.bufnr) then
+      local same_wf = vim.b[item.bufnr].avim_workflow == workflow
       local same_root = type(item.cwd) == "string" and platform.path_key(item.cwd) == want_key
       local same_mode = vim.b[item.bufnr].avim_workflow_mode == want_mode
       local same_role = vim.b[item.bufnr].avim_agent_role == want_role
-      if same_root and same_mode and same_role then
+      if same_wf and same_root and same_mode and same_role then
         live_set[item.bufnr] = true
       end
     end
@@ -175,9 +180,9 @@ local function find_displayed_workflow_win(workflow, root, mode)
   return nil, nil
 end
 
----Shared workspace launcher for `sdd`, `audit`, and `wiki`.
----@param workflow "sdd"|"audit"|"wiki"
----@param cfg { root?: string, mode?: "preset"|"simple", args?: string, fresh?: boolean, dedicated_tab?: boolean, keep_tree?: boolean, attach_group?: boolean, group_label?: fun(plan: table|nil): string, group_title?: fun(mode: string): string, after_open?: fun(agent_win: integer, root: string): any, notice: fun(plan: table|nil, mode: string): string }
+---Shared workspace launcher for built-in and declarative User Workflows.
+---@param workflow string
+---@param cfg { root?: string, mode?: "preset"|"simple", role?: string, supports_mode?: boolean, args?: string, fresh?: boolean, dedicated_tab?: boolean, keep_tree?: boolean, keep_workflow_dock?: boolean, attach_group?: boolean, group_label?: fun(plan: table|nil): string, group_title?: fun(mode: string): string, after_open?: fun(agent_win: integer, root: string): any, notice: fun(plan: table|nil, mode: string): string }
 ---@return integer|nil bufnr, table|nil agent_grp, any extra
 local function open_skill_workspace(workflow, cfg)
   local ap = get_ap()
@@ -186,12 +191,13 @@ local function open_skill_workspace(workflow, cfg)
   end
   local snap = roles.snapshot()
   local root = platform.normalize(cfg.root or project.root())
-  local mode = (cfg.mode == "simple" or cfg.mode == "preset") and cfg.mode or snap.mode
+  local supports_mode = cfg.supports_mode ~= false and workflow ~= "wiki"
+  local mode = supports_mode and ((cfg.mode == "simple" or cfg.mode == "preset") and cfg.mode or snap.mode) or "simple"
 
   -- Reuse an already-displayed workflow workspace window instead of opening an empty tab
   local existing_win = nil
   if cfg.fresh ~= true then
-    existing_win = find_displayed_workflow_win(workflow, root, mode)
+    existing_win = find_displayed_workflow_win(workflow, root, mode, cfg.role)
   end
 
   local host_win = existing_win or prepare_workspace_win({
@@ -201,7 +207,7 @@ local function open_skill_workspace(workflow, cfg)
   })
   local bufnr, err, plan = ap.launch(workflow, {
     root = root,
-    mode = workflow == "wiki" and nil or mode,
+    mode = supports_mode and mode or nil,
     profile = snap.profile,
     roles = snap.roles,
     args = cfg.args,
@@ -232,7 +238,7 @@ local function open_skill_workspace(workflow, cfg)
 
   if vim.api.nvim_win_is_valid(agent_win) then
     vim.api.nvim_set_current_win(agent_win)
-    if #vim.api.nvim_list_uis() > 0 then
+    if not cfg.defer_insert and #vim.api.nvim_list_uis() > 0 then
       pcall(vim.cmd, "startinsert")
     end
   end
@@ -276,6 +282,7 @@ function M.sdd(opts)
     args = opts.args,
     dedicated_tab = opts.dedicated_tab ~= false,
     keep_workflow_dock = opts.keep_workflow_dock == true,
+    defer_insert = opts.defer_insert == true,
     attach_group = true,
     group_label = function(plan)
       return "Main · " .. (plan and plan.cli or "agent")
@@ -306,6 +313,7 @@ function M.audit(opts)
     fresh = true,
     dedicated_tab = opts.dedicated_tab ~= false,
     keep_workflow_dock = opts.keep_workflow_dock == true,
+    defer_insert = opts.defer_insert == true,
     attach_group = true,
     group_label = function(plan)
       return "Auditor · " .. (plan and plan.cli or "agent")
@@ -388,6 +396,7 @@ function M.wiki_bot(opts)
     dedicated_tab = opts.dedicated_tab ~= false,
     keep_tree = true,
     keep_workflow_dock = opts.keep_workflow_dock == true,
+    defer_insert = opts.defer_insert == true,
     attach_group = false,
     after_open = function(_, root)
       if require("avim.core.actions").mod_enabled("explorer") then
@@ -404,16 +413,97 @@ function M.wiki_bot(opts)
   return bufnr
 end
 
----Unified dispatcher used by Composer Prepare and direct API callers.
----@param workflow "sdd"|"audit"|"wiki"
+---Launch a guided `/workflow` authoring session to design and register a User Workflow.
+---@param opts? { root?: string }
+function M.create_custom(opts)
+  opts = opts or {}
+  local ap = get_ap()
+  local snap = roles.snapshot()
+  local cli = snap.main
+  local invoke = (ap and type(ap.format_invoke) == "function")
+      and ap.format_invoke("workflow", cli, nil, nil)
+    or "/workflow "
+  require("avim.agent").send_or_open(invoke, {
+    profile = cli,
+    root = opts.root or project.root(),
+    submit = false,
+    focus = true,
+  })
+end
+
+---Open a declarative User Workflow using its declared layout (`agent` | `docs` | `tree`).
+---@param def table
+---@param opts? table
+function M.open_user_workflow(def, opts)
+  opts = opts or {}
+  local layout_kind = def.layout or "agent"
+  local role_title = (def.role or "main"):gsub("^%l", string.upper)
+  local after_open = nil
+  if layout_kind == "docs" then
+    after_open = function(_, root)
+      vim.cmd("botright vertical split")
+      return pane_group.open_docs_group(vim.api.nvim_get_current_win(), root, def.docs)
+    end
+  elseif layout_kind == "tree" then
+    after_open = function(_, root)
+      if require("avim.core.actions").mod_enabled("explorer") then
+        local ok_exp, explorer = pcall(require, "avim.explorer")
+        if ok_exp and type(explorer.open_sidebar) == "function" then
+          pcall(explorer.open_sidebar, { root = root, focus = false })
+        end
+      end
+    end
+  end
+  return open_skill_workspace(def.name, {
+    root = opts.root,
+    mode = opts.mode,
+    role = def.role,
+    supports_mode = def.supports_mode == true,
+    args = opts.args,
+    fresh = def.fresh == true,
+    dedicated_tab = opts.dedicated_tab ~= false,
+    keep_tree = layout_kind == "tree",
+    keep_workflow_dock = opts.keep_workflow_dock == true,
+    defer_insert = opts.defer_insert == true,
+    attach_group = layout_kind ~= "tree",
+    group_label = function(plan)
+      return role_title .. " · " .. (plan and plan.cli or "agent")
+    end,
+    group_title = function(mode)
+      if def.supports_mode then
+        return def.label .. (mode == "preset" and " · Team" or " · Fast")
+      end
+      return def.label
+    end,
+    after_open = after_open,
+    notice = function(plan, mode)
+      local tag = def.supports_mode and (" · " .. mode) or ""
+      return ("aVim %s (%s%s) — type request & press Enter"):format(def.label, plan and plan.cli or "agent", tag)
+    end,
+  })
+end
+
+---Unified dispatcher used by Composer Prepare, Workflow Dock, Quick Open, and direct API callers.
+---@param workflow string
 ---@param opts? table
 function M.open_workflow(workflow, opts)
   if workflow == "audit" then
     return M.audit(opts)
   elseif workflow == "wiki" then
     return M.wiki_bot(opts)
+  elseif workflow == "sdd" or workflow == nil then
+    return M.sdd(opts)
   end
-  return M.sdd(opts)
+  local ap = get_ap()
+  if ap and type(ap.workflows) == "function" then
+    for _, wf in ipairs(ap.workflows()) do
+      if wf.name == workflow then
+        return M.open_user_workflow(wf, opts)
+      end
+    end
+  end
+  vim.notify("aVim workflow: unknown workflow '" .. tostring(workflow) .. "'", vim.log.levels.WARN)
+  return nil
 end
 
 -- Backwards-compatible alias for callers invoking workflow.launch()
