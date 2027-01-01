@@ -15,7 +15,7 @@
   </p>
 </div>
 
-**CLI-Agent-Agnostic. Native Multi-Agent Collaboration. Built on Neovim 0.13+.**
+**CLI-Agent-Agnostic. Native Multi-Agent Collaboration. Self-Configuring & Self-Evolving on Neovim 0.13+.**
 
 **aVim** is a Neovim-native **multi-agent collaborative development environment (ADE)**.
 It is **CLI-agent-agnostic**: any terminal coding Agent you already use — Claude Code, Codex, OpenCode, Copilot CLI, Pi, Antigravity, Gemini CLI, or any custom CLI — plugs in at **zero cost, unmodified, with zero vendor lock-in**.
@@ -74,8 +74,15 @@ On top of open CLI hosting and multi-agent collaboration, aVim ships curated wor
 - **SDD (`<leader>wst` / `<leader>wss`)** — *Spec-Driven Collaborative Engineering.* Main plans live truth docs (`spec.md`, `AGENTS.md`, `README.md` previewed right next to the Agents), Worker implements, Helper researches, and human confirmation stays in the loop (`submit = false`).
 - **Fresh-Context Audit (`<leader>wat` / `<leader>was`)** — *One verification stage inside collaborative delivery.* Launches a distinct CLI Agent with `fresh = true` and out-of-repo state-isolated reports (`audit_storage = "state"`) so the reviewer inspects the real diff and codebase with zero prior conversation bias.
 - **Latchkey (`<leader>wka` / `<leader>wky` / `<leader>wks`)** — *Unattended multi-step relay & on-duty dialog supervision.* Pairs a dedicated Doer and Watcher (defaulting to `main` + `helper`) with configurable approval policies (`auto`, `allow_all`, `conservative`) and a live state-isolated Handoff Log so long tasks keep moving while you step away.
-- **LLM Wiki (`<leader>wwc` / `<leader>wwi`)** — *Git-backed compounding knowledge vault.* Turns immutable `raw/` notes into a cross-linked `wiki/` + `INDEX.md`, using `git diff` for incremental sync.
-- **Your Own Workflows (`/workflow`) & AI Self-Configuration (`/avim`)** — Define declarative **User Workflows** (`lua/user/workflows/<name>/workflow.json` + `SKILL.md`) via `/workflow` or customize aVim in natural language via `/avim` (`:AVimCustomize`); all skills are live-linked automatically across every installed CLI Agent.
+- **LLM Wiki (`<leader>wwc` / `<leader>wwi`)** — *Git-backed compounding knowledge vault.* Turns immutable `raw/` notes into a cross-linked `wiki/` + `INDEX.md`, using `git diff` for incremental sync (and silently auto-initializing missing vault scaffolding on first `/wiki` use).
+
+## 4. A Self-Configuring, Self-Evolving Vim (`/avim` + `/workflow`)
+
+Traditional Neovim configs demand hours of hand-editing Lua and debugging broken plugin specs. **aVim is built to configure and extend itself through your CLI Agents — safely:**
+
+- **Configure in natural language (`/avim` / `:AVimCustomize`)**: tell your Agent *"add `smear-cursor.nvim`, disable `relativenumber`, remap my favorite split key"* instead of hunting through config files.
+- **Hard isolation, automatic snapshots & headless verification**: `/avim` writes strictly inside the git-ignored `lua/user/` layer (`config.lua`, `init.lua`, `plugins/*.lua`) without ever touching core `lua/avim/`. Every session snapshots `lua/user/` beforehand (`:AVimCustomizeRollback` undoes in one command) and runs headless startup verification (`:AVimCustomizeVerify`) before finishing.
+- **Grow your own workflows (`/workflow`)**: beyond tweaking editor settings, your Agents can codify your recurring engineering routines into declarative **User Workflows** (`lua/user/workflows/<name>/workflow.json` + `SKILL.md`) that immediately register in the Workflow sidebar, Quick Open, and every installed CLI Agent via live-linked skills.
 
 ## Why aVim — Editor-First Multi-Agent ADE, Not Another Chat Shell
 

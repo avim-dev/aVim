@@ -15,7 +15,7 @@
   </p>
 </div>
 
-**CLI Agent 无关 · 原生多 Agent 协同 · 基于 Neovim 0.13+。**
+**CLI Agent 无关 · 原生多 Agent 协同 · 自配置、自生长的 Neovim 0.13+。**
 
 **aVim** 是一个基于 Neovim **0.13+** 的**原生多 Agent 协同开发环境（ADE）**。
 它坚持 **CLI Agent 无关**：无论你手头已经在用 Claude Code、Codex、OpenCode、Copilot CLI、Pi、Antigravity、Gemini CLI 还是任何终端 Coding Agent，都能**零成本、零改造、零厂商绑定**直接接入同一个 Neovim 编辑器；多个 Agent 可在同一项目里并行分工、交接上下文与交叉审阅，并内置老司机在产业界沉淀下来的工程工作流。
@@ -73,8 +73,15 @@ return {
 - **SDD（`<leader>wst` / `<leader>wss`）** — *规范驱动的协同研发范例。* Main 维护实时真相文档（右侧同屏预览 `spec.md`、`AGENTS.md`、`README.md`），Worker 实现，Helper 调研，默认 `submit = false` 保留关键节点人工拍板。
 - **Fresh-Context Audit（`<leader>wat` / `<leader>was`）** — *协同交付中的独立盲审环节。* 用异构 CLI 以 `fresh = true` 零上下文隔离启动，报告写入仓库外状态目录（`audit_storage = "state"`），避免审阅者被开发过程对话带偏。
 - **Latchkey（`<leader>wka` / `<leader>wky` / `<leader>wks`）** — *留守接力与离席弹窗值班。* 独立配置干活 Agent（`Doer`）与值班 Agent（`Watcher`，默认回退 `main` + `helper`）以及三档放行策略（`auto` / `allow_all` / `conservative`），右侧实时展示仓库外隔离交接日志。
-- **LLM Wiki（`<leader>wwc` / `<leader>wwi`）** — *Git 驱动的复利式项目知识库。* 从不可变 `raw/` 提炼交叉链接的 `wiki/` + `INDEX.md`，基于 `git diff` 增量同步。
-- **自定义工作流（`/workflow`）与 AI 自配置（`/avim`）** — 用 `/workflow` 生成声明式 **User Workflows**（`lua/user/workflows/<name>/workflow.json` + `SKILL.md`），或用 `/avim`（`:AVimCustomize`）自然语言定制 `lua/user/`；所有 Skills 自动软链共享到本机已检测到的全部 CLI Agent。
+- **LLM Wiki（`<leader>wwc` / `<leader>wwi`）** — *Git 驱动的复利式项目知识库。* 从不可变 `raw/` 提炼交叉链接的 `wiki/` + `INDEX.md`，基于 `git diff` 增量同步（首次 `/wiki` 自动静默补齐脚手架）。
+
+## 4. 自配置、自生长的 Vim（`/avim` + `/workflow`）
+
+传统 Neovim 的最大门槛，是动辄手写几百行 Lua 配置、装个插件一不小心就把启动改崩。**aVim 从底子上设计成一台能让 Agent 安全接管、持续自我生长的编辑器：**
+
+- **自然语言改编辑器（`/avim` / `:AVimCustomize`）**：不用翻配置文件，直接对 Agent 说 *"帮我装个 `smear-cursor.nvim`、关掉相对行号、调整某某快捷键"*，编辑器自己改好。
+- **核心/个人层硬隔离 + 自动快照 + 无头校验门禁**：`/avim` 严格只写 git 忽略的 `lua/user/`（`config.lua`、`init.lua`、`plugins/*.lua`），绝不污染核心 `lua/avim/`；每次改动前自动打快照（`:AVimCustomizeRollback` 一键回滚），改完自动跑无头启动校验（`:AVimCustomizeVerify`）兜底，改坏直接拦住。
+- **能力随团队习惯自生长（`/workflow`）**：不只改配置，还能让 Agent 把你常用的研发套路直接沉淀成声明式 **User Workflows**（`lua/user/workflows/<name>/workflow.json` + `SKILL.md`），写完立刻出现在 Workflow 侧栏、Quick Open 并自动软链到本机所有 CLI Agent。
 
 ## 为什么是 aVim — 编辑器原生的多 Agent ADE，不做聊天套壳
 
