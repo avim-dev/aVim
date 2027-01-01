@@ -39,8 +39,8 @@ register their declared `lazy.nvim` keys when enabled (override via
                    Prev / next / switch to other buffer
   <leader>bw / bd / bo
                    Save / close / close other file buffers
-  <C-h/j/k/l> / <C-Arrow> / <leader>- / <leader>| / <leader>wd/wo/w=/wm
-                   Focus / resize / split / smart close / close others / equalize / maximize windows
+  <C-h/j/k/l> / <C-Arrow> / <leader>- / <leader>| / <leader>pd/po/p=/pm
+                   Focus / resize / split / smart close / close others / equalize / maximize panes
   <leader><tab><tab> / <leader><tab>d / <leader><tab>] / <leader><tab>[ / <leader><tab>o
                    Tabs (new / close / next / prev / only)
   <leader>qq / qh  Quit aVim (confirmation) / Home (exit layout to Dashboard)
@@ -59,10 +59,15 @@ register their declared `lazy.nvim` keys when enabled (override via
                    in vertical split / horizontal split / new tab / send file / send visual selection
   ]a / [a          Cycle next / prev running Agent
 
-  <leader>pl       Toggle Workflow List (:AVimWorkflowDock; `p` opens Role Settings)
-  <leader>ps / pS  SDD Preset / Fast (Agent Pane Group + Live Docs Preview)
-  <leader>pa / pA  Audit Preset / Fast (fresh-context isolated Agent Group)
-  <leader>pw / pW  Wiki Bot (Tree + Agent) / Wiki Init (raw/wiki/INDEX.md+git)
+  <leader>wl       Toggle Workflow List (:AVimWorkflowDock; `p` opens Role Settings)
+  <leader>wst / <leader>wss
+                   SDD Team / Solo (Agent Pane Group + Live Docs Preview)
+  <leader>wat / <leader>was
+                   Audit Team / Solo (fresh-context isolated Agent Group)
+  <leader>wka / <leader>wky / <leader>wks
+                   Latchkey Auto / Allow all / Safe (on-duty relay + Handoff Log)
+  <leader>wwc / <leader>wwi
+                   Wiki Chat (Tree + Agent) / Wiki Init (raw/wiki/INDEX.md+git)
   ]g / [g / <leader>gz
                    Cycle members / expand-collapse inside a Pane Group (`z` shorthand in Live Docs)
 
@@ -136,8 +141,8 @@ register their declared `lazy.nvim` keys when enabled (override via
   :AgentPowersPresets / :AgentPowersLaunch
   :AgentPowersLinkSkills[!] / :AgentPowersSyncSkills[!]
                                   Native CLI Skill workflows (`sdd`, `audit`,
-                                  `wiki` + User Workflows) and global skill sync
-                                  (`agent-powers.nvim`)
+                                  `latchkey`, `wiki` + User Workflows) and
+                                  global skill sync (`agent-powers.nvim`)
 
 ==============================================================================
 4. CONFIGURATION                                                 *avim-config*
@@ -164,7 +169,7 @@ Declarative keys in `lua/user/config.lua`:
                             plus any standard `vim.opt` key.
   `modules`                 Toggle product modules (`true` / `false` / table):
                             `theme`, `dialogs`, `updater`, `workspace`, `explorer`,
-                            `picker`, `gitsigns`, `im_switch`, `workflow`,
+                            `picker`, `gitsigns`, `workflow`,
                             `spec`, `review`, `diagnostics` (`{ lsp = false }`),
                             `agent_config`, `customize`, `help`,
                             `scratch`, `markdown`, `tabline`, `cmdline`,

@@ -151,12 +151,16 @@ function M.float_border()
   return "rounded"
 end
 
----Propagate updated floating-window border geometry to already-configured overlays (e.g. which-key).
+---Propagate updated floating-window border geometry to already-configured overlays (e.g. which-key, lazy).
 function M.sync_float_borders()
   local b = M.float_border()
   local wk_cfg = package.loaded["which-key.config"]
   if type(wk_cfg) == "table" and type(wk_cfg.win) == "table" then
     wk_cfg.win.border = b
+  end
+  local lazy_cfg = package.loaded["lazy.core.config"]
+  if type(lazy_cfg) == "table" and type(lazy_cfg.options) == "table" and type(lazy_cfg.options.ui) == "table" then
+    lazy_cfg.options.ui.border = b
   end
 end
 

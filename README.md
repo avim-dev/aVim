@@ -71,9 +71,10 @@ Real engineering is rarely one Agent in one isolated chat window. aVim turns Neo
 
 On top of open CLI hosting and multi-agent collaboration, aVim ships curated workflow recipes distilled from senior production engineering — **concrete examples of multi-agent workflows in action**, plus `/workflow` to author your own:
 
-- **SDD (`<leader>ps` / `<leader>pS`)** — *Spec-Driven Collaborative Engineering.* Main plans live truth docs (`spec.md`, `AGENTS.md`, `README.md` previewed right next to the Agents), Worker implements, Helper researches, and human confirmation stays in the loop (`submit = false`).
-- **Fresh-Context Audit (`<leader>pa` / `<leader>pA`)** — *One verification stage inside collaborative delivery.* Launches a distinct CLI Agent with `fresh = true` and out-of-repo state-isolated reports (`audit_storage = "state"`) so the reviewer inspects the real diff and codebase with zero prior conversation bias.
-- **LLM Wiki (`<leader>pw` / `<leader>pW`)** — *Git-backed compounding knowledge vault.* Turns immutable `raw/` notes into a cross-linked `wiki/` + `INDEX.md`, using `git diff` for incremental sync.
+- **SDD (`<leader>wst` / `<leader>wss`)** — *Spec-Driven Collaborative Engineering.* Main plans live truth docs (`spec.md`, `AGENTS.md`, `README.md` previewed right next to the Agents), Worker implements, Helper researches, and human confirmation stays in the loop (`submit = false`).
+- **Fresh-Context Audit (`<leader>wat` / `<leader>was`)** — *One verification stage inside collaborative delivery.* Launches a distinct CLI Agent with `fresh = true` and out-of-repo state-isolated reports (`audit_storage = "state"`) so the reviewer inspects the real diff and codebase with zero prior conversation bias.
+- **Latchkey (`<leader>wka` / `<leader>wky` / `<leader>wks`)** — *Unattended multi-step relay & on-duty dialog supervision.* Pairs a dedicated Doer and Watcher (defaulting to `main` + `helper`) with configurable approval policies (`auto`, `allow_all`, `conservative`) and a live state-isolated Handoff Log so long tasks keep moving while you step away.
+- **LLM Wiki (`<leader>wwc` / `<leader>wwi`)** — *Git-backed compounding knowledge vault.* Turns immutable `raw/` notes into a cross-linked `wiki/` + `INDEX.md`, using `git diff` for incremental sync.
 - **Your Own Workflows (`/workflow`) & AI Self-Configuration (`/avim`)** — Define declarative **User Workflows** (`lua/user/workflows/<name>/workflow.json` + `SKILL.md`) via `/workflow` or customize aVim in natural language via `/avim` (`:AVimCustomize`); all skills are live-linked automatically across every installed CLI Agent.
 
 ## Why aVim — Editor-First Multi-Agent ADE, Not Another Chat Shell
@@ -155,7 +156,7 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 | `<leader>a<space>` / `<M-a>` | **Open default Agent** in right vertical split (`<M-a>` toggles from Terminal Mode) |
 | `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` / `<leader>am` | 3-key chord `<leader>a{v,s,t,f,m}{<space>,c,x,o,a,g,p}` (`<space>` default, `c` claude, `x` codex, `o` opencode, `a` agy, `g` copilot, `p` pi) in vertical split / horizontal split / new tab / send file / send visual selection |
 | `<leader>l` (`c` / `a` / `w`) · `<leader>e` | **Preset Layouts**: **Coding** (`<leader>lc`), **Agent** (`<leader>la`), **Workflow** (`<leader>lw`) · **Sidebar toggle** (`<leader>e` / `:AVimSidebar`) |
-| `<leader>p` (`s`/`S` · `a`/`A` · `w`/`W` · `l`) | **Workflows**: SDD Preset/Fast (`ps`/`pS` + live docs), Audit Preset/Fast (`pa`/`pA`), Wiki Bot/Init (`pw`/`pW`), List (`pl`) |
+| `<leader>w` (`s`/`a`/`k`/`w` · `l`) | **Workflows**: SDD Team/Solo (`wst`/`wss`), Audit Team/Solo (`wat`/`was`), Latchkey Auto/Allow/Safe (`wka`/`wky`/`wks`), Wiki Chat/Init (`wwc`/`wwi`), List (`wl`) |
 | `<leader>f` (`f`/`e`/`r`/`b`) · `<leader>s` (`g`/`s`/`R`) · `<leader>gg` / `<leader>gr` · `<leader>d` (`d`/`l`/`a`/`f`/`q`) | Find files (`ff`) / File tree (`fe`) / Recent (`fr`) / Buffers (`fb`) · Grep (`sg`) / Symbols (`ss`) / Resume (`sR`) · LazyGit (`gg`) / Diff Review (`gr`) · Diagnostics & Quickfix handoff |
 | `<leader>.` / `<M-n>` | **Scratchpad** (`:AVimScratch`, `snacks.scratch` persistent markdown notes) |
 | `<leader>?` / `<leader>q` (`q`/`h`/`r`/`l`/`d`) / `<C-/>` · `<leader>S` / `<leader>L` | **Help** (`:AVimHelp`) / **Quit** (`qq` quit · `qh` Home · `qr`/`ql`/`qd` session) / Terminal · **Settings Center** (`<leader>S`) & **Plugins** (`<leader>L`) |
@@ -171,14 +172,15 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 | `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` / `<leader>am` | 3-key chord `<leader>a{v,s,t,f,m}{<space>,c,x,o,a,g,p}` (`<space>` default, `c` claude, `x` codex, `o` opencode, `a` agy, `g` copilot, `p` pi) in vertical split / horizontal split / new tab / send file / send visual selection (Vim Visual & Mouse drag) |
 | `<leader>la` / `<leader>al` / `]a` / `[a` / `:AgentBufferRestart` / `:AgentBufferKill` | Enter **Agent layout** (`:AVimAgentMode`) / toggle **Agent list** (`:AVimAgentDock`, `d` set `MAIN`, `m` assign Role — persisted to `stdpath("state")/avim/roles.json` & exported as `AVIM_ROLES_FILE` / `AVIM_ROLE_*`) / cycle running Agents / restart / kill current Agent |
 
-### Collaborative Workflows (`<leader>p*`)
+### Collaborative Workflows (`<leader>w*`)
 
 | Keymap / Command | Action |
 |---|---|
-| `<leader>lw` / `<leader>pl` / `<leader>S` | Enter **Workflow layout** (`:AVimWorkflowMode`) / toggle **Workflow List** (`:AVimWorkflowDock`, `p` Role Settings, `c` runs `/workflow` to author a User Workflow) / configure team roles in **Settings → Agents** |
-| `<leader>ps` / `<leader>pS` | **SDD** (Preset multi-Agent) / **SDD Fast** (solo Agent) — Left Agent Pane Group + Right Live Docs Preview (`spec.md` / `AGENTS.md` / `README.md`) |
-| `<leader>pa` / `<leader>pA` | **Audit** (Preset multi-Agent) / **Audit Fast** (solo blind audit) — dedicated tab with isolated `fresh = true` Agent Pane Group |
-| `<leader>pw` / `<leader>pW` | **Wiki Bot** (File Tree + Agent Q&A / `git diff` sync) / **Wiki Init** (scaffold `raw/`, `wiki/`, `INDEX.md` + `git init`) |
+| `<leader>lw` / `<leader>wl` / `<leader>S` | Enter **Workflow layout** (`:AVimWorkflowMode`) / toggle **Workflow List** (`:AVimWorkflowDock`, `p` Role Settings, `c` runs `/workflow` to author a User Workflow) / configure team roles in **Settings → Agents** |
+| `<leader>wst` / `<leader>wss` | **SDD Team** (Preset multi-Agent) / **SDD Solo** (Fast single Agent) — Left Agent Pane Group + Right Live Docs Preview (`spec.md` / `AGENTS.md` / `README.md`) |
+| `<leader>wat` / `<leader>was` | **Audit Team** (Preset multi-Agent) / **Audit Solo** (Fast blind audit) — dedicated tab with isolated `fresh = true` Agent Pane Group |
+| `<leader>wka` / `<leader>wky` / `<leader>wks` | **Latchkey Auto / Allow all / Safe** — Watcher + Doer Agent Pane Group + Live Handoff Log preview |
+| `<leader>wwc` / `<leader>wwi` | **Wiki Chat** (File Tree + Agent Q&A / `git diff` sync) / **Wiki Init** (scaffold `raw/`, `wiki/`, `INDEX.md` + `git init`) |
 | `]g` / `[g` / `<M-]>` / `<M-[>` / `<leader>gz` | Cycle panes inside a **Pane Group** (or click Winbar pills) / expand-collapse group split (`z` shorthand inside Live Docs groups) |
 | `:AgentPowersPresets` / `:AgentPowersLaunch` / `:AgentPowersLinkSkills` / `:AgentPowersSyncSkills` / `:AVimSpec` / `:AVimSpecAgent` | Direct workflow, skill sync & `spec.md` commands |
 
@@ -204,7 +206,7 @@ Press `<leader>?` anywhere to search and trigger any action inside aVim. The ess
 | `<leader>ff` / `<leader>fr` / `<leader>fn` / `<leader>fb` / `<leader>fp` | Find files / recent files / new file / buffers / switch project (`:AVimConfigFiles` for aVim config) |
 | `<leader>sg` / `<leader>sw` / `<leader>sb` / `<leader>ss` / `<leader>sR` / `<leader>sh` / `<leader>sk` / `<leader>sd` | Grep project / search word / buffer lines / LSP symbols (`:AVimSymbols`) / resume last picker (`:AVimResume`) / help pages / keymaps / diagnostics (`:AVimCommands` / `:AVimCommandHistory` / `:AVimHighlights`) |
 | `<S-h>` / `<S-l>` / `[b` / `]b` / `<leader>bb` / `<leader>bw` / `<leader>bd` / `<leader>bo` | Prev / next / switch other / save / close / close other file buffers |
-| `<C-h/j/k/l>` / `<C-Arrow>` / `<leader>-` / `<leader>\|` / `<leader>wd`/`wo`/`w=`/`wm` | Focus / resize / split below or right / smart close / close others / equalize / maximize windows |
+| `<C-h/j/k/l>` / `<C-Arrow>` / `<leader>-` / `<leader>\|` / `<leader>pd`/`po`/`p=`/`pm` | Focus / resize / split below or right / smart close / close others / equalize / maximize panes |
 | `<leader><tab><tab>` / `<leader><tab>d` / `<leader><tab>]` / `<leader><tab>[` / `<leader><tab>o` | Tabs (new/close/next/prev/only) |
 | `<leader>qq` / `<leader>qh` / `<leader>qr` / `<leader>ql` / `<leader>qd` | Quit aVim / exit layout to **Dashboard** (`:AVimDashboard` / `:AVimModeExit`) / restore project session (`:AVimSessionRestore`) / restore last session (`:AVimSessionLast`) / skip session save on exit (`:AVimSessionStop`) |
 
@@ -268,7 +270,6 @@ return {
     explorer = true,
     picker = true,
     gitsigns = true,
-    im_switch = true, -- auto-switch English/CJK IME on Windows & macOS via im-switch.nvim
     workflow = true,
     spec = true,
     review = true,
@@ -303,7 +304,6 @@ return {
   -- Optional opts overrides for core bundled plugins (community specs belong in lua/user/plugins/*.lua):
   core_plugin_opts = {
     -- ["loong"] = { mode = "colorscheme", variant = "default" },
-    -- ["im-switch"] = { on_enter = false },
     -- ["agent-buffer"] = { auto_insert = true },
     -- ["gitsigns"] = { current_line_blame = true },
     -- ["snacks"] = {},

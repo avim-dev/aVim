@@ -103,12 +103,22 @@ local ok_test, test_err = pcall(function()
   assert_eq(ap.configure().roles.auditor, nil, "clearing auditor role resets agent-powers roles.auditor to nil")
   assert_eq(ab.get_env().AVIM_ROLE_AUDITOR, nil, "clearing auditor removes AVIM_ROLE_AUDITOR from agent-buffer env")
 
-  -- 2. Flat 2-key <leader>p* surface (6 workflow keys; Role Settings live in <leader>S) + <leader>l* layout submenu
-  for _, lhs in ipairs({ "<leader>ps", "<leader>pS", "<leader>pa", "<leader>pA", "<leader>pw", "<leader>pW", "<leader>pl", "<leader>la", "<leader>lc", "<leader>lw", "<leader>L", "<leader>da" }) do
+  -- 2. Cascading 3-key <leader>w{s,a,k,w}* Workflow submenus + <leader>p* Pane operations + <leader>l* layout submenu
+  for _, lhs in ipairs({
+    "<leader>wst", "<leader>wss", "<leader>wat", "<leader>was",
+    "<leader>wka", "<leader>wky", "<leader>wks", "<leader>wwc", "<leader>wwi",
+    "<leader>wl", "<leader>pd", "<leader>po", "<leader>p=", "<leader>pm",
+    "<leader>la", "<leader>lc", "<leader>lw", "<leader>L", "<leader>da",
+  }) do
     local km = vim.fn.maparg(lhs, "n", false, true)
     assert_true(type(km) == "table" and (km.rhs ~= nil or km.callback ~= nil), "keymap bound: " .. lhs)
   end
-  for _, removed in ipairs({ "<leader>pd", "<leader>pp", "<leader>qc", "<leader>bn", "<leader>w-", "<leader>w|", "<leader>uC", "<leader>un", "<leader>uw", "<leader>ud", "<leader>um", "<leader>ulr", "<leader>ulwm" }) do
+  for _, removed in ipairs({
+    "<leader>ps", "<leader>pS", "<leader>pa", "<leader>pA", "<leader>pk", "<leader>pw", "<leader>pW", "<leader>pl",
+    "<leader>wd", "<leader>wo", "<leader>w=", "<leader>wm",
+    "<leader>pp", "<leader>qc", "<leader>bn", "<leader>w-", "<leader>w|",
+    "<leader>uC", "<leader>un", "<leader>uw", "<leader>ud", "<leader>um", "<leader>ulr", "<leader>ulwm",
+  }) do
     local rm = vim.fn.maparg(removed, "n", false, true)
     assert_true(rm == nil or (rm.rhs == nil and rm.callback == nil), "redundant keymap removed: " .. removed)
   end
@@ -119,10 +129,30 @@ local ok_test, test_err = pcall(function()
   local sp_buf = vim.api.nvim_win_get_buf(sp_win)
   assert_eq(vim.bo[sp_buf].filetype, "avim-settings", "workflow.presets() opens unified Settings Center")
   local sp_txt = table.concat(vim.api.nvim_buf_get_lines(sp_buf, 0, -1, false), "\n")
-  for _, role_lbl in ipairs({ "Main (Plan & lead)", "Worker (Execute & code)", "Helper (Search & assist)", "Auditor (Review & guard)", "Wiki (Vault & sync)" }) do
+  for _, role_lbl in ipairs({
+    "Main (Plan & lead)",
+    "Worker (Execute & code)",
+    "Helper (Search & assist)",
+    "Auditor (Review & guard)",
+    "Wiki (Vault & sync)",
+    "Doer (Work)",
+    "Watcher (On-duty)",
+    "Approval Policy",
+  }) do
     assert_true(sp_txt:find(role_lbl, 1, true) ~= nil, "Settings Agents tab includes " .. role_lbl)
   end
   settings_mod.close()
+  -- roles.set_latchkey syncs doer/watcher/policy into roles.json, agent-buffer env, and agent-powers
+  roles.set_latchkey("doer", "codex")
+  roles.set_latchkey("watcher", "claude")
+  roles.set_latchkey("policy", "conservative")
+  assert_eq(ap.configure().latchkey.doer, "codex", "roles.set_latchkey syncs doer into agent-powers")
+  assert_eq(ap.configure().latchkey.watcher, "claude", "roles.set_latchkey syncs watcher into agent-powers")
+  assert_eq(ap.configure().latchkey.policy, "conservative", "roles.set_latchkey syncs policy into agent-powers")
+  assert_eq(ab.get_env().AVIM_LATCHKEY_POLICY, "conservative", "roles.set_latchkey exports AVIM_LATCHKEY_POLICY")
+  roles.set_latchkey("doer", nil)
+  roles.set_latchkey("watcher", nil)
+  roles.set_latchkey("policy", "auto")
   -- roles.set_role & roles.set_default_workflow sync immediately into both roles.json and agent-powers.configure()
   roles.set_role("worker", "codex")
   assert_eq(ap.configure().roles.worker, "codex", "roles.set_role syncs worker into agent-powers immediately")
@@ -176,14 +206,18 @@ local ok_test, test_err = pcall(function()
     ab.spawn, ab.send, ab.status, ab.is_agent_buffer, ab.list
 
   ab.spawn = function(prof, opts)
-    local b = vim.api.nvim_create_buf(true, false)
+    opts = opts or {}
+    local is_vis = opts.visible ~= false
+    local b = vim.api.nvim_create_buf(is_vis, false)
     vim.api.nvim_buf_set_lines(b, 0, -1, false, { "Agent ready." })
-    if type(opts.win) == "number" and vim.api.nvim_win_is_valid(opts.win) then
-      vim.api.nvim_set_current_win(opts.win)
-      vim.api.nvim_win_set_buf(opts.win, b)
-    else
-      vim.cmd("vertical split")
-      vim.api.nvim_set_current_buf(b)
+    if is_vis then
+      if type(opts.win) == "number" and vim.api.nvim_win_is_valid(opts.win) then
+        vim.api.nvim_set_current_win(opts.win)
+        vim.api.nvim_win_set_buf(opts.win, b)
+      else
+        vim.cmd("vertical split")
+        vim.api.nvim_set_current_buf(b)
+      end
     end
     spawned[#spawned + 1] = { profile = prof, opts = opts, bufnr = b }
     return b, nil
@@ -290,6 +324,56 @@ local ok_test, test_err = pcall(function()
   assert_eq(spawned[1].opts.submit, false, "Audit NEVER auto-submits")
   if #vim.api.nvim_list_tabpages() > 1 then
     pcall(vim.cmd, "tabclose!")
+  end
+
+  -- 6b. Latchkey Workspace & 6c. Workflow layout Live Docs cleanup on switch
+  do
+    spawned = {}
+    local lk_buf, lk_ag_grp, lk_docs_grp = wf.latchkey({ root = tmp_proj, policy = "allow_all" })
+    assert_true(lk_buf ~= nil and lk_ag_grp ~= nil and lk_docs_grp ~= nil, "Latchkey workspace opens Doer Agent Group and Handoff Log preview")
+    assert_eq(spawned[1].profile, "claude", "Latchkey opens Doer (main) CLI in foreground")
+    assert_eq(spawned[1].opts.prompt, "/latchkey [allow_all] ", "Latchkey prefills '/latchkey [allow_all] ' without auto-submit")
+    assert_eq(spawned[1].opts.submit, false, "Latchkey NEVER auto-submits")
+    local prev_cwd_lk = vim.fn.getcwd()
+    vim.cmd.cd(tmp_proj)
+    ag.refresh_workflow_summary()
+    local lk_wf_summary = ag.workflow_summary()
+    vim.cmd.cd(prev_cwd_lk)
+    assert_eq(lk_wf_summary, "latchkey [allow_all]", "Statusline workflow summary includes Latchkey policy badge")
+    local lk_docs_wb = pg.render_winbar(lk_docs_grp.win)
+    assert_true(type(lk_docs_wb) == "string" and lk_docs_wb:find("Handoff Log", 1, true) ~= nil, "Latchkey Docs Group renders Handoff Log Winbar pill")
+    assert_true(lk_docs_wb:find("spec.md", 1, true) == nil, "Latchkey Docs Group does not pull SDD spec.md into its right pane")
+
+    -- Pre-warmed background Watcher is folded immediately into Latchkey Agent Pane Group on frame 1
+    assert_eq(#spawned, 2, "Latchkey spawns Doer and pre-warms background Watcher")
+    assert_eq(spawned[2].opts.visible, false, "Latchkey pre-warmed Watcher stays hidden in background")
+    assert_eq(spawned[2].opts.prompt, nil, "Latchkey pre-warmed Watcher waits for Turn-1 Enter before consuming tokens")
+    assert_eq(#lk_ag_grp.members, 2, "Latchkey Agent Pane Group immediately includes pre-warmed Watcher")
+    local lk_ag_wb = pg.render_winbar(lk_ag_grp.win)
+    assert_true(type(lk_ag_wb) == "string" and lk_ag_wb:find("Watcher · ", 1, true) ~= nil, "Latchkey Winbar labels pre-warmed Watcher cleanly")
+    if #vim.api.nvim_list_tabpages() > 1 then
+      pcall(vim.cmd, "tabclose!")
+    end
+
+    vim.cmd("tabnew")
+    local switch_tab = vim.api.nvim_get_current_tabpage()
+    local switch_dock = require("avim.ui.workflow_dock")
+    switch_dock.open({ side = "left", focus = false })
+    spawned = {}
+    wf.sdd({ root = tmp_proj, mode = "preset", keep_workflow_dock = true, dedicated_tab = false })
+    assert_eq(count_normal_wins(switch_tab), 3, "Workflow layout SDD opens Dock + Agent + Live Docs (3 panes)")
+    wf.wiki_bot({ root = tmp_proj })
+    assert_eq(count_normal_wins(switch_tab), 2, "Switching from SDD to Wiki inside Workflow layout closes right-side spec.md pane")
+    assert_eq(pg.for_win(vim.api.nvim_get_current_win()), nil, "Switching to Wiki detaches stale Agent/Docs PaneGroup cleanly")
+    if #vim.api.nvim_list_tabpages() > 1 then
+      pcall(vim.cmd, "tabclose!")
+    end
+
+    -- Persisted audit_storage survives roles.json reload across restarts
+    roles.set_audit_storage("project")
+    roles._reset_for_test()
+    assert_eq(roles.snapshot().explicit_prefs.audit_storage, "project", "roles.set_audit_storage persists across roles.json reload")
+    roles.set_audit_storage("state")
   end
 
   -- 7. Git-Backed Wiki: wiki_init scaffolds raw/, wiki/, INDEX.md, async .git (NO log.md/schema.md) and prefills pure '/wiki '
@@ -699,7 +783,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(mid_notify_ran, true, "buffered notifications flush cleanly after atomic layout finishes")
   assert_eq(modes_mod.toggle_sidebar(), false, "<leader>e hides Workflow List inside Workflow layout")
   assert_eq(wf_dock.find_win(), nil, "Workflow List closed by toggle_sidebar")
-  assert_eq(wf_dock.toggle(), true, "<leader>pl reopens Workflow List inside Workflow layout")
+  assert_eq(wf_dock.toggle(), true, "<leader>wl reopens Workflow List inside Workflow layout")
   local wd_reopen_win = wf_dock.find_win()
   assert_true(wd_reopen_win ~= nil and vim.api.nvim_win_get_position(wd_reopen_win)[2] == 0, "reopened Workflow List stays pinned on the left")
   modes_mod.exit_layout()

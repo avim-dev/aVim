@@ -26,7 +26,14 @@ local function build_icon_rules(icons)
     { pattern = "preset", icon = icons.get("settings"), color = "cyan" },
     { pattern = "sdd", icon = icons.get("spec"), color = "green" },
     { pattern = "audit", icon = icons.get("review"), color = "yellow" },
+    { pattern = "latchkey", icon = icons.get("agent"), color = "azure" },
     { pattern = "wiki", icon = icons.get("project"), color = "cyan" },
+    { pattern = "^team$", icon = icons.get("workflow"), color = "green" },
+    { pattern = "^solo$", icon = icons.get("agent"), color = "cyan" },
+    { pattern = "^auto$", icon = icons.get("agent"), color = "green" },
+    { pattern = "^allow all$", icon = icons.get("warn"), color = "orange" },
+    { pattern = "^safe$", icon = icons.get("review"), color = "cyan" },
+    { pattern = "^init$", icon = icons.get("diff_add"), color = "green" },
 
     { pattern = "file tree", icon = icons.get("explorer"), color = "blue" },
     { pattern = "explorer", icon = icons.get("explorer"), color = "blue" },
@@ -43,6 +50,7 @@ local function build_icon_rules(icons)
     { pattern = "menu", icon = icons.get("menu"), color = "yellow" },
 
     -- Common editing / workbench verbs not covered by stock which-key rules
+    { pattern = "^pane$", icon = "", color = "blue" },
     { pattern = "split", icon = "", color = "blue" },
     { pattern = "maximize", icon = "", color = "blue" },
     { pattern = "equalize", icon = "󰕬", color = "blue" },
@@ -128,9 +136,9 @@ return {
           local leader = vim.g.mapleader or " "
           if lhs:sub(1, #leader) == leader then
             local rest = lhs:sub(#leader + 1)
-            -- Hide editing-only split/window/buffer entries while on the Dashboard landing surface
+            -- Hide editing-only split/pane/buffer entries while on the Dashboard landing surface
             if vim.bo.filetype == "avim-dashboard" then
-              if rest == "-" or rest == "|" or rest == "<Bar>" or rest:sub(1, 1) == "b" or rest:sub(1, 1) == "w" then
+              if rest == "-" or rest == "|" or rest == "<Bar>" or rest:sub(1, 1) == "b" or rest:sub(1, 1) == "p" then
                 return false
               end
             end

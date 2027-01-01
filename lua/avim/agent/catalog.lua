@@ -9,7 +9,7 @@ M.ENTRIES = {
   { id = "codex", name = "OpenAI Codex", vendor = "OpenAI", cmds = { "codex" }, logo = "◎", hl = "AVimAgentCodex" },
   { id = "opencode", name = "OpenCode", vendor = "OpenCode", cmds = { "opencode" }, logo = "◈", hl = "AVimAgentOpenCode" },
   { id = "agy", name = "Antigravity", vendor = "Google", cmds = { "agy" }, logo = "✦", hl = "AVimAgentAgy" },
-  { id = "gemini", name = "Gemini CLI", vendor = "Google", cmds = { "gemini" }, logo = "✧", hl = "AVimAgentGemini" },
+  { id = "gemini", name = "Gemini CLI", vendor = "Google", cmds = { "gemini" }, skill_dir = "~/.gemini/config/skills", logo = "✧", hl = "AVimAgentGemini" },
   { id = "copilot", name = "Copilot CLI", vendor = "GitHub", cmds = { "copilot" }, logo = "", logo_unicode = "◆", hl = "AVimAgentCopilot" },
   { id = "pi", name = "Pi", vendor = "Pi", cmds = { "pi" }, logo = "π", hl = "AVimAgentPi" },
   { id = "aider", name = "Aider", vendor = "Aider", cmds = { "aider" }, logo = "⌘", hl = "AVimAgentAider" },

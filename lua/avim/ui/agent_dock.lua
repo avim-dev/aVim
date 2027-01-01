@@ -713,7 +713,7 @@ function M.open(opts)
     end
   end
 
-  local function move_item(delta)
+  local function move_item(delta, wrap)
     local items = state.nav_items or {}
     if #items == 0 then
       return
@@ -746,19 +746,21 @@ function M.open(opts)
           end
         end
       end
+    elseif wrap then
+      target_idx = ((idx - 1 + delta) % #items) + 1
     else
       target_idx = math.max(1, math.min(#items, idx + delta))
     end
     pcall(vim.api.nvim_win_set_cursor, cur_win, { items[target_idx].row, 2 })
   end
 
-  -- Smart item-jumping navigation (skips headers, blank lines, and dividers)
-  vim.keymap.set("n", "j", function() move_item(1) end, bopts)
-  vim.keymap.set("n", "<Down>", function() move_item(1) end, bopts)
-  vim.keymap.set("n", "<ScrollWheelDown>", function() move_item(1) end, bopts)
-  vim.keymap.set("n", "k", function() move_item(-1) end, bopts)
-  vim.keymap.set("n", "<Up>", function() move_item(-1) end, bopts)
-  vim.keymap.set("n", "<ScrollWheelUp>", function() move_item(-1) end, bopts)
+  -- Smart item-jumping navigation (skips headers, blank lines, and dividers; j/k wrap top <-> bottom)
+  vim.keymap.set("n", "j", function() move_item(1, true) end, bopts)
+  vim.keymap.set("n", "<Down>", function() move_item(1, true) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelDown>", function() move_item(1, false) end, bopts)
+  vim.keymap.set("n", "k", function() move_item(-1, true) end, bopts)
+  vim.keymap.set("n", "<Up>", function() move_item(-1, true) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelUp>", function() move_item(-1, false) end, bopts)
   vim.keymap.set("n", "gg", function()
     if state.nav_items and state.nav_items[1] then
       pcall(vim.api.nvim_win_set_cursor, 0, { state.nav_items[1].row, 2 })

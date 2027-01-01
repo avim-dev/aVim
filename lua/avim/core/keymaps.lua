@@ -361,7 +361,7 @@ end
 
 local saved_zoom_cmd = {} -- tabpage -> winrestcmd string
 
----Toggle maximize/restore for the current window (LazyVim `<leader>wm`).
+---Toggle maximize/restore for the current pane (`<leader>pm`).
 function M.toggle_maximize_window()
   local tab = vim.api.nvim_get_current_tabpage()
   if #vim.api.nvim_tabpage_list_wins(tab) <= 1 then
@@ -590,19 +590,19 @@ function M.setup(user_opts)
   actions.map("n", "<leader>bd", M.close_buffer, { group = "Editor & System", desc = "Close", label = "Close buffer (returns to Dashboard if last)" })
   actions.map("n", "<leader>bo", M.close_other_buffers, { group = "Editor & System", desc = "Close others", label = "Close other file buffers (keeps Agents alive)" })
 
-  -- Window operations (<leader>w*, <leader>-, <leader>|; guarded on Dashboard landing surface)
+  -- Pane operations (<leader>p*, <leader>-, <leader>|; guarded on Dashboard landing surface)
   local function split_win(cmd)
     if vim.bo.filetype == "avim-dashboard" then
       return
     end
     vim.cmd(cmd)
   end
-  actions.map("n", "<leader>-", function() split_win("split") end, { group = "Editor & System", desc = "Split below", label = "Split window below (<C-w>s)" })
-  actions.map("n", "<leader>|", function() split_win("vsplit") end, { group = "Editor & System", desc = "Split right", label = "Split window right (<C-w>v)" })
-  actions.map("n", "<leader>wd", M.smart_close, { group = "Editor & System", desc = "Close", label = "Close current window or buffer" })
-  actions.map("n", "<leader>wo", "<C-W>o", { group = "Editor & System", desc = "Close others", label = "Close other windows (<C-w>o)", remap = true })
-  actions.map("n", "<leader>w=", "<C-W>=", { group = "Editor & System", desc = "Equalize", label = "Equalize window sizes (<C-w>=)", remap = true })
-  actions.map("n", "<leader>wm", M.toggle_maximize_window, { group = "Editor & System", desc = "Maximize", label = "Toggle maximize current window" })
+  actions.map("n", "<leader>-", function() split_win("split") end, { group = "Editor & System", desc = "Split below", label = "Split pane below (<C-w>s)" })
+  actions.map("n", "<leader>|", function() split_win("vsplit") end, { group = "Editor & System", desc = "Split right", label = "Split pane right (<C-w>v)" })
+  actions.map("n", "<leader>pd", M.smart_close, { group = "Editor & System", desc = "Close", label = "Close current pane or buffer" })
+  actions.map("n", "<leader>po", "<C-W>o", { group = "Editor & System", desc = "Close others", label = "Close other panes (<C-w>o)", remap = true })
+  actions.map("n", "<leader>p=", "<C-W>=", { group = "Editor & System", desc = "Equalize", label = "Equalize pane sizes (<C-w>=)", remap = true })
+  actions.map("n", "<leader>pm", M.toggle_maximize_window, { group = "Editor & System", desc = "Maximize", label = "Toggle maximize current pane" })
 
   -- Tab operations (<leader><tab>*)
   actions.map("n", "<leader><tab><tab>", "<cmd>tabnew<cr>", { group = "Editor & System", desc = "New", label = "New tab (:tabnew)", cmd = "tabnew" })

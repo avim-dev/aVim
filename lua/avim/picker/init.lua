@@ -138,6 +138,7 @@ function M.quick_items(root)
             wf_mod.open_workflow(entry.workflow or entry.id, {
               root = root,
               mode = entry.supports_mode and entry.mode or nil,
+              policy = entry.supports_policy and (entry.policy or entry.mode) or nil,
             })
           end
         end,

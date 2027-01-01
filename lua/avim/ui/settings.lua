@@ -193,7 +193,8 @@ local function build_category_rows(cat_id, ctx)
         on_change = function(v)
           loong_cmd("variant " .. v, "variant", v)
           local cs_name = v == "default" and "loong" or ("loong-" .. v)
-          if type(theme_mod.save_theme) == "function" then
+          local ok_t, theme_mod = pcall(require, "avim.ui.theme")
+          if ok_t and type(theme_mod) == "table" and type(theme_mod.save_theme) == "function" then
             theme_mod.save_theme(cs_name)
           end
           rerender()
@@ -584,23 +585,78 @@ local function build_category_rows(cat_id, ctx)
           end,
         }
       end
+
+      local lk_snap = type(snap.latchkey) == "table" and snap.latchkey or {}
+      local lk_doer_opts = { { id = "", label = "Auto (Main)" } }
+      local lk_watcher_opts = { { id = "", label = "Auto (Helper)" } }
+      for _, name in ipairs(runnable) do
+        lk_doer_opts[#lk_doer_opts + 1] = { id = name, label = name }
+        lk_watcher_opts[#lk_watcher_opts + 1] = { id = name, label = name }
+      end
+      rows[#rows + 1] = { blank = true }
+      rows[#rows + 1] = { section = "Latchkey (On-Duty)" }
+      rows[#rows + 1] = {
+        kind = "segment",
+        label = "Doer (Work)",
+        value = type(lk_snap.doer) == "string" and lk_snap.doer or "",
+        options = lk_doer_opts,
+        on_change = function(v)
+          roles.set_latchkey("doer", v ~= "" and v or nil)
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = {
+        kind = "segment",
+        label = "Watcher (On-duty)",
+        value = type(lk_snap.watcher) == "string" and lk_snap.watcher or "",
+        options = lk_watcher_opts,
+        on_change = function(v)
+          roles.set_latchkey("watcher", v ~= "" and v or nil)
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = {
+        kind = "segment",
+        label = "Approval Policy",
+        value = tostring(lk_snap.policy or "auto"),
+        options = {
+          { id = "auto", label = "Auto" },
+          { id = "allow_all", label = "Allow All" },
+          { id = "conservative", label = "Conservative" },
+        },
+        on_change = function(v)
+          roles.set_latchkey("policy", v)
+          rerender()
+        end,
+      }
     end
 
     rows[#rows + 1] = { blank = true }
     rows[#rows + 1] = { section = "Workflow Defaults" }
 
-    local wf_opts = {
-      { id = "sdd", label = "SDD" },
-      { id = "audit", label = "Audit" },
-      { id = "wiki", label = "Wiki" },
-    }
+    local wf_opts = {}
     local ok_ap_wf, ap_wf = pcall(require, "agent-powers")
     if ok_ap_wf and type(ap_wf) == "table" and type(ap_wf.workflows) == "function" then
-      for _, wf in ipairs(ap_wf.workflows()) do
-        if wf.builtin == false then
-          wf_opts[#wf_opts + 1] = { id = wf.name, label = wf.label or wf.name }
-        end
+      local builtin_rank = { sdd = 1, audit = 2, latchkey = 3, wiki = 4 }
+      local wfs = ap_wf.workflows()
+      table.sort(wfs, function(a, b)
+        local ab, bb = a.builtin ~= false, b.builtin ~= false
+        if ab ~= bb then return ab end
+        local ra, rb = builtin_rank[a.name] or 99, builtin_rank[b.name] or 99
+        if ra ~= rb then return ra < rb end
+        return a.name < b.name
+      end)
+      for _, wf in ipairs(wfs) do
+        wf_opts[#wf_opts + 1] = { id = wf.name, label = wf.label or wf.name }
       end
+    end
+    if #wf_opts == 0 then
+      wf_opts = {
+        { id = "sdd", label = "SDD" },
+        { id = "audit", label = "Audit" },
+        { id = "latchkey", label = "Latchkey" },
+        { id = "wiki", label = "Wiki" },
+      }
     end
     rows[#rows + 1] = {
       kind = "segment",

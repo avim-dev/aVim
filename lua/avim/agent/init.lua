@@ -74,11 +74,25 @@ local function refresh_wf_summary()
       local wf = vim.b[item.bufnr].avim_workflow
       if type(wf) == "string" and wf ~= "" then
         local mode = vim.b[item.bufnr].avim_workflow_mode
-        if wf ~= "wiki" and (mode == "preset" or mode == "simple") then
-          cached_wf_summary = ("%s [%s]"):format(wf, mode)
-        else
-          cached_wf_summary = wf
+        local show_tag = false
+        if type(mode) == "string" and mode ~= "" then
+          local ap = package.loaded["agent-powers"]
+          local def = nil
+          if type(ap) == "table" and type(ap.workflows) == "function" then
+            for _, wdef in ipairs(ap.workflows()) do
+              if wdef.name == wf then
+                def = wdef
+                break
+              end
+            end
+          end
+          if def then
+            show_tag = def.supports_mode == true or def.supports_policy == true
+          else
+            show_tag = wf ~= "wiki"
+          end
         end
+        cached_wf_summary = show_tag and ("%s [%s]"):format(wf, mode) or wf
         return
       end
     end
@@ -520,7 +534,14 @@ function M.sync_detected_catalog()
         local hit = (type(ab.resolve_cmd) == "function" and ab.resolve_cmd(candidate))
           or platform.resolve_executable(candidate)
         if hit then
-          pcall(ab.ensure_profile, item.id, { cmd = { candidate } })
+          local spec = { cmd = { candidate } }
+          if item.skill_dir then
+            spec.skill_dir = item.skill_dir
+          end
+          if item.skill_prefix ~= nil then
+            spec.skill_prefix = item.skill_prefix
+          end
+          pcall(ab.ensure_profile, item.id, spec)
           break
         end
       end

@@ -53,7 +53,8 @@ local function compact_hint(key)
 end
 
 local function short_desc(act)
-  local d = tostring(act.desc or act.label or act.key or "")
+  local use_label = type(act.key) == "string" and act.key:match("^<leader>w[sakw].") ~= nil and type(act.label) == "string" and act.label ~= ""
+  local d = tostring((use_label and act.label) or act.desc or act.label or act.key or "")
   d = d:gsub("^Review:%s*", "")
   d = d:gsub("^Project:%s*", "")
   d = d:gsub("%s*%b()$", "")
@@ -194,11 +195,11 @@ function M.build_root_items(opts)
       match = function(it) return is_leader_action(it) and it.key:find("<leader>a", 1, true) == 1 end,
     },
     {
-      hotkey = "p",
+      hotkey = "w",
       icon = icons.get("workflow"),
       hl = "AVimBrandTeal",
       title = "Workflow",
-      match = function(it) return is_leader_action(it) and it.key:find("<leader>p", 1, true) == 1 end,
+      match = function(it) return is_leader_action(it) and it.key:find("<leader>w", 1, true) == 1 end,
     },
     {
       hotkey = "f",
@@ -229,10 +230,10 @@ function M.build_root_items(opts)
       hotkey = "b",
       icon = icons.get("file"),
       hl = "AVimSection",
-      title = "Buffers & Win",
+      title = "Buffers & Pane",
       match = function(it)
         return is_leader_action(it)
-          and (it.key:find("<leader>b", 1, true) == 1 or it.key:find("<leader>w", 1, true) == 1 or it.key:find("<leader><tab>", 1, true) == 1)
+          and (it.key:find("<leader>b", 1, true) == 1 or it.key:find("<leader>p", 1, true) == 1 or it.key:find("<leader><tab>", 1, true) == 1)
       end,
     },
   }

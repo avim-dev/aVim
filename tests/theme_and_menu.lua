@@ -538,7 +538,8 @@ local ok_test, test_err = pcall(function()
     ["<leader>l"] = true,  -- group prefix expanded inline as (`c`/`a`/`w`)
     ["<leader>f"] = true,  -- group prefix expanded inline as (`f`/`e`/`c`/`r`/`b`)
     ["<leader>s"] = true,  -- group prefix expanded inline as (`g`/`s`/`R`)
-    ["<leader>p"] = true,  -- group prefix expanded inline as (`s`/`S` · `a`/`A` · `w`/`W`)
+    ["<leader>w"] = true,  -- group prefix expanded inline as (`s`/`a`/`k`/`w` · `l`)
+    ["<leader>p"] = true,  -- group prefix (Pane)
     ["<leader>u"] = true,  -- group prefix expanded inline as (`C`/`l`/`n`/`w`/`d`)
     ["<leader>S"] = true,  -- group prefix expanded inline as (`S`/`p`/`c`/`m`/`u`/`U`/`h`)
     ["<leader>a"] = true,  -- group prefix
@@ -588,7 +589,7 @@ local ok_test, test_err = pcall(function()
     assert_true(readme_zh:find(opt_key, 1, true) ~= nil, "README.zh-CN.md documents options." .. opt_key)
     assert_true(help_doc:find("`" .. opt_key .. "`", 1, true) ~= nil, "doc/avim.txt documents options." .. opt_key)
   end
-  local all_mod_names = { "gitsigns", "im_switch" }
+  local all_mod_names = { "gitsigns" }
   for _, spec in ipairs(avim.MODULE_SPECS) do
     all_mod_names[#all_mod_names + 1] = spec.name
   end

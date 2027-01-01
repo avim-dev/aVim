@@ -80,6 +80,51 @@ M.ITEMS = {
     supports_mode = false,
     idle_hint = "raw/ → wiki/",
   },
+  {
+    id = "latchkey_auto",
+    workflow = "latchkey",
+    mode = "auto",
+    policy = "auto",
+    mode_badge = "pair",
+    num = "06",
+    name = "Latchkey Auto",
+    icon = "agent",
+    hl = "AVimBrandTeal",
+    hotkey = "6",
+    supports_mode = false,
+    supports_policy = true,
+    idle_hint = "smart guard",
+  },
+  {
+    id = "latchkey_allow",
+    workflow = "latchkey",
+    mode = "allow_all",
+    policy = "allow_all",
+    mode_badge = "pair",
+    num = "07",
+    name = "Latchkey Allow",
+    icon = "agent",
+    hl = "AVimBrandTeal",
+    hotkey = "7",
+    supports_mode = false,
+    supports_policy = true,
+    idle_hint = "approve all",
+  },
+  {
+    id = "latchkey_safe",
+    workflow = "latchkey",
+    mode = "conservative",
+    policy = "conservative",
+    mode_badge = "pair",
+    num = "08",
+    name = "Latchkey Safe",
+    icon = "agent",
+    hl = "AVimBrandTeal",
+    hotkey = "8",
+    supports_mode = false,
+    supports_policy = true,
+    idle_hint = "read & test",
+  },
 }
 
 local wired = false
@@ -106,6 +151,12 @@ end
 local function resolve_role_cli(role, snap)
   if role == "auditor" then
     return resolve_auditor_cli(snap)
+  elseif role == "doer" then
+    local lk = type(snap.latchkey) == "table" and snap.latchkey or {}
+    return lk.doer or snap.roles.main or "auto"
+  elseif role == "watcher" then
+    local lk = type(snap.latchkey) == "table" and snap.latchkey or {}
+    return lk.watcher or snap.roles.helper or snap.roles.main or "auto"
   elseif role == "wiki" then
     return snap.roles.wiki or snap.roles.main or "auto"
   elseif type(role) == "string" and type(snap.roles[role]) == "string" and snap.roles[role] ~= "" then
@@ -119,12 +170,27 @@ end
 function M.entries()
   local snap = roles.snapshot()
   local root = project.workspace_root() or project.root()
+  local wf_by_name = {}
+  local user_wfs = {}
+  local ok_ap, ap = pcall(require, "agent-powers")
+  if ok_ap and type(ap) == "table" and type(ap.workflows) == "function" then
+    for _, wf in ipairs(ap.workflows()) do
+      wf_by_name[wf.name] = wf
+      if wf.builtin == false then
+        user_wfs[#user_wfs + 1] = wf
+      end
+    end
+    table.sort(user_wfs, function(a, b) return a.name < b.name end)
+  end
+
   local running_wfs = {}
   for _, item in ipairs(agent.running_for(root)) do
     if item.bufnr and vim.api.nvim_buf_is_valid(item.bufnr) then
       local wf = vim.b[item.bufnr].avim_workflow
       if type(wf) == "string" and wf ~= "" then
-        local wf_mode = wf == "wiki" and "simple" or (vim.b[item.bufnr].avim_workflow_mode or "preset")
+        local wdef = wf_by_name[wf]
+        local fixed_simple = wdef and wdef.supports_mode == false and not wdef.supports_policy
+        local wf_mode = fixed_simple and "simple" or (vim.b[item.bufnr].avim_workflow_mode or "preset")
         running_wfs[wf .. ":" .. wf_mode] = item.bufnr
       end
     end
@@ -132,8 +198,11 @@ function M.entries()
 
   local out = {}
   for _, def in ipairs(M.ITEMS) do
-    local cli = resolve_role_cli(def.workflow == "audit" and "auditor" or (def.workflow == "wiki" and "wiki" or "main"), snap)
+    local ap_def = wf_by_name[def.workflow]
+    local role_for_def = (ap_def and ap_def.role) or "main"
+    local cli = resolve_role_cli(role_for_def, snap)
     local run_key = def.workflow .. ":" .. def.mode
+    local running_buf = running_wfs[run_key]
     out[#out + 1] = {
       id = def.id,
       workflow = def.workflow,
@@ -144,25 +213,19 @@ function M.entries()
       hl = def.hl,
       hotkey = def.hotkey,
       supports_mode = def.supports_mode,
+      supports_policy = def.supports_policy == true,
+      policy = def.policy,
       idle_hint = def.idle_hint,
       mode = def.mode,
       mode_badge = def.mode_badge,
       cli = cli,
-      running = running_wfs[run_key] ~= nil,
-      running_bufnr = running_wfs[run_key],
+      running = running_buf ~= nil,
+      running_bufnr = running_buf,
     }
   end
 
   -- Dynamically append declarative User Workflows from agent-powers (strictly separated from Built-in)
-  local ok_ap, ap = pcall(require, "agent-powers")
-  if ok_ap and type(ap) == "table" and type(ap.workflows) == "function" then
-    local user_wfs = {}
-    for _, wf in ipairs(ap.workflows()) do
-      if wf.builtin == false then
-        user_wfs[#user_wfs + 1] = wf
-      end
-    end
-    table.sort(user_wfs, function(a, b) return a.name < b.name end)
+  if #user_wfs > 0 then
     local function push_user_card(wf, mode_id, name_suffix, badge)
       local idx = #out + 1
       local cli = resolve_role_cli(wf.role, snap)
@@ -303,7 +366,9 @@ local function render_dock(buf, win, state)
       local dot = entry.running and "●" or "○"
       local dot_hl = entry.running and "AVimBadgeActive" or "AVimSubtle"
       local mode_tag = entry.mode_badge or (entry.mode == "preset" and "team" or "solo")
-      local mode_hl = (entry.supports_mode and entry.mode == "preset") and "AVimBrandTeal" or "AVimMuted"
+      local mode_hl = ((entry.supports_mode and entry.mode == "preset") or (entry.supports_policy and entry.mode == "auto"))
+          and "AVimBrandTeal"
+        or "AVimMuted"
       local prefix = dot .. "  "
       local name_max = math.max(6, inner_w - vim.fn.strdisplaywidth(prefix) - vim.fn.strdisplaywidth(mode_tag) - 2)
       local name_txt = truncate_display(entry.name, name_max)
@@ -454,7 +519,9 @@ local function launch_entry(entry, opts)
     return true
   end
   local launch_opts = {}
-  if entry.supports_mode then
+  if entry.supports_policy then
+    launch_opts.policy = opts.policy or entry.policy or entry.mode
+  elseif entry.supports_mode then
     launch_opts.mode = opts.mode or entry.mode
   end
   if opts.keep_workflow_dock then
@@ -550,7 +617,7 @@ function M.open(opts)
     end
   end
 
-  local function move_item(delta)
+  local function move_item(delta, wrap)
     local items = state.nav_items or {}
     if #items == 0 then
       return
@@ -564,16 +631,23 @@ function M.open(opts)
         break
       end
     end
-    local target_idx = idx and math.max(1, math.min(#items, idx + delta)) or (delta > 0 and 1 or #items)
+    local target_idx
+    if not idx then
+      target_idx = delta > 0 and 1 or #items
+    elseif wrap then
+      target_idx = ((idx - 1 + delta) % #items) + 1
+    else
+      target_idx = math.max(1, math.min(#items, idx + delta))
+    end
     pcall(vim.api.nvim_win_set_cursor, cur_win, { items[target_idx].row, 2 })
   end
 
-  vim.keymap.set("n", "j", function() move_item(1) end, bopts)
-  vim.keymap.set("n", "<Down>", function() move_item(1) end, bopts)
-  vim.keymap.set("n", "<ScrollWheelDown>", function() move_item(1) end, bopts)
-  vim.keymap.set("n", "k", function() move_item(-1) end, bopts)
-  vim.keymap.set("n", "<Up>", function() move_item(-1) end, bopts)
-  vim.keymap.set("n", "<ScrollWheelUp>", function() move_item(-1) end, bopts)
+  vim.keymap.set("n", "j", function() move_item(1, true) end, bopts)
+  vim.keymap.set("n", "<Down>", function() move_item(1, true) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelDown>", function() move_item(1, false) end, bopts)
+  vim.keymap.set("n", "k", function() move_item(-1, true) end, bopts)
+  vim.keymap.set("n", "<Up>", function() move_item(-1, true) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelUp>", function() move_item(-1, false) end, bopts)
   vim.keymap.set("n", "gg", function()
     if state.nav_items and state.nav_items[1] then
       pcall(vim.api.nvim_win_set_cursor, 0, { state.nav_items[1].row, 2 })
@@ -721,7 +795,7 @@ function M.setup()
   end, { desc = "Toggle the Workflow List panel" })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>pl", "<cmd>AVimWorkflowDock<cr>", {
+  actions.map("n", "<leader>wl", "<cmd>AVimWorkflowDock<cr>", {
     group = "Workflow",
     module = "workflow",
     desc = "List",

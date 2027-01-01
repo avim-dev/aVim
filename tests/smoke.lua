@@ -67,11 +67,33 @@ local ok_test, test_err = pcall(function()
   local ui_lazy_opts = lazy_core.build_setup_opts(tmp_state, true, {}, true)
   assert_eq(ui_lazy_opts.install.missing, false, "interactive startup keeps install.missing=false (no auto Lazy popup)")
   assert_eq(ui_lazy_opts.checker.enabled, false, "startup update checker stays disabled")
-  local ui_override_opts = lazy_core.build_setup_opts(tmp_state, true, { install = { missing = true } }, true)
+  assert_eq(ui_lazy_opts.ui.backdrop, 100, "lazy.nvim disables full-screen backdrop so global winborder does not draw a full-screen frame")
+  assert_eq(ui_lazy_opts.ui.border, "rounded", "lazy.nvim uses a bounded floating border")
+  local ui_override_opts = lazy_core.build_setup_opts(tmp_state, true, { install = { missing = true }, ui = { backdrop = 60 } }, true)
   assert_eq(ui_override_opts.install.missing, true, "explicit user lazy.install.missing=true override honored")
+  assert_eq(ui_override_opts.ui.backdrop, 60, "explicit user lazy.ui.backdrop override honored")
   local headless_lazy_opts = lazy_core.build_setup_opts(tmp_state, true, {}, false)
   assert_eq(headless_lazy_opts.install.missing, true, "headless CI bootstrap retains install.missing=true")
   vim.g.avim_no_bootstrap = prev_nb
+
+  -- Lazy float binds <Esc> to close cleanly without trapping focus
+  local lazy_buf = vim.api.nvim_create_buf(false, true)
+  local lazy_win = vim.api.nvim_open_win(lazy_buf, true, {
+    relative = "editor",
+    row = 2,
+    col = 4,
+    width = 40,
+    height = 10,
+    style = "minimal",
+    border = "rounded",
+  })
+  vim.bo[lazy_buf].filetype = "lazy"
+  vim.wait(40, function() return false end, 10)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "x", false)
+  assert_eq(vim.api.nvim_win_is_valid(lazy_win), false, "pressing <Esc> inside Lazy float closes it cleanly")
+  if vim.api.nvim_buf_is_valid(lazy_buf) then
+    pcall(vim.api.nvim_buf_delete, lazy_buf, { force = true })
+  end
 
   -- 2b. Built-in picker commands & zero <leader>f prefix collision + gitsigns/picker specs
   assert_eq(vim.fn.exists(":AVimFiles"), 2, ":AVimFiles command registered")

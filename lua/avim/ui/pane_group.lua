@@ -35,6 +35,15 @@ local function stop_watcher(grp)
     end)
     grp.watcher = nil
   end
+  if grp and type(grp.watchers) == "table" then
+    for _, w in ipairs(grp.watchers) do
+      pcall(function()
+        w:stop()
+        w:close()
+      end)
+    end
+    grp.watchers = nil
+  end
   if grp and grp.debounce_timer then
     pcall(function()
       grp.debounce_timer:stop()
@@ -567,11 +576,16 @@ local function sync_docs_group(grp)
   refresh_winbar(grp.win)
 end
 
----Open a Live Docs Preview Pane Group (`spec.md` / `AGENTS.md` / `README.md`) inside `win`.
+local function is_abs_path(p)
+  return type(p) == "string" and (p:match("^/") ~= nil or p:match("^%a:[/\\]") ~= nil or p:match("^\\\\") ~= nil)
+end
+
+---Open a Live Docs Preview Pane Group (`spec.md` / `AGENTS.md` / `README.md`, or custom
+---relative/absolute paths and `{ path, label }` descriptors) inside `win`.
 ---Never writes blank junk files to disk; uses `uv.fs_event` to load & auto-refresh files the moment they appear.
 ---@param win integer
 ---@param root string
----@param rel_paths? string[]
+---@param rel_paths? (string|{ path: string, label?: string })[]
 ---@return table group
 function M.open_docs_group(win, root, rel_paths)
   ensure_global_click_handler()
@@ -588,22 +602,30 @@ function M.open_docs_group(win, root, rel_paths)
   local members = {}
   local first_ready = 1
   local found_ready = false
-  for i, rel in ipairs(rel_paths) do
-    local abs = platform.normalize(root .. "/" .. rel)
+  local dirs_to_watch = {}
+  for i, item in ipairs(rel_paths) do
+    local raw_path = type(item) == "table" and item.path or item
+    local abs = is_abs_path(raw_path) and platform.normalize(raw_path) or platform.normalize(root .. "/" .. raw_path)
+    local label = (type(item) == "table" and type(item.label) == "string" and item.label ~= "") and item.label
+      or (is_abs_path(raw_path) and vim.fs.basename(abs) or tostring(raw_path))
     local exists = vim.fn.filereadable(abs) == 1
     if exists and not found_ready then
       first_ready = i
       found_ready = true
     end
     members[#members + 1] = {
-      id = rel,
-      label = rel,
+      id = raw_path,
+      label = label,
       path = abs,
       kind = "file",
       status = exists and "ready" or "waiting",
       updated = false,
       buf = nil,
     }
+    local dir = platform.normalize(vim.fs.dirname(abs))
+    local base = vim.fs.basename(abs):lower()
+    dirs_to_watch[dir] = dirs_to_watch[dir] or {}
+    dirs_to_watch[dir][base] = true
   end
 
   local grp = {
@@ -616,6 +638,7 @@ function M.open_docs_group(win, root, rel_paths)
     active = first_ready,
     expanded = false,
     extra_wins = {},
+    watchers = {},
     augroup = vim.api.nvim_create_augroup("avim_pane_group_" .. gid, { clear = true }),
   }
   groups_by_id[gid] = grp
@@ -623,28 +646,28 @@ function M.open_docs_group(win, root, rel_paths)
 
   M.select(gid, first_ready)
 
-  -- Watch `root` so newly written spec.md / AGENTS.md / README.md load automatically without polling
+  -- Watch each member's parent directory so newly written files (project or state-isolated logs) load automatically
   local uv = vim.uv or vim.loop
-  if uv and type(uv.new_fs_event) == "function" and vim.fn.isdirectory(root) == 1 then
-    local wanted = {}
-    for _, rel in ipairs(rel_paths) do
-      wanted[rel:lower()] = true
-    end
-    local watcher = uv.new_fs_event()
+  if uv and type(uv.new_fs_event) == "function" then
     local timer = uv.new_timer()
-    grp.watcher = watcher
     grp.debounce_timer = timer
-    pcall(function()
-      watcher:start(root, {}, function(err, fname)
-        if err or not fname or not wanted[tostring(fname):lower()] then
-          return
-        end
-        timer:stop()
-        timer:start(120, 0, vim.schedule_wrap(function()
-          sync_docs_group(grp)
-        end))
-      end)
-    end)
+    for dir, wanted in pairs(dirs_to_watch) do
+      if vim.fn.isdirectory(dir) == 1 then
+        local watcher = uv.new_fs_event()
+        grp.watchers[#grp.watchers + 1] = watcher
+        pcall(function()
+          watcher:start(dir, {}, function(err, fname)
+            if err or not fname or not wanted[tostring(fname):lower()] then
+              return
+            end
+            timer:stop()
+            timer:start(120, 0, vim.schedule_wrap(function()
+              sync_docs_group(grp)
+            end))
+          end)
+        end)
+      end
+    end
   end
 
   vim.api.nvim_create_autocmd("FocusGained", {
@@ -710,6 +733,33 @@ function M.attach_agent_group(win, primary_buf, opts)
     end
     existing.active = found_idx
     bind_member_keys(existing, primary_buf)
+    if type(opts.companion_bufs) == "table" then
+      for _, cb in ipairs(opts.companion_bufs) do
+        if is_valid_buf(cb) and cb ~= primary_buf then
+          local seen_cb = false
+          for _, m in ipairs(existing.members) do
+            if m.buf == cb then
+              seen_cb = true
+              break
+            end
+          end
+          if not seen_cb then
+            local cst = agent.status(cb)
+            local cprof = (cst and cst.profile) or "agent"
+            local crole = vim.b[cb].avim_agent_role
+            local clbl = ((type(crole) == "string" and crole ~= "") and crole:gsub("^%l", string.upper) or "Sub") .. " · " .. cprof
+            existing.members[#existing.members + 1] = {
+              id = "buf:" .. tostring(cb),
+              label = clbl,
+              buf = cb,
+              kind = "agent",
+              status = "running",
+            }
+            bind_member_keys(existing, cb)
+          end
+        end
+      end
+    end
     refresh_winbar(win)
     return existing
   end
@@ -756,6 +806,10 @@ function M.attach_agent_group(win, primary_buf, opts)
     if type(explicit) == "string" and explicit ~= "" then
       return explicit:gsub("^%l", string.upper)
     end
+    local primary = grp.members[1] and grp.members[1].buf
+    if primary and is_valid_buf(primary) and vim.b[primary].avim_workflow == "latchkey" then
+      return "Watcher"
+    end
     local ok_r, roles_mod = pcall(require, "avim.agent.roles")
     if ok_r and type(roles_mod) == "table" and type(roles_mod.snapshot) == "function" then
       local snap = roles_mod.snapshot()
@@ -797,6 +851,14 @@ function M.attach_agent_group(win, primary_buf, opts)
     bind_member_keys(grp, bufnr)
     ensure_pulse_timer(grp)
     refresh_winbar(grp.win)
+  end
+
+  if type(opts.companion_bufs) == "table" then
+    for _, cb in ipairs(opts.companion_bufs) do
+      if type(cb) == "number" and cb ~= primary_buf then
+        add_helper_buf(cb)
+      end
+    end
   end
 
   ensure_pulse_timer(grp)

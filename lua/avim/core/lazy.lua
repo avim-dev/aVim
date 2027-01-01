@@ -35,6 +35,12 @@ function M.build_setup_opts(lazy_root, is_std_config, user_opts, interactive)
       missing = (not interactive) and (not vim.g.avim_no_bootstrap),
       colorscheme = { "loong", "habamax" },
     },
+    ui = {
+      border = "rounded",
+      backdrop = 100,
+      title = " Plugin Manager ",
+      title_pos = "center",
+    },
     checker = {
       enabled = false,
     },
@@ -92,9 +98,71 @@ local function notify_missing_plugins_later()
   })
 end
 
+local ui_wired = false
+
+local function wire_lazy_ui()
+  if ui_wired then
+    return
+  end
+  ui_wired = true
+  local group = vim.api.nvim_create_augroup("avim_lazy_ui", { clear = true })
+  vim.api.nvim_create_autocmd("FileType", {
+    group = group,
+    pattern = "lazy",
+    callback = function(ev)
+      local buf = ev.buf
+      if not vim.api.nvim_buf_is_valid(buf) then
+        return
+      end
+      local bopts = { buffer = buf, silent = true, nowait = true }
+      vim.keymap.set("n", "<Esc>", function()
+        local w = vim.api.nvim_get_current_win()
+        if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative ~= "" then
+          pcall(vim.api.nvim_win_close, w, true)
+        end
+      end, vim.tbl_extend("force", bopts, { desc = "Close Lazy plugin manager" }))
+      for _, k in ipairs({ "<C-h>", "<C-j>", "<C-k>", "<C-l>" }) do
+        vim.keymap.set("n", k, function() end, bopts)
+      end
+
+      vim.schedule(function()
+        if not vim.api.nvim_buf_is_valid(buf) then
+          return
+        end
+        local wins = vim.fn.win_findbuf(buf)
+        local win = type(wins) == "table" and wins[1] or nil
+        if not (win and vim.api.nvim_win_is_valid(win)) then
+          return
+        end
+        local cfg = vim.api.nvim_win_get_config(win)
+        if cfg.relative == "" then
+          return
+        end
+        local ok_b, board = pcall(require, "avim.ui.board")
+        local border = (ok_b and type(board.float_border) == "function") and board.float_border() or "rounded"
+        pcall(vim.api.nvim_win_set_config, win, {
+          border = border,
+          title = " Plugin Manager ",
+          title_pos = "center",
+          footer = " q / <Esc> close · ? help ",
+          footer_pos = "center",
+        })
+        pcall(
+          vim.api.nvim_set_option_value,
+          "winhighlight",
+          "Normal:LazyNormal,FloatBorder:AVimFloatBorder,FloatTitle:AVimFloatTitle,FloatFooter:AVimFloatFooter",
+          { scope = "local", win = win }
+        )
+      end)
+    end,
+    desc = "Add <Esc> close, consistent border, and footer hint to lazy.nvim float",
+  })
+end
+
 ---@param user_opts? table
 ---@param extras? table<string, boolean>
 function M.setup(user_opts, extras)
+  wire_lazy_ui()
   if M.loaded then
     return
   end

@@ -472,19 +472,19 @@ function M.open_workflow(opts)
   local wf_id = opts.workflow or snap.default_workflow or "sdd"
   if type(wf_id) ~= "string" or wf_id == "" then
     wf_id = "sdd"
-  elseif wf_id ~= "sdd" and wf_id ~= "audit" and wf_id ~= "wiki" then
+  else
     local ok_ap, ap = pcall(require, "agent-powers")
-    local valid_user = false
     if ok_ap and type(ap) == "table" and type(ap.workflows) == "function" then
+      local valid = false
       for _, wf in ipairs(ap.workflows()) do
         if wf.name == wf_id then
-          valid_user = true
+          valid = true
           break
         end
       end
-    end
-    if not valid_user then
-      wf_id = "sdd"
+      if not valid then
+        wf_id = "sdd"
+      end
     end
   end
 

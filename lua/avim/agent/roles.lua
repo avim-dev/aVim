@@ -105,6 +105,20 @@ local function baseline_ap_opts()
       end
     end
   end
+  local base_lk = { doer = nil, watcher = nil, policy = "auto" }
+  for _, src in ipairs({ live.latchkey, decl.latchkey }) do
+    if type(src) == "table" then
+      if type(src.doer) == "string" and src.doer ~= "" then
+        base_lk.doer = src.doer
+      end
+      if type(src.watcher) == "string" and src.watcher ~= "" then
+        base_lk.watcher = src.watcher
+      end
+      if src.policy == "auto" or src.policy == "allow_all" or src.policy == "conservative" then
+        base_lk.policy = src.policy
+      end
+    end
+  end
   return {
     default_workflow = type(pick("default_workflow", "sdd")) == "string" and pick("default_workflow", "sdd") or "sdd",
     mode = pick("mode", "preset") == "simple" and "simple" or "preset",
@@ -112,6 +126,7 @@ local function baseline_ap_opts()
     workflow_modes = base_wm,
     role_notes = base_notes,
     roles = type(decl.roles) == "table" and decl.roles or {},
+    latchkey = base_lk,
   }
 end
 
@@ -123,8 +138,10 @@ local function load_persisted()
     default_workflow = nil,
     mode = nil,
     profile = nil,
+    audit_storage = nil,
     workflow_modes = {},
     role_notes = {},
+    latchkey = { doer = nil, watcher = nil, policy = nil },
   }
   local path = roles_file_readonly()
   if vim.fn.filereadable(path) ~= 1 then
@@ -153,6 +170,9 @@ local function load_persisted()
     if type(ep.profile) == "string" and ep.profile ~= "" then
       cached_explicit_prefs.profile = ep.profile
     end
+    if ep.audit_storage == "state" or ep.audit_storage == "project" then
+      cached_explicit_prefs.audit_storage = ep.audit_storage
+    end
     if type(ep.workflow_modes) == "table" then
       for k, v in pairs(ep.workflow_modes) do
         if v == "simple" or v == "preset" then
@@ -165,6 +185,13 @@ local function load_persisted()
         if k ~= "main" and type(v) == "string" and vim.trim(v) ~= "" then
           cached_explicit_prefs.role_notes[k] = vim.trim(v)
         end
+      end
+    end
+    if type(ep.latchkey) == "table" then
+      cached_explicit_prefs.latchkey.doer = sanitize_explicit(ep.latchkey.doer)
+      cached_explicit_prefs.latchkey.watcher = sanitize_explicit(ep.latchkey.watcher)
+      if ep.latchkey.policy == "auto" or ep.latchkey.policy == "allow_all" or ep.latchkey.policy == "conservative" then
+        cached_explicit_prefs.latchkey.policy = ep.latchkey.policy
       end
     end
   end
@@ -278,6 +305,27 @@ function M.snapshot()
     end
   end
 
+  local ep_lk = type(ep.latchkey) == "table" and ep.latchkey or {}
+  local base_lk = type(base.latchkey) == "table" and base.latchkey or { policy = "auto" }
+  local function resolve_lk_role(k)
+    local v = ep_lk[k]
+    if v == false then
+      return nil
+    end
+    if v == nil and type(base_lk[k]) == "string" and base_lk[k] ~= "" then
+      v = base_lk[k]
+    end
+    if type(v) == "string" and v ~= "" and (#runnable == 0 or list_contains(runnable, v)) then
+      return v
+    end
+    return nil
+  end
+  local effective_lk = {
+    doer = resolve_lk_role("doer"),
+    watcher = resolve_lk_role("watcher"),
+    policy = ep_lk.policy or base_lk.policy or "auto",
+  }
+
   return {
     version = 1,
     main = main,
@@ -288,6 +336,7 @@ function M.snapshot()
     workflow_modes = effective_wm,
     role_notes = effective_notes,
     roles = roles_map,
+    latchkey = effective_lk,
     explicit_roles = vim.deepcopy(stored),
     explicit_prefs = vim.deepcopy(ep),
     agents = agents,
@@ -349,6 +398,7 @@ function M.sync_runtime(opts)
     end
   end
 
+  local lk = type(snap.latchkey) == "table" and snap.latchkey or {}
   local env = {
     AVIM_ROOT = platform.config_root(),
     AVIM_USER_WORKFLOWS_DIR = platform.user_dir() .. "/workflows",
@@ -360,6 +410,9 @@ function M.sync_runtime(opts)
     AVIM_ROLE_HELPER = snap.roles.helper or vim.NIL,
     AVIM_ROLE_AUDITOR = snap.roles.auditor or vim.NIL,
     AVIM_ROLE_WIKI = snap.roles.wiki or vim.NIL,
+    AVIM_LATCHKEY_DOER = lk.doer or vim.NIL,
+    AVIM_LATCHKEY_WATCHER = lk.watcher or vim.NIL,
+    AVIM_LATCHKEY_POLICY = lk.policy or "auto",
   }
 
   local ab = package.loaded["agent-buffer"]
@@ -405,6 +458,11 @@ function M.sync_runtime(opts)
       if type(ep.role_notes) == "table" and next(ep.role_notes) ~= nil then
         patch.role_notes = vim.deepcopy(ep.role_notes)
       end
+      patch.latchkey = {
+        doer = lk.doer or vim.NIL,
+        watcher = lk.watcher or vim.NIL,
+        policy = lk.policy or "auto",
+      }
       pcall(ap.configure, patch)
     end
   end
@@ -419,6 +477,24 @@ function M.sync_runtime(opts)
   end
 
   return snap
+end
+
+---Set and persist a Latchkey setting (`doer` | `watcher` | `policy`).
+---Pass `nil` or `""` for `doer` / `watcher` to fall back to `roles.main` / `roles.helper`.
+---@param key "doer"|"watcher"|"policy"
+---@param val string|nil
+---@return table snapshot
+function M.set_latchkey(key, val)
+  load_persisted()
+  cached_explicit_prefs.latchkey = cached_explicit_prefs.latchkey or { doer = nil, watcher = nil, policy = nil }
+  if key == "policy" then
+    if val == "auto" or val == "allow_all" or val == "conservative" then
+      cached_explicit_prefs.latchkey.policy = val
+    end
+  elseif key == "doer" or key == "watcher" then
+    cached_explicit_prefs.latchkey[key] = (type(val) == "string" and val ~= "") and val or false
+  end
+  return M.sync_runtime({ persist = true })
 end
 
 ---Set and persist `audit_storage` (`"state"` | `"project"`).
@@ -539,6 +615,16 @@ function M.apply_preset_change(kind, key, val)
     M.sync_runtime({ persist = true, sync_ap = false })
   elseif kind == "role_note" and key ~= "main" and type(val) == "string" and vim.trim(val) ~= "" then
     cached_explicit_prefs.role_notes[key] = vim.trim(val)
+    M.sync_runtime({ persist = true, sync_ap = false })
+  elseif kind == "latchkey_policy" then
+    cached_explicit_prefs.latchkey = cached_explicit_prefs.latchkey or { doer = nil, watcher = nil, policy = nil }
+    if val == "auto" or val == "allow_all" or val == "conservative" then
+      cached_explicit_prefs.latchkey.policy = val
+    end
+    M.sync_runtime({ persist = true, sync_ap = false })
+  elseif kind == "latchkey_role" and (key == "doer" or key == "watcher") then
+    cached_explicit_prefs.latchkey = cached_explicit_prefs.latchkey or { doer = nil, watcher = nil, policy = nil }
+    cached_explicit_prefs.latchkey[key] = (type(val) == "string" and val ~= "") and val or false
     M.sync_runtime({ persist = true, sync_ap = false })
   elseif kind == "role" then
     if key == "main" then

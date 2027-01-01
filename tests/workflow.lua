@@ -34,7 +34,7 @@ local ok_test, test_err = pcall(function()
   -- 1. agent-powers.nvim loaded alongside agent-buffer.nvim
   local ap_ok, ap = pcall(require, "agent-powers")
   assert_true(ap_ok and type(ap.launch) == "function", "agent-powers.nvim loaded")
-  assert_eq(#ap.workflows(), 3, "agent-powers exposes built-in sdd, audit, wiki workflows")
+  assert_eq(#ap.workflows(), 4, "agent-powers exposes built-in sdd, audit, latchkey, wiki workflows")
 
   -- Switch to isolated project
   local ws = require("avim.workspace")
@@ -285,7 +285,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(snap_wiki.roles.wiki, "codex", "wiki role persisted independently")
 
   local wf_entries = workflow_dock.entries()
-  assert_eq(#wf_entries, 5, "workflow_dock lists SDD Preset, SDD Fast, Audit Preset, Audit Fast, and Wiki")
+  assert_eq(#wf_entries, 8, "workflow_dock lists SDD Preset/Fast, Audit Preset/Fast, Wiki, and Latchkey Auto/Allow/Safe")
   assert_eq(wf_entries[1].id, "sdd_preset", "workflow_dock item 1 is SDD Preset")
   assert_eq(wf_entries[1].workflow, "sdd", "workflow_dock item 1 workflow is sdd")
   assert_eq(wf_entries[1].mode, "preset", "workflow_dock item 1 mode is preset")
@@ -299,6 +299,16 @@ local ok_test, test_err = pcall(function()
   assert_eq(wf_entries[5].id, "wiki", "workflow_dock item 5 is Wiki")
   assert_eq(wf_entries[5].mode, "simple", "workflow_dock Wiki shows simple mode")
   assert_eq(wf_entries[5].cli, "codex", "workflow_dock Wiki reflects dedicated wiki agent")
+  assert_eq(wf_entries[6].id, "latchkey_auto", "workflow_dock item 6 is Latchkey Auto")
+  assert_eq(wf_entries[6].policy, "auto", "workflow_dock Latchkey Auto uses auto policy")
+  assert_eq(wf_entries[6].mode_badge, "pair", "workflow_dock Latchkey Auto uses orthogonal 'pair' topology badge")
+  assert_eq(wf_entries[6].cli, "claude", "workflow_dock Latchkey watcher falls back to helper/main")
+  assert_eq(wf_entries[7].id, "latchkey_allow", "workflow_dock item 7 is Latchkey Allow")
+  assert_eq(wf_entries[7].policy, "allow_all", "workflow_dock Latchkey Allow uses allow_all policy")
+  assert_eq(wf_entries[7].mode_badge, "pair", "workflow_dock Latchkey Allow uses orthogonal 'pair' topology badge")
+  assert_eq(wf_entries[8].id, "latchkey_safe", "workflow_dock item 8 is Latchkey Safe")
+  assert_eq(wf_entries[8].policy, "conservative", "workflow_dock Latchkey Safe uses conservative policy")
+  assert_eq(wf_entries[8].mode_badge, "pair", "workflow_dock Latchkey Safe uses orthogonal 'pair' topology badge")
 
   vim.cmd("tabnew")
   local orig_cols, orig_lines = vim.o.columns, vim.o.lines
@@ -312,14 +322,29 @@ local ok_test, test_err = pcall(function()
   assert_true(wd_win ~= nil and vim.api.nvim_win_is_valid(wd_win), "workflow_dock opens cleanly on left")
   local ad_win = agent_dock.open({ side = "left", focus = false, show_discover = true })
   assert_true(ad_win ~= nil and vim.api.nvim_win_is_valid(ad_win), "agent_dock opens cleanly on left")
+
+  -- Top <-> bottom wrap navigation via k / j in both Workflow Dock and Agent Dock
+  for _, pair in ipairs({ { name = "workflow_dock", win = wd_win }, { name = "agent_dock", win = ad_win } }) do
+    vim.api.nvim_set_current_win(pair.win)
+    local top_row = vim.api.nvim_win_get_cursor(pair.win)[1]
+    vim.api.nvim_feedkeys("k", "x", false)
+    local bottom_row = vim.api.nvim_win_get_cursor(pair.win)[1]
+    assert_true(bottom_row > top_row, pair.name .. " k at top wraps to bottom item")
+    vim.api.nvim_feedkeys("j", "x", false)
+    local back_top = vim.api.nvim_win_get_cursor(pair.win)[1]
+    assert_eq(back_top, top_row, pair.name .. " j at bottom wraps back to top item")
+  end
   local wd_text = table.concat(vim.api.nvim_buf_get_lines(wd_buf, 0, -1, false), "\n")
   assert_true(
     wd_text:find("SDD Preset", 1, true) ~= nil
       and wd_text:find("SDD Fast", 1, true) ~= nil
       and wd_text:find("Audit Preset", 1, true) ~= nil
       and wd_text:find("Audit Fast", 1, true) ~= nil
-      and wd_text:find("Wiki", 1, true) ~= nil,
-    "workflow_dock renders SDD Preset/Fast, Audit Preset/Fast, and Wiki"
+      and wd_text:find("Wiki", 1, true) ~= nil
+      and wd_text:find("Latchkey Auto", 1, true) ~= nil
+      and wd_text:find("Latchkey Allow", 1, true) ~= nil
+      and wd_text:find("Latchkey Safe", 1, true) ~= nil,
+    "workflow_dock renders SDD Preset/Fast, Audit Preset/Fast, Wiki, and Latchkey Auto/Allow/Safe"
   )
 
   -- Declarative User Workflow appears dynamically in workflow_dock under User Workflows AND in quick_items
@@ -332,9 +357,9 @@ local ok_test, test_err = pcall(function()
   local orig_uwf_dir = ap.configure().user_workflows_dir
   ap.configure({ user_workflows_dir = tmp_uwf_dir })
   local entries_with_user = workflow_dock.entries()
-  assert_eq(#entries_with_user, 6, "workflow_dock dynamically appends User Workflow entry")
-  assert_eq(entries_with_user[6].workflow, "release-check", "user workflow id resolved")
-  assert_eq(entries_with_user[6].builtin, false, "user workflow marked builtin=false")
+  assert_eq(#entries_with_user, 9, "workflow_dock dynamically appends User Workflow entry")
+  assert_eq(entries_with_user[9].workflow, "release-check", "user workflow id resolved")
+  assert_eq(entries_with_user[9].builtin, false, "user workflow marked builtin=false")
   workflow_dock.refresh_all()
   local wd_text_u = table.concat(vim.api.nvim_buf_get_lines(wd_buf, 0, -1, false), "\n")
   assert_true(wd_text_u:find("CUSTOM", 1, true) ~= nil and wd_text_u:find("Release Check", 1, true) ~= nil, "workflow_dock renders CUSTOM section for User Workflows")
