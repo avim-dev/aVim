@@ -48,6 +48,54 @@ local function theme_state_file_readonly()
   return platform.state_dir_path() .. "/theme.json"
 end
 
+local function loong_prefs_file()
+  return platform.state_dir() .. "/loong.json"
+end
+
+local function loong_prefs_file_readonly()
+  return platform.state_dir_path() .. "/loong.json"
+end
+
+---Read persisted Loong appearance overrides from state dir (read-only, never mkdirs).
+---@return table<string, any>
+function M.saved_loong_prefs()
+  local file = loong_prefs_file_readonly()
+  if vim.fn.filereadable(file) == 0 then
+    return {}
+  end
+  local ok_r, lines = pcall(vim.fn.readfile, file)
+  if not ok_r or not lines or #lines == 0 then
+    return {}
+  end
+  local ok_j, decoded = pcall(vim.json.decode, table.concat(lines, "\n"))
+  return (ok_j and type(decoded) == "table") and decoded or {}
+end
+
+---Persist one Loong appearance preference (used by Settings Center so UI tweaks survive restart).
+---@param key string
+---@param value any
+---@return boolean
+function M.save_loong_pref(key, value)
+  if type(key) ~= "string" or key == "" then
+    return false
+  end
+  local prefs = M.saved_loong_prefs()
+  prefs[key] = value
+  local ok_enc, encoded = pcall(vim.json.encode, prefs)
+  if not ok_enc then
+    return false
+  end
+  return fs.write_file_atomic(loong_prefs_file(), { encoded })
+end
+
+---Clear persisted Loong appearance overrides (used by Reset Loong Defaults).
+function M.clear_loong_prefs()
+  local file = loong_prefs_file_readonly()
+  if vim.fn.filereadable(file) == 1 then
+    pcall(vim.fn.delete, file)
+  end
+end
+
 ---Read persisted user-selected theme name from state dir (strictly read-only, never mkdirs).
 ---@return string|nil
 function M.saved_theme()
@@ -155,7 +203,9 @@ function M.apply(name, opts)
 end
 
 ---Open interactive theme picker (:AVimTheme).
-function M.pick()
+---@param opts? { on_done?: fun(choice: string|nil) }
+function M.pick(opts)
+  opts = opts or {}
   local themes = M.available_themes()
   local cur = vim.g.colors_name or "default"
   vim.ui.select(themes, {
@@ -166,6 +216,11 @@ function M.pick()
   }, function(choice)
     if choice then
       M.apply(choice, { persist = true })
+    end
+    if type(opts.on_done) == "function" then
+      vim.schedule(function()
+        opts.on_done(choice)
+      end)
     end
   end)
 end
@@ -194,6 +249,32 @@ function M.setup(opts)
       end,
       desc = "Re-harmonize AVim* semantic highlights whenever colorscheme changes",
     })
+  end
+
+  -- Restore persisted Settings Center Loong appearance tweaks (lower precedence than explicit lua/user/config.lua)
+  local saved_lp = M.saved_loong_prefs()
+  if next(saved_lp) ~= nil then
+    local ok_l, loong = pcall(require, "loong")
+    if ok_l and type(loong) == "table" and type(loong.configure) == "function" then
+      local decl = type(vim.g.avim_plugin_opts) == "table"
+          and type(vim.g.avim_plugin_opts.loong) == "table"
+          and vim.g.avim_plugin_opts.loong
+        or {}
+      local patch = {}
+      for k, v in pairs(saved_lp) do
+        if decl[k] == nil then
+          patch[k] = v
+        end
+      end
+      if next(patch) ~= nil then
+        pcall(loong.configure, patch)
+        if type(vim.g.colors_name) == "string" and vim.g.colors_name:match("^loong") then
+          if type(loong.reload) == "function" then
+            pcall(loong.reload)
+          end
+        end
+      end
+    end
   end
 
   -- Precedence: explicit options.colorscheme > persisted :AVimTheme > pre-existing custom colorscheme > signature default (loong / habamax)
@@ -240,7 +321,14 @@ function M.setup(opts)
   })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>uC", "<cmd>AVimTheme<cr>", { group = "Settings", module = "theme", desc = "Theme", label = "Switch colorscheme theme (:AVimTheme)", cmd = "AVimTheme" })
+  actions.register({
+    group = "Settings",
+    module = "theme",
+    key = ":AVimTheme",
+    desc = "Theme",
+    label = "Switch colorscheme theme (:AVimTheme)",
+    cmd = "AVimTheme",
+  })
 end
 
 return M

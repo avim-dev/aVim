@@ -1,11 +1,10 @@
--- Native Markdown reading & navigation companion for `render-markdown.nvim`.
+-- Thin Markdown reading & navigation companion for `render-markdown.nvim`.
 -- Visual rendering is owned by `MeanderingProgrammer/render-markdown.nvim` (styled by `loong.nvim`);
--- this thin module attaches reading ergonomics (wrap/linebreak/conceal) and Vim-native
--- buffer-local navigation (`]]`/`[[`, `gO`, `gx`) automatically without cluttering `<leader>`.
+-- this module attaches reading ergonomics (wrap/linebreak/conceal) and Vim-native
+-- buffer-local heading navigation (`]]`/`[[`, `gO`).
 
 local icons = require("avim.ui.icons")
 local keymaps = require("avim.core.keymaps")
-local platform = require("avim.core.platform")
 
 local M = {}
 
@@ -86,30 +85,36 @@ function M.outline()
     return
   end
   local bname = vim.api.nvim_buf_get_name(buf)
-  local path = (bname ~= "" and vim.fn.filereadable(bname) == 1) and platform.normalize(bname) or nil
   local h_icons = icons.use_nerd() and HEADING_ICONS_NERD or HEADING_ICONS_UNI
   local items = {}
   for _, h in ipairs(list) do
     local indent = string.rep("  ", math.max(0, h.level - 1))
     items[#items + 1] = {
-      kind = "heading",
-      icon = h_icons[h.level] or "#",
-      icon_hl = "RenderMarkdownH" .. tostring(h.level),
-      label = indent .. h.text,
-      detail = ("L%d"):format(h.lnum),
-      text = ("%s%s  (L%d)"):format(indent, h.text, h.lnum),
-      search = h.text,
-      path = path,
+      text = ("%s%s %s  (L%d)"):format(indent, h_icons[h.level] or "#", h.text, h.lnum),
+      file = bname ~= "" and bname or nil,
+      pos = { h.lnum, 0 },
       lnum = h.lnum,
+      level = h.level,
+      heading = h.text,
+      indent = indent,
+      icon = h_icons[h.level] or "#",
     }
   end
-  local ok_ui, picker_ui = pcall(require, "avim.picker.ui")
-  if ok_ui and type(picker_ui.open) == "function" then
-    picker_ui.open({
+  local ok_s, snacks = pcall(require, "snacks")
+  if ok_s and type(snacks) == "table" and type(snacks.picker) == "table" then
+    snacks.picker({
       title = "Markdown Outline",
       items = items,
-      preview = path ~= nil,
-      on_choose = function(item)
+      format = function(item)
+        return {
+          { item.indent },
+          { item.icon .. " ", "RenderMarkdownH" .. tostring(item.level) },
+          { item.heading, "AVimLabel" },
+          { ("  L%d"):format(item.lnum), "AVimMuted" },
+        }
+      end,
+      confirm = function(picker, item)
+        picker:close()
         if item and item.lnum then
           pcall(vim.api.nvim_win_set_cursor, 0, { item.lnum, 0 })
           pcall(vim.cmd, "normal! zz")
@@ -127,82 +132,6 @@ function M.outline()
       pcall(vim.cmd, "normal! zz")
     end
   end)
-end
-
----Toggle a Markdown task checkbox on the current line (`- [ ]` <-> `- [x]`),
----or convert a plain bullet (`- item`) into a checkbox (`- [ ] item`).
-function M.toggle_checkbox()
-  local buf = vim.api.nvim_get_current_buf()
-  if not vim.bo[buf].modifiable then
-    return
-  end
-  local row = vim.api.nvim_win_get_cursor(0)[1]
-  local line = vim.api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or ""
-  local updated = nil
-  if line:match("^%s*[-*+]%s+%[%s%]") then
-    updated = (line:gsub("^(%s*[-*+]%s+)%[%s%]", "%1[x]", 1))
-  elseif line:match("^%s*[-*+]%s+%[[xX%-]%]") then
-    updated = (line:gsub("^(%s*[-*+]%s+)%[[xX%-]%]", "%1[ ]", 1))
-  elseif line:match("^%s*[-*+]%s+") then
-    updated = (line:gsub("^(%s*[-*+]%s+)", "%1[ ] ", 1))
-  end
-  if updated and updated ~= line then
-    vim.api.nvim_buf_set_lines(buf, row - 1, row, false, { updated })
-  end
-end
-
----Follow a Markdown link under cursor: opens relative local files inside aVim (with optional `#L12`),
----or opens external URLs via `vim.ui.open`.
-function M.follow_link()
-  local line = vim.api.nvim_get_current_line()
-  local col1 = vim.api.nvim_win_get_cursor(0)[2] + 1
-
-  local target = nil
-  local pos = 1
-  while pos <= #line do
-    local s, e, url = line:find("%[[^%]]*%]%(([^)%s]+)%)", pos)
-    if not s then
-      break
-    end
-    if col1 >= s and col1 <= e then
-      target = url
-      break
-    end
-    pos = e + 1
-  end
-  if not target then
-    target = vim.fn.expand("<cfile>")
-  end
-  if type(target) ~= "string" or target == "" then
-    return
-  end
-
-  if target:match("^https?://") or target:match("^mailto:") then
-    if type(vim.ui.open) == "function" then
-      pcall(vim.ui.open, target)
-    end
-    return
-  end
-
-  local raw_path = target:gsub("^file:///", ""):gsub("^file://", "")
-  local file_part, line_str = raw_path:match("^([^#]+)#L(%d+)")
-  if not file_part then
-    file_part = raw_path:match("^([^#]+)") or raw_path
-  end
-  local base_dir = vim.fn.expand("%:p:h")
-  local is_abs = (file_part:match("^/") ~= nil) or (file_part:match("^%a:[/\\]") ~= nil)
-  local candidate = is_abs and file_part or (base_dir .. "/" .. file_part)
-  candidate = platform.normalize(vim.fn.fnamemodify(candidate, ":p"))
-
-  if vim.fn.filereadable(candidate) == 1 then
-    require("avim.core.fs").open_file(candidate)
-    if line_str then
-      pcall(vim.api.nvim_win_set_cursor, 0, { tonumber(line_str) or 1, 0 })
-      pcall(vim.cmd, "normal! zz")
-    end
-  elseif type(vim.ui.open) == "function" then
-    pcall(vim.ui.open, target)
-  end
 end
 
 ---Return whether `render-markdown.nvim` rendering is currently enabled.
@@ -232,12 +161,10 @@ function M.toggle()
   return render_enabled
 end
 
-local function attach_markdown_buf(buf)
-  if not is_markdown_buf(buf) or vim.b[buf].avim_markdown_attached then
+local function apply_markdown_wo(buf)
+  if not is_markdown_buf(buf) then
     return
   end
-  vim.b[buf].avim_markdown_attached = true
-
   for _, w in ipairs(vim.fn.win_findbuf(buf)) do
     if vim.api.nvim_win_is_valid(w) then
       pcall(vim.api.nvim_set_option_value, "wrap", true, { scope = "local", win = w })
@@ -247,12 +174,22 @@ local function attach_markdown_buf(buf)
       pcall(vim.api.nvim_set_option_value, "concealcursor", "nc", { scope = "local", win = w })
     end
   end
+end
+
+local function attach_markdown_buf(buf)
+  if not is_markdown_buf(buf) then
+    return
+  end
+  apply_markdown_wo(buf)
+  if vim.b[buf].avim_markdown_attached then
+    return
+  end
+  vim.b[buf].avim_markdown_attached = true
 
   local bopts = { buffer = buf, silent = true }
   keymaps.map_default("n", "]]", function() M.jump_heading(1) end, vim.tbl_extend("force", bopts, { desc = "Next Markdown heading" }))
   keymaps.map_default("n", "[[", function() M.jump_heading(-1) end, vim.tbl_extend("force", bopts, { desc = "Prev Markdown heading" }))
   keymaps.map_default("n", "gO", M.outline, vim.tbl_extend("force", bopts, { desc = "Markdown Outline" }))
-  keymaps.map_default("n", "gx", M.follow_link, vim.tbl_extend("force", bopts, { desc = "Follow Markdown link" }))
 end
 
 function M.setup()
@@ -264,6 +201,12 @@ function M.setup()
     M.toggle()
   end, { desc = "Toggle Markdown reading render (render-markdown.nvim)" })
 
+  local actions = require("avim.core.actions")
+  actions.register_many({
+    { group = "Editor & System", module = "markdown", key = ":AVimMarkdownOutline", label = "Open Markdown Outline (:AVimMarkdownOutline)", cmd = "AVimMarkdownOutline" },
+    { group = "Settings", module = "markdown", key = ":AVimMarkdownToggle", label = "Toggle Markdown reading render (:AVimMarkdownToggle)", cmd = "AVimMarkdownToggle" },
+  })
+
   if not wired then
     wired = true
     local group = vim.api.nvim_create_augroup("avim_markdown", { clear = true })
@@ -274,6 +217,15 @@ function M.setup()
         attach_markdown_buf(ev.buf)
       end,
       desc = "Attach reading ergonomics and navigation keymaps to Markdown buffers",
+    })
+    vim.api.nvim_create_autocmd("BufWinEnter", {
+      group = group,
+      callback = function(ev)
+        if is_markdown_buf(ev.buf) then
+          attach_markdown_buf(ev.buf)
+        end
+      end,
+      desc = "Re-apply Markdown reading window options when opened in new splits",
     })
     for _, b in ipairs(vim.api.nvim_list_bufs()) do
       if is_markdown_buf(b) then

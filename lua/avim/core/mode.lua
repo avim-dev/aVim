@@ -217,6 +217,23 @@ end
 
 ---Apply and optionally persist interaction mode ("vim" | "mouse"; accepts "assisted" alias).
 ---@param mode "vim"|"mouse"|"assisted"
+local function apply_relativenumber(enabled)
+  vim.go.relativenumber = enabled
+  local board = package.loaded["avim.ui.board"]
+  local is_sb = type(board) == "table" and type(board.is_sidebar_ft) == "function" and board.is_sidebar_ft or nil
+  for _, w in ipairs(vim.api.nvim_list_wins()) do
+    if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
+      local b = vim.api.nvim_win_get_buf(w)
+      if vim.api.nvim_buf_is_valid(b) and vim.bo[b].buftype == "" then
+        local ft = vim.bo[b].filetype or ""
+        if ft ~= "avim-dashboard" and not (is_sb and is_sb(ft)) then
+          pcall(vim.api.nvim_set_option_value, "relativenumber", enabled, { scope = "local", win = w })
+        end
+      end
+    end
+  end
+end
+
 ---@param opts? { persist?: boolean, silent?: boolean }
 ---@return boolean
 function M.apply(mode, opts)
@@ -229,7 +246,7 @@ function M.apply(mode, opts)
   active_mode = canonical
   if canonical == "mouse" then
     if not explicit_relativenumber then
-      vim.opt.relativenumber = false
+      apply_relativenumber(false)
     end
     for _, spec in ipairs(MOUSE_MAPS) do
       bind_owned(spec)
@@ -241,7 +258,7 @@ function M.apply(mode, opts)
   else
     set_mouse_autocmds(false)
     if not explicit_relativenumber then
-      vim.opt.relativenumber = true
+      apply_relativenumber(true)
     end
     for _, spec in ipairs(MOUSE_MAPS) do
       del_owned(spec)

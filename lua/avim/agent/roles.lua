@@ -202,8 +202,6 @@ function M.snapshot()
   if not main or (#runnable > 0 and not list_contains(runnable, main)) then
     if default_prof and list_contains(runnable, default_prof) then
       main = default_prof
-    elseif list_contains(runnable, "agy") then
-      main = "agy"
     elseif list_contains(runnable, "claude") then
       main = "claude"
     elseif #runnable > 0 then
@@ -401,6 +399,9 @@ function M.sync_runtime(opts)
       if ep.profile ~= nil then
         patch.profile = ep.profile
       end
+      if ep.audit_storage ~= nil then
+        patch.audit_storage = ep.audit_storage
+      end
       if type(ep.role_notes) == "table" and next(ep.role_notes) ~= nil then
         patch.role_notes = vim.deepcopy(ep.role_notes)
       end
@@ -418,6 +419,49 @@ function M.sync_runtime(opts)
   end
 
   return snap
+end
+
+---Set and persist `audit_storage` (`"state"` | `"project"`).
+---@param storage "state"|"project"
+---@return table snapshot
+function M.set_audit_storage(storage)
+  load_persisted()
+  if storage == "state" or storage == "project" then
+    cached_explicit_prefs.audit_storage = storage
+  end
+  return M.sync_runtime({ persist = true })
+end
+
+---Set default workflow id (e.g. `"sdd"` | `"audit"` | `"wiki"` or a User Workflow name).
+---@param wf string
+---@return table snapshot
+function M.set_default_workflow(wf)
+  load_persisted()
+  if type(wf) == "string" and wf ~= "" then
+    cached_explicit_prefs.default_workflow = wf
+  end
+  return M.sync_runtime({ persist = true })
+end
+
+---Set or clear (`nil` / `""` -> Auto) a specific team role (`main` | `worker` | `helper` | `auditor` | `wiki`).
+---@param role_key string
+---@param cli_id string|nil
+---@return table snapshot
+function M.set_role(role_key, cli_id)
+  if role_key == "main" then
+    if type(cli_id) == "string" and cli_id ~= "" then
+      return M.set_main(cli_id)
+    end
+    local stored = load_persisted()
+    stored.main = nil
+    return M.sync_runtime({ persist = true })
+  end
+  if role_key == "worker" or role_key == "helper" or role_key == "auditor" or role_key == "wiki" then
+    local stored = load_persisted()
+    stored[role_key] = (type(cli_id) == "string" and cli_id ~= "") and cli_id or false
+    return M.sync_runtime({ persist = true })
+  end
+  return M.sync_runtime({ persist = false })
 end
 
 ---Set default workflow execution mode (`"simple"` | `"preset"`).

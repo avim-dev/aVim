@@ -12,11 +12,9 @@ local GROUP_ORDER = {
   Workflow = 2,
   Review = 3,
   Diagnostics = 4,
-  ["Test & UAT"] = 5,
-  Debug = 6,
-  Settings = 7,
-  Project = 8,
-  ["Editor & System"] = 9,
+  Settings = 5,
+  Project = 6,
+  ["Editor & System"] = 7,
 }
 
 local LEADER_GROUPS = {
@@ -33,17 +31,7 @@ local LEADER_GROUPS = {
   { "<leader>b", group = "Buffer" },
   { "<leader>w", group = "Window" },
   { "<leader><tab>", group = "Tabs" },
-  { "<leader>u", group = "UI" },
-  { "<leader>ul", group = "Loong" },
-  { "<leader>ulo", group = "模式" },
-  { "<leader>ulc", group = "組件" },
-  { "<leader>ula", group = "配色" },
-  { "<leader>ulw", group = "邊線" },
-  { "<leader>ulb", group = "邊框" },
-  { "<leader>ulm", group = "明暗" },
-  { "<leader>ulf", group = "動畫" },
   { "<leader>g", group = "Git" },
-  { "<leader>t", group = "Test" },
   { "<leader>d", group = "Diagnostics" },
   { "<leader>q", group = "Quit" },
 }

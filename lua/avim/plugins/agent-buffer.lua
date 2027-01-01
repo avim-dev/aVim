@@ -1,5 +1,3 @@
-local platform = require("avim.core.platform")
-
 local function wire_keymaps()
   local actions = require("avim.core.actions")
   local map = require("avim.core.keymaps").map_default
@@ -109,9 +107,8 @@ local function wire_keymaps()
   })
 end
 
-local local_dir = platform.sibling_dir("agent-buffer.nvim")
-
-local spec = {
+return {
+  "dusk1644/agent-buffer.nvim",
   name = "agent-buffer.nvim",
   lazy = false,
   opts = {
@@ -124,18 +121,7 @@ local spec = {
   config = function(_, opts)
     local merged = require("avim.core.lazy").merge_plugin_opts("agent-buffer", nil, opts)
     local ab = require("agent-buffer")
-    if merged.default_profile == nil and ab.resolve_cmd("agy") then
-      merged.default_profile = "agy"
-    end
     ab.setup(merged)
     wire_keymaps()
   end,
 }
-
-if local_dir then
-  spec.dir = local_dir
-else
-  spec[1] = "dusk1644/agent-buffer.nvim"
-end
-
-return spec

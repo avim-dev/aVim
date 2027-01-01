@@ -1,3 +1,4 @@
+local custom = require("avim.agent.custom")
 local layout = require("avim.agent.layout")
 local platform = require("avim.core.platform")
 local project = require("avim.core.project")
@@ -341,7 +342,9 @@ function M.send_or_open(text, opts)
   end
 
   local dock = package.loaded["avim.ui.agent_dock"]
-  local dock_win = (type(dock) == "table" and type(dock.find_win) == "function") and dock.find_win() or nil
+  local dock_win = (type(dock) == "table" and type(dock.morphable_right_win) == "function")
+      and dock.morphable_right_win()
+    or nil
   local has_text = type(text) == "string" and text ~= ""
   local open_opts = {
     smods = (dock_win and vim.api.nvim_win_is_valid(dock_win)) and {} or { vertical = true },
@@ -401,63 +404,25 @@ function M.send_visual(opts)
   opts = opts or {}
   local buf = vim.api.nvim_get_current_buf()
   local name = vim.api.nvim_buf_get_name(buf)
-  local mode = vim.fn.mode()
-  local region_type, p1, p2
-  local in_visual = false
+  local ok_ab, ab = pcall(require, "agent-buffer")
+  local sel = (ok_ab and type(ab) == "table" and type(ab.get_visual_selection) == "function")
+      and ab.get_visual_selection()
+    or nil
 
-  if mode == "v" or mode == "V" or mode == "\22" then
-    in_visual = true
-    region_type = mode
-    p1 = vim.fn.getpos("v")
-    p2 = vim.fn.getpos(".")
-  elseif mode == "s" or mode == "S" or mode == "\19" then
-    in_visual = true
-    region_type = mode == "s" and "v" or (mode == "S" and "V" or "\22")
-    p1 = vim.fn.getpos("v")
-    p2 = vim.fn.getpos(".")
-  else
-    local vm = vim.fn.visualmode()
-    if vm == "s" then
-      vm = "v"
-    elseif vm == "S" then
-      vm = "V"
-    elseif vm == "\19" then
-      vm = "\22"
-    end
-    region_type = vm
-    p1 = vim.fn.getpos("'<")
-    p2 = vim.fn.getpos("'>")
-  end
-
-  local max_line = vim.api.nvim_buf_line_count(buf)
-  if not region_type or region_type == "" or p1[2] <= 0 or p2[2] <= 0 or p1[2] > max_line or p2[2] > max_line then
+  if not sel then
     vim.notify("aVim: no visual selection in current buffer", vim.log.levels.WARN)
     return false
   end
-
-  local ok_reg, region = pcall(vim.fn.getregion, p1, p2, { type = region_type })
-  if in_visual then
-    local esc = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
-    vim.api.nvim_feedkeys(esc, "nx", false)
-  end
-  if not ok_reg or type(region) ~= "table" or #region == 0 then
-    vim.notify("aVim: no visual selection in current buffer", vim.log.levels.WARN)
-    return false
-  end
-
-  local text = table.concat(region, "\n")
-  if text == "" then
+  if sel.text == "" then
     vim.notify("aVim: visual selection is empty", vim.log.levels.WARN)
     return false
   end
 
-  local l1 = math.min(p1[2], p2[2])
-  local l2 = math.max(p1[2], p2[2])
-  local range = l1 == l2 and ("L" .. tostring(l1)) or ("L" .. tostring(l1) .. "-L" .. tostring(l2))
+  local range = sel.l1 == sel.l2 and ("L" .. tostring(sel.l1)) or ("L" .. tostring(sel.l1) .. "-L" .. tostring(sel.l2))
   local loc = (name ~= "" and vim.bo[buf].buftype == "")
       and ("@" .. project.relative_path(name) .. ":" .. range)
     or range
-  local payload = ("%s\n```\n%s\n```"):format(loc, text)
+  local payload = ("%s\n```\n%s\n```"):format(loc, sel.text)
   local ok_send = M.send_or_open(payload, { profile = opts.profile, submit = opts.submit == true, focus = true })
   return ok_send ~= false
 end
@@ -535,7 +500,57 @@ function M._reset_for_test()
   refresh_wf_summary()
 end
 
+---Register any known catalog CLIs currently present on PATH into `agent-buffer` (without overwriting existing profiles).
+function M.sync_detected_catalog()
+  custom.sync_runtime()
+  local ok_ab, ab = pcall(require, "agent-buffer")
+  if not (ok_ab and type(ab) == "table" and type(ab.ensure_profile) == "function") then
+    return
+  end
+  local catalog = require("avim.agent.catalog").ENTRIES
+  local existing = {}
+  if type(ab.profiles) == "function" then
+    for _, pname in ipairs(ab.profiles()) do
+      existing[pname] = true
+    end
+  end
+  for _, item in ipairs(catalog) do
+    if not existing[item.id] then
+      for _, candidate in ipairs(item.cmds or { item.id }) do
+        local hit = (type(ab.resolve_cmd) == "function" and ab.resolve_cmd(candidate))
+          or platform.resolve_executable(candidate)
+        if hit then
+          pcall(ab.ensure_profile, item.id, { cmd = { candidate } })
+          break
+        end
+      end
+    end
+  end
+end
+
+---Clear cached PATH indexes, re-sync custom & known CLIs, and refresh Agent/Workflow docks.
+---@return string[] runnable, string|nil default_profile
+function M.rescan()
+  platform.invalidate_path_cache()
+  local ok_ab, ab = pcall(require, "agent-buffer")
+  if ok_ab and type(ab) == "table" and type(ab.refresh_path) == "function" then
+    pcall(ab.refresh_path)
+  end
+  M.sync_detected_catalog()
+  local dock = package.loaded["avim.ui.agent_dock"]
+  if type(dock) == "table" and type(dock.refresh_all) == "function" then
+    vim.schedule(dock.refresh_all)
+  end
+  local wdock = package.loaded["avim.ui.workflow_dock"]
+  if type(wdock) == "table" and type(wdock.refresh_all) == "function" then
+    vim.schedule(wdock.refresh_all)
+  end
+  return M.runnable_profiles()
+end
+
 function M.setup()
+  custom.sync_runtime()
+  M.sync_detected_catalog()
   refresh_summary()
   refresh_wf_summary()
   local ok_roles, roles_mod = pcall(require, "avim.agent.roles")

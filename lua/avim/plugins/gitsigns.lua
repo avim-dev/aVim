@@ -35,9 +35,28 @@ return {
       merged.on_attach = function(bufnr)
         local ok_gs, gs = pcall(require, "gitsigns")
         if ok_gs then
-          require("avim.core.keymaps").map_default("n", "<leader>gb", function()
+          local map_default = require("avim.core.keymaps").map_default
+          map_default("n", "<leader>gb", function()
             gs.toggle_current_line_blame()
           end, { buffer = bufnr, desc = "Blame" })
+          map_default("n", "]h", function()
+            if vim.wo.diff then
+              vim.cmd.normal({ "]c", bang = true })
+            elseif type(gs.nav_hunk) == "function" then
+              gs.nav_hunk("next")
+            elseif type(gs.next_hunk) == "function" then
+              gs.next_hunk()
+            end
+          end, { buffer = bufnr, desc = "Next Git hunk" })
+          map_default("n", "[h", function()
+            if vim.wo.diff then
+              vim.cmd.normal({ "[c", bang = true })
+            elseif type(gs.nav_hunk) == "function" then
+              gs.nav_hunk("prev")
+            elseif type(gs.prev_hunk) == "function" then
+              gs.prev_hunk()
+            end
+          end, { buffer = bufnr, desc = "Prev Git hunk" })
         end
         if base_attach then
           base_attach(bufnr)

@@ -85,28 +85,7 @@ M.ITEMS = {
 local wired = false
 local dock_states = {} -- bufnr -> state table
 
-local function truncate_display(text, max_w)
-  local s = tostring(text or "")
-  if vim.fn.strdisplaywidth(s) <= max_w then
-    return s
-  end
-  if max_w <= 1 then
-    return "…"
-  end
-  local out = ""
-  local w = 0
-  local n = vim.fn.strchars(s)
-  for i = 0, n - 1 do
-    local ch = vim.fn.strcharpart(s, i, 1)
-    local cw = vim.fn.strdisplaywidth(ch)
-    if w + cw + 1 > max_w then
-      break
-    end
-    out = out .. ch
-    w = w + cw
-  end
-  return out .. "…"
-end
+local truncate_display = board.truncate_display
 
 local function resolve_auditor_cli(snap)
   if type(snap.roles.auditor) == "string" and snap.roles.auditor ~= "" then
@@ -238,7 +217,7 @@ local function find_tree_win()
     if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_config(win).relative == "" then
       local buf = vim.api.nvim_win_get_buf(win)
       local ft = vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype or ""
-      if ft == "snacks_picker_list" or ft == "NvimTree" then
+      if ft == "snacks_picker_list" then
         return win
       end
     end
@@ -363,13 +342,10 @@ local function render_dock(buf, win, state)
     {
       id = "_presets",
       kind = "action",
-      name = "Role Presets",
+      name = "Role Settings",
       hotkey = "p",
       run = function()
-        local ok_wf, wf_mod = pcall(require, "avim.workflow")
-        if ok_wf and type(wf_mod) == "table" and type(wf_mod.presets) == "function" then
-          wf_mod.presets()
-        end
+        require("avim.ui.settings").open({ tab = "agents" })
       end,
     },
     {
@@ -423,9 +399,9 @@ local function render_dock(buf, win, state)
     pcall(vim.api.nvim_win_set_cursor, win, { target_row, 2 })
   end
 
-  local cf = package.loaded["loong.card_frame"]
-  if type(cf) == "table" and type(cf.update) == "function" then
-    vim.schedule(cf.update)
+  local loong = package.loaded["loong"]
+  if type(loong) == "table" and type(loong.refresh_chrome) == "function" then
+    vim.schedule(loong.refresh_chrome)
   end
 end
 
@@ -594,8 +570,10 @@ function M.open(opts)
 
   vim.keymap.set("n", "j", function() move_item(1) end, bopts)
   vim.keymap.set("n", "<Down>", function() move_item(1) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelDown>", function() move_item(1) end, bopts)
   vim.keymap.set("n", "k", function() move_item(-1) end, bopts)
   vim.keymap.set("n", "<Up>", function() move_item(-1) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelUp>", function() move_item(-1) end, bopts)
   vim.keymap.set("n", "gg", function()
     if state.nav_items and state.nav_items[1] then
       pcall(vim.api.nvim_win_set_cursor, 0, { state.nav_items[1].row, 2 })
@@ -617,38 +595,54 @@ function M.open(opts)
     end
   end
 
-  vim.keymap.set("n", "<CR>", function() trigger_current() end, bopts)
+  local function wopt(desc)
+    return vim.tbl_extend("force", bopts, { desc = desc })
+  end
+  vim.keymap.set("n", "<CR>", function() trigger_current() end, wopt("Launch workflow"))
   vim.keymap.set("n", "<2-LeftMouse>", function() trigger_current() end, bopts)
-  vim.keymap.set("n", "o", function() trigger_current() end, bopts)
-  vim.keymap.set("n", "l", function() trigger_current() end, bopts)
-  vim.keymap.set("n", "s", function() trigger_current({ mode = "simple" }) end, bopts)
-  vim.keymap.set("n", "f", function() trigger_current({ mode = "simple" }) end, bopts)
+  vim.keymap.set("n", "o", function() trigger_current() end, wopt("Launch workflow"))
+  vim.keymap.set("n", "l", function() trigger_current() end, wopt("Launch workflow"))
+  vim.keymap.set("n", "s", function() trigger_current({ mode = "simple" }) end, wopt("Launch solo / fast"))
+  vim.keymap.set("n", "f", function() trigger_current({ mode = "simple" }) end, wopt("Launch solo / fast"))
   vim.keymap.set("n", "c", function()
     local ok_wf, wf_mod = pcall(require, "avim.workflow")
     if ok_wf and type(wf_mod) == "table" and type(wf_mod.create_custom) == "function" then
       wf_mod.create_custom()
     end
-  end, bopts)
+  end, wopt("New User Workflow (/workflow)"))
   vim.keymap.set("n", "p", function()
-    local entry = current_entry()
-    local ok_wf, wf_mod = pcall(require, "avim.workflow")
-    if ok_wf and type(wf_mod) == "table" and type(wf_mod.presets) == "function" then
-      wf_mod.presets({ workflow = entry and (entry.workflow or entry.id) or nil })
-    end
-  end, bopts)
+    require("avim.ui.settings").open({ tab = "agents" })
+  end, wopt("Open Role Settings"))
   vim.keymap.set("n", "i", function()
     local entry = current_entry()
     if entry and (entry.workflow or entry.id) == "wiki" then
       launch_entry(entry, { init = true, keep_workflow_dock = state.side == "left" })
     else
-      local ok_wf, wf_mod = pcall(require, "avim.workflow")
-      if ok_wf and type(wf_mod) == "table" and type(wf_mod.presets) == "function" then
-        wf_mod.presets({ workflow = entry and (entry.workflow or entry.id) or nil })
-      end
+      require("avim.ui.settings").open({ tab = "agents" })
     end
-  end, bopts)
-  vim.keymap.set("n", "r", rerender, bopts)
-  vim.keymap.set("n", "q", function() M.close() end, bopts)
+  end, wopt("Init Wiki / Role Settings"))
+  vim.keymap.set("n", "r", rerender, wopt("Refresh list"))
+  vim.keymap.set("n", "?", function()
+    board.show_keymap_help({
+      title = " Workflows · Keymaps ",
+      ns = "avim_workflow_dock_help",
+      sections = {
+        {
+          title = "Workflows",
+          items = {
+            { key = "<CR> / o / l", desc = "Launch highlighted workflow" },
+            { key = "1 - 9", desc = "Instant launch workflow #1 - #9" },
+            { key = "s / f", desc = "Launch in solo (Fast) mode" },
+            { key = "i", desc = "Initialize Wiki vault (on Wiki) or open Role Settings" },
+            { key = "p", desc = "Open Role & Workflow Settings" },
+            { key = "c", desc = "Create custom User Workflow (/workflow)" },
+            { key = "r / q", desc = "Refresh list / close panel" },
+          },
+        },
+      },
+    })
+  end, wopt("Show keymaps"))
+  vim.keymap.set("n", "q", function() M.close() end, wopt("Close panel"))
 
   for i = 1, 9 do
     vim.keymap.set("n", tostring(i), function()
@@ -691,9 +685,11 @@ function M.open(opts)
   return win, buf
 end
 
----Toggle the Workflow List panel.
+---Toggle the Workflow List panel (pins left inside Workflow layout, right standalone).
+---@param opts? { side?: "left"|"right", width?: integer, focus?: boolean }
 ---@return boolean opened
-function M.toggle()
+function M.toggle(opts)
+  opts = opts or {}
   local dash = package.loaded["avim.ui.dashboard"]
   if type(dash) == "table" and type(dash.mark_sidebar_manual) == "function" then
     dash.mark_sidebar_manual("workflow_dock")
@@ -702,7 +698,15 @@ function M.toggle()
     M.close()
     return false
   end
-  M.open({ focus = true })
+  local tab_mode = vim.t[vim.api.nvim_get_current_tabpage()].avim_mode
+  local side = opts.side or (tab_mode == "workflow" and "left" or "right")
+  local width = opts.width
+    or (side == "left" and math.min(32, math.max(26, math.floor(vim.o.columns * 0.22))) or nil)
+  M.open({
+    focus = opts.focus ~= false,
+    side = side,
+    width = width,
+  })
   return true
 end
 

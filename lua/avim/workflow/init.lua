@@ -5,6 +5,7 @@
 --   - Audit : Full-width isolated (`fresh = true`) Agent Pane Group (Fast single-agent or Preset multi-role)
 --   - Wiki  : Left File Tree + Right single Agent Buffer (Git history replaces log.md)
 
+local board = require("avim.ui.board")
 local pane_group = require("avim.ui.pane_group")
 local platform = require("avim.core.platform")
 local project = require("avim.core.project")
@@ -21,28 +22,13 @@ local function get_ap()
   return ap
 end
 
-local function is_explorer_ft(ft)
-  return ft == "snacks_picker_list" or ft == "snacks_picker_input" or ft == "snacks_layout_box" or ft == "NvimTree" or ft == "neo-tree"
-end
-
-local function is_sidebar_ft(ft)
-  return is_explorer_ft(ft) or ft == "avim-agent-dock" or ft == "avim-workflow-dock" or ft == "avim-spacer"
-end
-
-local function apply_terminal_wo(win)
-  if win and vim.api.nvim_win_is_valid(win) then
-    pcall(vim.api.nvim_set_option_value, "number", false, { scope = "local", win = win })
-    pcall(vim.api.nvim_set_option_value, "relativenumber", false, { scope = "local", win = win })
-    pcall(vim.api.nvim_set_option_value, "signcolumn", "no", { scope = "local", win = win })
-    pcall(vim.api.nvim_set_option_value, "cursorline", false, { scope = "local", win = win })
-    pcall(vim.api.nvim_set_option_value, "wrap", false, { scope = "local", win = win })
-  end
-end
+local is_explorer_ft = board.is_explorer_ft
+local is_sidebar_ft = board.is_sidebar_ft
 
 local function refresh_chrome()
-  local cf = package.loaded["loong.card_frame"]
-  if type(cf) == "table" and type(cf.update) == "function" then
-    vim.schedule(cf.update)
+  local loong = package.loaded["loong"]
+  if type(loong) == "table" and type(loong.refresh_chrome) == "function" then
+    vim.schedule(loong.refresh_chrome)
   end
   local ag = package.loaded["avim.agent"]
   if type(ag) == "table" and type(ag.refresh_workflow_summary) == "function" then
@@ -111,6 +97,12 @@ local function prepare_workspace_win(opts)
   -- When switching workflows inside Workflow Mode (left Workflow List pinned), keep the left list
   -- and collapse extra right-side content panes so the newly chosen workflow gets its clean default layout.
   if opts.keep_workflow_dock then
+    if not opts.keep_tree then
+      local ok_exp, explorer = pcall(require, "avim.explorer")
+      if ok_exp and type(explorer.close_in_tab) == "function" then
+        pcall(explorer.close_in_tab, 0)
+      end
+    end
     for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
       if w ~= cur_win and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
         local b = vim.api.nvim_win_get_buf(w)
@@ -149,7 +141,7 @@ local function prepare_workspace_win(opts)
   return nil, false
 end
 
-local function find_displayed_workflow_win(workflow, root, mode, role)
+local function find_displayed_workflow_win(workflow, root, mode, role, current_tab_only)
   local ok_ab, ab = pcall(require, "agent-buffer")
   if not (ok_ab and type(ab) == "table" and type(ab.list) == "function") then
     return nil, nil
@@ -169,7 +161,8 @@ local function find_displayed_workflow_win(workflow, root, mode, role)
       end
     end
   end
-  for _, w in ipairs(vim.api.nvim_list_wins()) do
+  local wins = current_tab_only and vim.api.nvim_tabpage_list_wins(0) or vim.api.nvim_list_wins()
+  for _, w in ipairs(wins) do
     if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
       local b = vim.api.nvim_win_get_buf(w)
       if live_set[b] then
@@ -197,7 +190,7 @@ local function open_skill_workspace(workflow, cfg)
   -- Reuse an already-displayed workflow workspace window instead of opening an empty tab
   local existing_win = nil
   if cfg.fresh ~= true then
-    existing_win = find_displayed_workflow_win(workflow, root, mode, cfg.role)
+    existing_win = find_displayed_workflow_win(workflow, root, mode, cfg.role, cfg.keep_workflow_dock == true)
   end
 
   local host_win = existing_win or prepare_workspace_win({
@@ -213,6 +206,7 @@ local function open_skill_workspace(workflow, cfg)
     args = cfg.args,
     fresh = cfg.fresh == true,
     submit = false,
+    defer_insert = cfg.defer_insert == true,
     win = host_win,
   })
   if err or not (bufnr and vim.api.nvim_buf_is_valid(bufnr)) then
@@ -220,7 +214,6 @@ local function open_skill_workspace(workflow, cfg)
   end
 
   local agent_win = vim.api.nvim_get_current_win()
-  apply_terminal_wo(agent_win)
 
   local agent_grp = nil
   if cfg.attach_group then
@@ -244,29 +237,24 @@ local function open_skill_workspace(workflow, cfg)
   end
 
   refresh_chrome()
-  vim.notify(cfg.notice(plan, mode), vim.log.levels.INFO)
+  local notice_msg = type(cfg.notice) == "function" and cfg.notice(plan, mode) or nil
+  if type(notice_msg) == "string" and notice_msg ~= "" then
+    if #vim.api.nvim_list_uis() > 0 then
+      vim.schedule(function()
+        vim.notify(notice_msg, vim.log.levels.INFO)
+      end)
+    else
+      vim.notify(notice_msg, vim.log.levels.INFO)
+    end
+  end
   return bufnr, agent_grp, extra
 end
 
----Open the 3-Pane Role Presets Composer (`<leader>pp`, for SDD, Audit & Wiki).
+---Open the unified Settings Center directly on the Agents & Roles tab (replaces standalone `<leader>pp`).
 ---@param opts? { workflow?: string }
 function M.presets(opts)
   opts = opts or {}
-  local ap = get_ap()
-  if not ap then
-    return
-  end
-  local root = project.root()
-  if type(ap.presets_panel) == "function" then
-    ap.presets_panel({
-      root = root,
-      workflow = opts.workflow,
-      on_change = roles.apply_preset_change,
-      on_prepare = function(wf_id, mode_id)
-        M.open_workflow(wf_id, { root = root, mode = mode_id })
-      end,
-    })
-  end
+  require("avim.ui.settings").open({ tab = "agents" })
 end
 
 ---Open the SDD Workspace:
@@ -329,83 +317,57 @@ function M.audit(opts)
 end
 
 ---Deterministically scaffold a Git-backed Wiki vault (`raw/`, `wiki/`, `INDEX.md`, async `git init`)
----and open the Wiki Workspace (Left File Tree + Right Agent).
+---via `agent-powers.wiki_init()` and open the Wiki Workspace (Left File Tree + Right Agent).
 ---@param opts? { root?: string, open?: boolean, on_git_done?: fun(ok: boolean) }
 ---@return boolean ok, integer|nil agent_buf
 function M.wiki_init(opts)
   opts = opts or {}
+  local ap = get_ap()
+  if not ap or type(ap.wiki_init) ~= "function" then
+    return false, nil
+  end
   local root = platform.normalize(opts.root or project.root())
-  vim.fn.mkdir(root .. "/raw", "p")
-  vim.fn.mkdir(root .. "/wiki", "p")
-
-  local index_path = root .. "/INDEX.md"
-  if vim.fn.filereadable(index_path) ~= 1 then
-    vim.fn.writefile({
-      "# Wiki Index",
-      "",
-      "> Master catalog of compiled pages in `wiki/`. Original sources live read-only in `raw/`.",
-      "",
-      "## Pages",
-      "",
-    }, index_path)
+  local ok = ap.wiki_init({
+    root = root,
+    on_git_done = opts.on_git_done,
+  })
+  if not ok then
+    return false, nil
   end
-
-  local has_git = vim.fn.isdirectory(root .. "/.git") == 1 or vim.fn.filereadable(root .. "/.git") == 1
-  if not has_git then
-    local git_exe = platform.resolve_executable("git")
-    if git_exe then
-      local ok_sys = pcall(vim.system, { git_exe, "-C", root, "init" }, { text = true, timeout = 5000 }, function(res)
-        local git_ok = res ~= nil and res.code == 0
-        vim.schedule(function()
-          if git_ok then
-            vim.notify("aVim Wiki: initialized git repo in " .. root, vim.log.levels.INFO)
-          else
-            vim.notify("aVim Wiki: git init failed in " .. root, vim.log.levels.WARN)
-          end
-          if type(opts.on_git_done) == "function" then
-            opts.on_git_done(git_ok)
-          end
-        end)
-      end)
-      if not ok_sys and type(opts.on_git_done) == "function" then
-        opts.on_git_done(false)
-      end
-    elseif type(opts.on_git_done) == "function" then
-      opts.on_git_done(false)
-    end
-  elseif type(opts.on_git_done) == "function" then
-    opts.on_git_done(true)
-  end
-
-  vim.notify("aVim Wiki: initialized raw/, wiki/, INDEX.md", vim.log.levels.INFO)
   if opts.open == false then
     return true, nil
   end
-  local bufnr = M.wiki_bot({ root = root })
+  local bufnr = M.wiki_bot({
+    root = root,
+    keep_workflow_dock = opts.keep_workflow_dock == true,
+    dedicated_tab = opts.dedicated_tab,
+  })
   return true, bufnr
 end
 
----Open the Wiki Workspace: Left File Tree + Right single Agent Buffer prefilled with `/wiki `.
----@param opts? { root?: string, args?: string }
+---Open the Wiki Workspace: Left File Tree (standalone) + Right single Agent Buffer prefilled with `/wiki `.
+---Inside Workflow Mode (`keep_workflow_dock = true`), the left sidebar is already Workflows, so File Tree is not duplicated.
+---@param opts? { root?: string, args?: string, keep_workflow_dock?: boolean, dedicated_tab?: boolean, defer_insert?: boolean }
 ---@return integer|nil agent_buf
 function M.wiki_bot(opts)
   opts = opts or {}
+  local keep_dock = opts.keep_workflow_dock == true
   local bufnr = open_skill_workspace("wiki", {
     root = opts.root,
     args = opts.args,
     dedicated_tab = opts.dedicated_tab ~= false,
-    keep_tree = true,
-    keep_workflow_dock = opts.keep_workflow_dock == true,
+    keep_tree = not keep_dock,
+    keep_workflow_dock = keep_dock,
     defer_insert = opts.defer_insert == true,
     attach_group = false,
-    after_open = function(_, root)
+    after_open = not keep_dock and function(_, root)
       if require("avim.core.actions").mod_enabled("explorer") then
         local ok_exp, explorer = pcall(require, "avim.explorer")
         if ok_exp and type(explorer.open_sidebar) == "function" then
           pcall(explorer.open_sidebar, { root = root, focus = false })
         end
       end
-    end,
+    end or nil,
     notice = function(plan)
       return ("aVim Wiki (%s) — ask a question or say 'sync'"):format(plan and plan.cli or "agent")
     end,
@@ -436,6 +398,7 @@ end
 ---@param opts? table
 function M.open_user_workflow(def, opts)
   opts = opts or {}
+  local keep_dock = opts.keep_workflow_dock == true
   local layout_kind = def.layout or "agent"
   local role_title = (def.role or "main"):gsub("^%l", string.upper)
   local after_open = nil
@@ -444,7 +407,7 @@ function M.open_user_workflow(def, opts)
       vim.cmd("botright vertical split")
       return pane_group.open_docs_group(vim.api.nvim_get_current_win(), root, def.docs)
     end
-  elseif layout_kind == "tree" then
+  elseif layout_kind == "tree" and not keep_dock then
     after_open = function(_, root)
       if require("avim.core.actions").mod_enabled("explorer") then
         local ok_exp, explorer = pcall(require, "avim.explorer")
@@ -462,8 +425,8 @@ function M.open_user_workflow(def, opts)
     args = opts.args,
     fresh = def.fresh == true,
     dedicated_tab = opts.dedicated_tab ~= false,
-    keep_tree = layout_kind == "tree",
-    keep_workflow_dock = opts.keep_workflow_dock == true,
+    keep_tree = layout_kind == "tree" and not keep_dock,
+    keep_workflow_dock = keep_dock,
     defer_insert = opts.defer_insert == true,
     attach_group = layout_kind ~= "tree",
     group_label = function(plan)
@@ -526,7 +489,6 @@ function M.setup()
   end
 
   -- Clean flat 2-key Workflow surface (lowercase = primary/preset, uppercase = fast/init)
-  wmap("<leader>pp", function() M.presets() end, "Presets", "Workflow Role Presets (SDD, Audit & Wiki)")
   wmap("<leader>ps", function() M.sdd({ mode = "preset" }) end, "SDD", "SDD (Preset multi-Agent + Live Docs)")
   wmap("<leader>pS", function() M.sdd({ mode = "simple" }) end, "SDD fast", "SDD (Fast solo Agent + Live Docs)")
   wmap("<leader>pa", function() M.audit({ mode = "preset" }) end, "Audit", "Audit (Preset multi-Agent)")

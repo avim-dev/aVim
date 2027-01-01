@@ -1,205 +1,36 @@
--- Unified picker adapter for LazyVim-aligned Quick Open (`<leader><space>`), File (`<leader>f*`),
--- and Search (`<leader>s*`) workflows. Powered by aVim's centered 3-pane floating picker UI
--- (`avim.picker.ui`) with colored Nerd Font / Unicode icons and live syntax-highlighted preview.
+-- Thin picker adapter for LazyVim-aligned Quick Open (`<leader><space>`), File (`<leader>f*`),
+-- and Search (`<leader>s*`) workflows. Backed by `folke/snacks.nvim` (`snacks.picker`),
+-- with lightweight native Neovim fallbacks when offline or headless.
 
 local fs = require("avim.core.fs")
 local icons = require("avim.ui.icons")
-local picker_ui = require("avim.picker.ui")
 local platform = require("avim.core.platform")
 local project = require("avim.core.project")
 
 local M = {}
 
-local function get_mini_pick()
-  local ok, pick = pcall(require, "mini.pick")
-  if ok and type(pick.builtin) == "table" then
-    return pick
+local function get_snacks_picker()
+  local ok, snacks = pcall(require, "snacks")
+  if ok and type(snacks) == "table" and type(snacks.picker) == "table" then
+    return snacks.picker
   end
   return nil
 end
 
-local function open_file_with_action(path, action, lnum, col)
-  if type(path) ~= "string" or path == "" then
-    return
-  end
-  if action == "vsplit" then
-    vim.cmd("vsplit")
-  elseif action == "split" then
-    vim.cmd("split")
-  elseif action == "tab" then
-    vim.cmd("tabnew")
-  end
-  fs.open_file(path)
-  if type(lnum) == "number" and lnum >= 1 then
-    pcall(vim.api.nvim_win_set_cursor, 0, { lnum, math.max(0, (col or 1) - 1) })
-    pcall(vim.cmd, "normal! zz")
-  end
-end
-
-local function make_file_item(root, rel)
-  local norm_rel = tostring(rel or ""):gsub("\\", "/")
-  local fname = vim.fn.fnamemodify(norm_rel, ":t")
-  local dir = vim.fn.fnamemodify(norm_rel, ":h")
-  if dir == "." then
-    dir = ""
-  end
-  local ic, ic_hl = icons.file_icon(norm_rel)
-  return {
-    kind = "file",
-    icon = ic,
-    icon_hl = ic_hl or "AVimLabel",
-    label = fname,
-    detail = dir,
-    rel = norm_rel,
-    text = norm_rel,
-    search = norm_rel,
-    search_layout = "rel",
-    path = root .. "/" .. norm_rel,
-  }
-end
-
----Shared helper: fuzzy-pick from a list of `{ text = string, ... }` items via the floating picker UI.
----@param name string
----@param items table[]
----@param on_choose fun(item: table, action?: string)
----@param opts? { preview?: boolean }
-local function pick_list(name, items, on_choose, opts)
+local function select_fallback(prompt, items, format_fn, on_choose)
   if #items == 0 then
-    vim.notify("aVim picker: no " .. name:lower() .. " found", vim.log.levels.INFO)
+    vim.notify("aVim picker: no " .. prompt:lower() .. " found", vim.log.levels.INFO)
     return nil
   end
-  opts = opts or {}
-  return picker_ui.open({
-    title = name,
-    items = items,
-    preview = opts.preview,
-    on_choose = on_choose,
-  })
-end
-
-local SKIP_DIRS = {
-  [".git"] = true,
-  node_modules = true,
-  [".venv"] = true,
-  venv = true,
-  target = true,
-  dist = true,
-  build = true,
-}
-
-local function scan_files_lua(root, limit)
-  local uv = vim.uv or vim.loop
-  local out = {}
-  local max_n = limit or 2000
-  local function walk(dir, rel_prefix)
-    if #out >= max_n then
-      return
+  vim.ui.select(items, {
+    prompt = prompt .. ":",
+    format_item = format_fn,
+  }, function(choice)
+    if choice and type(on_choose) == "function" then
+      on_choose(choice)
     end
-    local h = uv.fs_scandir(dir)
-    if not h then
-      return
-    end
-    while #out < max_n do
-      local name, typ = uv.fs_scandir_next(h)
-      if not name then
-        break
-      end
-      if not SKIP_DIRS[name] then
-        local full = dir .. "/" .. name
-        local rel = rel_prefix ~= "" and (rel_prefix .. "/" .. name) or name
-        if typ == "directory" or (typ == nil and vim.fn.isdirectory(full) == 1) then
-          walk(full, rel)
-        else
-          out[#out + 1] = rel
-        end
-      end
-    end
-  end
-  walk(platform.normalize(root), "")
-  table.sort(out)
-  return out
-end
-
-local function list_project_files_async(root, on_done, opts)
-  opts = opts or {}
-  local show_ignored = opts.show_ignored == true
-  local norm_root = platform.normalize(root)
-  local cmd = nil
-  local rg = platform.resolve_executable("rg")
-  if rg then
-    cmd = {
-      rg,
-      "--files",
-      "--hidden",
-      "--glob",
-      "!.git",
-      "--glob",
-      "!.git/*",
-      "--color=never",
-      "--no-messages",
-    }
-    if show_ignored then
-      cmd[#cmd + 1] = "--no-ignore"
-      for _, skip in ipairs({ "node_modules", ".venv", "venv", "target", "dist", "build", "__pycache__" }) do
-        cmd[#cmd + 1] = "--glob"
-        cmd[#cmd + 1] = "!" .. skip
-        cmd[#cmd + 1] = "--glob"
-        cmd[#cmd + 1] = "!" .. skip .. "/*"
-      end
-    end
-  else
-    local fd = platform.resolve_executable("fd")
-    if fd then
-      cmd = { fd, "--type", "f", "--hidden", "--exclude", ".git", "--color=never" }
-      if show_ignored then
-        cmd[#cmd + 1] = "--no-ignore"
-        for _, skip in ipairs({ "node_modules", ".venv", "venv", "target", "dist", "build", "__pycache__" }) do
-          cmd[#cmd + 1] = "--exclude"
-          cmd[#cmd + 1] = skip
-        end
-      end
-    else
-      local git = platform.resolve_executable("git")
-      local is_git = vim.fn.isdirectory(norm_root .. "/.git") == 1 or vim.fn.filereadable(norm_root .. "/.git") == 1
-      if git and is_git and not show_ignored then
-        cmd = { git, "-C", norm_root, "-c", "core.quotepath=false", "ls-files", "--cached", "--others", "--exclude-standard" }
-      end
-    end
-  end
-
-  if not cmd then
-    vim.schedule(function()
-      on_done(scan_files_lua(norm_root, 10000))
-    end)
-    return nil
-  end
-
-  local ok_sys, proc = pcall(vim.system, cmd, { cwd = norm_root, text = true, timeout = 12000 }, function(res)
-    local files = {}
-    -- Accept non-empty stdout even when exit code is 2 (e.g. rg skips an unreadable junction/symlink)
-    if res and type(res.stdout) == "string" and res.stdout ~= "" then
-      for _, line in ipairs(vim.split(res.stdout:gsub("\r\n", "\n"), "\n", { plain = true, trimempty = true })) do
-        local norm = line:gsub("\\", "/"):gsub("^%./", "")
-        if norm ~= "" then
-          files[#files + 1] = norm
-        end
-      end
-    end
-    table.sort(files)
-    vim.schedule(function()
-      if #files == 0 then
-        files = scan_files_lua(norm_root, 10000)
-      end
-      on_done(files)
-    end)
   end)
-  if not ok_sys then
-    vim.schedule(function()
-      on_done(scan_files_lua(norm_root, 10000))
-    end)
-    return nil
-  end
-  return proc
+  return true
 end
 
 ---Build pinned quick-launch entries for installed CLI Agents and defined Workflows.
@@ -235,24 +66,18 @@ function M.quick_items(root)
         detail = detail,
         badge = "Agent",
         badge_hl = brand_hl,
-        search = entry.name .. " " .. detail .. " agent " .. tostring(entry.vendor or ""),
         text = ("%s %s (%s)%s"):format(agent_icon, entry.name, entry.id, suffix),
-        preview_card = {
-          title = entry.name,
-          subtitle = "CLI Coding Agent · " .. tostring(entry.vendor or "CLI"),
-          fields = {
-            { key = "Profile", value = entry.id, hl = brand_hl },
-            { key = "Status", value = entry.running and "Running" or "Installed · Ready", hl = entry.running and "AVimBadgeActive" or "AVimLabel" },
-            { key = "Role", value = entry.is_default and "Main (Default)" or "Available", hl = entry.is_default and "AVimKey" or "AVimMuted" },
-            { key = "Workspace", value = root, hl = "AVimMuted" },
-          },
-          footer = "↵  Press Enter to launch Agent",
-        },
-        preview_lines = {
-          "CLI Agent: " .. entry.name .. " (" .. entry.id .. ")",
-          "Vendor:    " .. tostring(entry.vendor or "-"),
-          "Status:    " .. (entry.running and "running" or "installed · ready"),
-          "Action:    Press <Enter> to open Agent",
+        preview = {
+          text = table.concat({
+            "CLI Agent:  " .. entry.name .. " (" .. entry.id .. ")",
+            "Vendor:     " .. tostring(entry.vendor or "CLI"),
+            "Status:     " .. (entry.running and "Running" or "Installed · Ready"),
+            "Role:       " .. (entry.is_default and "Main (Default)" or "Available"),
+            "Workspace:  " .. root,
+            "",
+            "Press <Enter> to launch Agent",
+          }, "\n"),
+          ft = "markdown",
         },
         run = function(action)
           local is_dash = vim.bo.filetype == "avim-dashboard"
@@ -269,7 +94,7 @@ function M.quick_items(root)
               return
             end
           end
-          local open_mode = action == "tab" and "tab" or (action == "split" and "split" or "vsplit")
+          local open_mode = action == "tab" and "tab" or (action == "split" and "hsplit" or "vsplit")
           agent_dock.launch(entry, { mode = open_mode })
         end,
       }
@@ -294,26 +119,18 @@ function M.quick_items(root)
         detail = detail,
         badge = is_user and "User WF" or "Workflow",
         badge_hl = wf_hl,
-        search = entry.name .. " " .. detail .. " workflow " .. tostring(entry.workflow or ""),
         text = ("%s %s · %s (%s)%s"):format(wf_icon, entry.name, badge, entry.cli or "auto", status),
-        preview_card = {
-          title = entry.name,
-          subtitle = is_user and "Declarative User Workflow" or "Built-in Engineering Workflow",
-          fields = {
-            { key = "Workflow", value = tostring(entry.workflow or entry.id), hl = wf_hl },
-            { key = "Mode", value = tostring(entry.mode or "simple") .. " (" .. tostring(badge) .. ")", hl = "AVimLabel" },
-            { key = "CLI", value = tostring(entry.cli or "auto"), hl = "AVimKey" },
-            { key = "Status", value = entry.running and "Running" or "Ready", hl = entry.running and "AVimBadgeActive" or "AVimMuted" },
-            { key = "Summary", value = tostring(entry.idle_hint or "-"), hl = "AVimMuted" },
-          },
-          footer = "↵  Press Enter to launch Workflow",
-        },
-        preview_lines = {
-          "Workflow: " .. entry.name,
-          "Mode:     " .. tostring(entry.mode or "simple") .. " (" .. tostring(badge) .. ")",
-          "CLI:      " .. tostring(entry.cli or "auto"),
-          "Hint:     " .. tostring(entry.idle_hint or ""),
-          "Action:   Press <Enter> to launch Workflow",
+        preview = {
+          text = table.concat({
+            "Workflow:  " .. entry.name .. (is_user and " (User Workflow)" or " (Built-in)"),
+            "Mode:      " .. tostring(entry.mode or "simple") .. " (" .. tostring(badge) .. ")",
+            "CLI:       " .. tostring(entry.cli or "auto"),
+            "Status:    " .. (entry.running and "Running" or "Ready"),
+            "Summary:   " .. tostring(entry.idle_hint or "-"),
+            "",
+            "Press <Enter> to launch Workflow",
+          }, "\n"),
+          ft = "markdown",
         },
         run = function()
           local ok_wf, wf_mod = pcall(require, "avim.workflow")
@@ -331,120 +148,79 @@ function M.quick_items(root)
   return items
 end
 
----Quick Open (`<leader><space>` / `:AVimQuickOpen`): centered 3-pane floating picker pinning
----installed Agents and defined Workflows at the top of fuzzy project file search.
+---Quick Open (`<leader><space>` / `:AVimQuickOpen`): centered 3-pane `snacks.picker`
+---pinning installed Agents and defined Workflows at the top of fuzzy project file search.
 ---@param root? string
----@return table handle
 function M.quick_open(root)
   root = platform.normalize(root or project.root())
   local pinned = M.quick_items(root)
-  local proc = nil
-  local scan_seq = 0
+  local sp = get_snacks_picker()
+  if sp then
+    return sp({
+      title = "Quick Open",
+      cwd = root,
+      hidden = true,
+      multi = {
+        {
+          finder = function()
+            return pinned
+          end,
+        },
+        { source = "files", cwd = root, hidden = true },
+      },
+      format = function(item, picker)
+        if item.kind == "agent" or item.kind == "workflow" then
+          return {
+            { (item.icon or " ") .. " ", item.icon_hl or "AVimTitle" },
+            { item.label or item.text, "AVimLabel" },
+            { "  " .. (item.detail or ""), "AVimMuted" },
+          }
+        end
+        return require("snacks.picker.format").file(item, picker)
+      end,
+      preview = function(ctx)
+        if ctx.item and (ctx.item.kind == "agent" or ctx.item.kind == "workflow") then
+          return require("snacks.picker.preview").preview(ctx)
+        end
+        return require("snacks.picker.preview").file(ctx)
+      end,
+      confirm = function(picker, item, action)
+        if not item then
+          return
+        end
+        if type(item.run) == "function" then
+          picker:close()
+          local mode = action and action.name or nil
+          vim.schedule(function()
+            item.run(mode)
+          end)
+          return
+        end
+        require("snacks.picker.actions").jump(picker, item, action)
+      end,
+    })
+  end
 
-  local function cancel_scan()
-    if proc and type(proc.kill) == "function" then
-      pcall(proc.kill, proc, 15)
+  return select_fallback("Quick Open", pinned, function(it) return it.text end, function(it)
+    if type(it.run) == "function" then
+      it.run()
     end
-    proc = nil
-  end
-
-  local handle
-  local function reload_files(show_ignored)
-    cancel_scan()
-    scan_seq = scan_seq + 1
-    local my_seq = scan_seq
-    handle.set_items(handle.state.all_items, { loading = true })
-    proc = list_project_files_async(root, function(rel_files)
-      if my_seq ~= scan_seq or not handle.is_active() then
-        return
-      end
-      proc = nil
-      local combined = {}
-      for _, p in ipairs(pinned) do
-        combined[#combined + 1] = p
-      end
-      for _, rel in ipairs(rel_files or {}) do
-        combined[#combined + 1] = make_file_item(root, rel)
-      end
-      handle.set_items(combined, { loading = false })
-    end, { show_ignored = show_ignored })
-  end
-
-  handle = picker_ui.open({
-    title = "Quick Open",
-    items = pinned,
-    loading = true,
-    on_toggle_ignored = function(show_ignored)
-      reload_files(show_ignored)
-    end,
-    on_choose = function(item, action)
-      if not item then
-        return
-      end
-      if item.kind == "file" and type(item.path) == "string" then
-        open_file_with_action(item.path, action)
-      elseif type(item.run) == "function" then
-        item.run(action)
-      end
-    end,
-    on_close = cancel_scan,
-  })
-
-  reload_files(false)
-  return handle
+  end)
 end
 
 ---Find and open a file in the project (`<leader>ff` / `:AVimFiles`).
 ---@param root? string
----@return table handle
 function M.files(root)
   root = platform.normalize(root or project.root())
-  local proc = nil
-  local scan_seq = 0
-
-  local function cancel_scan()
-    if proc and type(proc.kill) == "function" then
-      pcall(proc.kill, proc, 15)
+  local sp = get_snacks_picker()
+  if sp and type(sp.files) == "function" then
+    return sp.files({ cwd = root, hidden = true })
+  end
+  vim.ui.input({ prompt = "Open file: ", default = root .. "/", completion = "file" }, function(path)
+    if type(path) == "string" and vim.trim(path) ~= "" then
+      fs.open_file(vim.trim(path))
     end
-    proc = nil
-  end
-
-  local handle
-  local function reload_files(show_ignored)
-    cancel_scan()
-    scan_seq = scan_seq + 1
-    local my_seq = scan_seq
-    handle.set_items(handle.state.all_items, { loading = true })
-    proc = list_project_files_async(root, function(rel_files)
-      if my_seq ~= scan_seq or not handle.is_active() then
-        return
-      end
-      proc = nil
-      local items = {}
-      for _, rel in ipairs(rel_files or {}) do
-        items[#items + 1] = make_file_item(root, rel)
-      end
-      handle.set_items(items, { loading = false })
-    end, { show_ignored = show_ignored })
-  end
-
-  handle = picker_ui.open({
-    title = "Find Files",
-    items = {},
-    loading = true,
-    on_toggle_ignored = function(show_ignored)
-      reload_files(show_ignored)
-    end,
-    on_choose = function(item, action)
-      if item and type(item.path) == "string" then
-        open_file_with_action(item.path, action)
-      end
-    end,
-    on_close = cancel_scan,
-  })
-
-  reload_files(false)
-  return handle
+  end)
 end
 
 ---Find and open a file inside the aVim configuration directory (`:AVimConfigFiles`).
@@ -454,152 +230,38 @@ end
 
 ---Pick from recently opened readable files (`<leader>fr`).
 function M.recent()
-  local seen = {}
+  local sp = get_snacks_picker()
+  if sp and type(sp.recent) == "function" then
+    return sp.recent()
+  end
   local items = {}
   for _, raw in ipairs(vim.v.oldfiles or {}) do
     if type(raw) == "string" and raw ~= "" and vim.fn.filereadable(raw) == 1 then
-      local norm = platform.normalize(raw)
-      local key = platform.path_key(norm)
-      if not seen[key] then
-        seen[key] = true
-        local tilde = vim.fn.fnamemodify(norm, ":~")
-        local fname = vim.fn.fnamemodify(norm, ":t")
-        local dir = vim.fn.fnamemodify(tilde, ":h")
-        if dir == "." then
-          dir = ""
-        end
-        local ic, ic_hl = icons.file_icon(norm)
-        items[#items + 1] = {
-          kind = "file",
-          icon = ic,
-          icon_hl = ic_hl or "AVimLabel",
-          label = fname,
-          detail = dir,
-          rel = tilde,
-          text = tilde,
-          search = dir ~= "" and (fname .. " " .. dir) or fname,
-          path = norm,
-        }
-      end
+      items[#items + 1] = platform.normalize(raw)
     end
   end
-  return pick_list("Recent Files", items, function(item, action)
-    open_file_with_action(item.path, action)
+  return select_fallback("Recent Files", items, function(p) return vim.fn.fnamemodify(p, ":~") end, function(p)
+    fs.open_file(p)
   end)
 end
 
-local function parse_rg_vimgrep_lines(stdout, root)
-  local items = {}
-  for _, line in ipairs(vim.split((stdout or ""):gsub("\r\n", "\n"), "\n", { plain = true, trimempty = true })) do
-    local rel, lnum_s, col_s, text = line:match("^([^:]+):(%d+):(%d+):(.*)$")
-    if rel and lnum_s then
-      local norm_rel = rel:gsub("\\", "/")
-      local lnum = tonumber(lnum_s) or 1
-      local col = tonumber(col_s) or 1
-      local fname = vim.fn.fnamemodify(norm_rel, ":t")
-      local ic, ic_hl = icons.file_icon(norm_rel)
-      local snippet = vim.trim(text or "")
-      items[#items + 1] = {
-        kind = "grep",
-        icon = ic,
-        icon_hl = ic_hl or "AVimLabel",
-        label = ("%s:%d"):format(fname, lnum),
-        detail = snippet,
-        rel = norm_rel,
-        text = ("%s:%d  %s"):format(norm_rel, lnum, snippet),
-        path = root .. "/" .. norm_rel,
-        lnum = lnum,
-        col = col,
-      }
-      if #items >= 250 then
-        break
-      end
-    end
-  end
-  return items
-end
-
----Search text across the project (`<leader>sg` / `:AVimGrep`) with live ripgrep + syntax preview.
+---Search text across the project (`<leader>sg` / `:AVimGrep`).
 ---@param root? string
 ---@param initial_query? string
 ---@param opts? { fixed?: boolean }
 function M.grep(root, initial_query, opts)
   opts = opts or {}
   root = platform.normalize(root or project.root())
-  local rg = platform.resolve_executable("rg")
-  if rg then
-    local active_proc = nil
-    local req_seq = 0
-    local function cancel_proc()
-      if active_proc and type(active_proc.kill) == "function" then
-        pcall(active_proc.kill, active_proc, 15)
-      end
-      active_proc = nil
-    end
-
-    local function run_query(q, handle)
-      cancel_proc()
-      local trimmed = vim.trim(q or "")
-      if trimmed == "" then
-        handle.set_items({}, { loading = false })
-        return
-      end
-      req_seq = req_seq + 1
-      local my_seq = req_seq
-      handle.set_items(handle.state.all_items, { loading = true })
-      local cmd = {
-        rg,
-        "--vimgrep",
-        "--color=never",
-        "--smart-case",
-        "--no-messages",
-        "--max-count=50",
-      }
-      if opts.fixed then
-        cmd[#cmd + 1] = "--fixed-strings"
-      end
-      cmd[#cmd + 1] = "--"
-      cmd[#cmd + 1] = trimmed
-      local ok_sys, proc = pcall(vim.system, cmd, { cwd = root, text = true, timeout = 8000 }, function(res)
-        local stdout = (res and type(res.stdout) == "string") and res.stdout or ""
-        vim.schedule(function()
-          if my_seq ~= req_seq or not handle.is_active() then
-            return
-          end
-          active_proc = nil
-          handle.set_items(parse_rg_vimgrep_lines(stdout, root), { loading = false })
-        end)
-      end)
-      if ok_sys then
-        active_proc = proc
-      else
-        handle.set_items({}, { loading = false })
-      end
-    end
-
-    local handle = picker_ui.open({
-      title = "Grep Project",
-      items = {},
-      live = true,
-      query = initial_query or "",
-      on_query = run_query,
-      on_choose = function(item, action)
-        if item and type(item.path) == "string" then
-          open_file_with_action(item.path, action, item.lnum, item.col)
-        end
-      end,
-      on_close = cancel_proc,
+  local sp = get_snacks_picker()
+  if sp and type(sp.grep) == "function" then
+    return sp.grep({
+      cwd = root,
+      search = initial_query,
+      args = opts.fixed and { "--fixed-strings" } or nil,
     })
-    if type(initial_query) == "string" and vim.trim(initial_query) ~= "" then
-      run_query(initial_query, handle)
-    end
-    return handle
   end
-
-  local pick = get_mini_pick()
-  if pick and type(pick.builtin.grep_live) == "function" then
-    pick.builtin.grep_live(nil, { source = { cwd = root } })
-    return
+  if type(initial_query) == "string" and vim.trim(initial_query) ~= "" then
+    return M.grep_pattern(initial_query, root)
   end
   vim.ui.input({ prompt = "Grep pattern: " }, function(pattern)
     if not pattern or vim.trim(pattern) == "" then
@@ -609,7 +271,7 @@ function M.grep(root, initial_query, opts)
   end)
 end
 
----Search a fixed pattern across the project (used by `<leader>sw` and fallback grep).
+---Search a fixed pattern across the project (used by `<leader>sw` and offline grep fallback).
 ---@param pattern string
 ---@param root? string
 function M.grep_pattern(pattern, root)
@@ -619,13 +281,9 @@ function M.grep_pattern(pattern, root)
     return
   end
   root = platform.normalize(root or project.root())
-  if platform.resolve_executable("rg") then
-    return M.grep(root, pattern, { fixed = true })
-  end
-  local pick = get_mini_pick()
-  if pick and type(pick.builtin.grep) == "function" then
-    pick.builtin.grep({ pattern = pattern }, { source = { cwd = root } })
-    return
+  local sp = get_snacks_picker()
+  if sp and type(sp.grep) == "function" then
+    return sp.grep({ cwd = root, search = pattern, args = { "--fixed-strings" } })
   end
   local escaped_pat = vim.fn.escape(pattern, "/\\")
   local escaped_root = vim.fn.escape(root, " \t\n*?[{`$\\%#'\"|!<")
@@ -644,6 +302,10 @@ end
 
 ---Search word under cursor (Normal) or active visual selection (`<leader>sw`).
 function M.grep_word()
+  local sp = get_snacks_picker()
+  if sp and type(sp.grep_word) == "function" then
+    return sp.grep_word({ cwd = project.root() })
+  end
   local mode = vim.fn.mode()
   local query
   if mode == "v" or mode == "V" or mode == "\22" then
@@ -659,40 +321,27 @@ end
 
 ---Search lines in the current buffer (`<leader>sb`).
 function M.buffer_lines()
-  local bufnr = vim.api.nvim_get_current_buf()
-  local bname = vim.api.nvim_buf_get_name(bufnr)
-  local path = (bname ~= "" and vim.fn.filereadable(bname) == 1) and platform.normalize(bname) or nil
-  local ic, ic_hl = path and icons.file_icon(path) or icons.get("file"), nil
-  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local sp = get_snacks_picker()
+  if sp and type(sp.lines) == "function" then
+    return sp.lines()
+  end
   local items = {}
-  for idx, line in ipairs(lines) do
-    local trimmed = vim.trim(line)
-    if trimmed ~= "" then
-      items[#items + 1] = {
-        kind = "line",
-        icon = ic,
-        icon_hl = ic_hl or "AVimMuted",
-        label = ("L%-4d"):format(idx),
-        detail = trimmed,
-        text = ("%4d  %s"):format(idx, trimmed),
-        search = trimmed .. " " .. tostring(idx),
-        path = path,
-        lnum = idx,
-      }
+  for idx, line in ipairs(vim.api.nvim_buf_get_lines(0, 0, -1, false)) do
+    if vim.trim(line) ~= "" then
+      items[#items + 1] = { lnum = idx, text = ("%4d  %s"):format(idx, vim.trim(line)) }
     end
   end
-  return pick_list("Buffer Lines", items, function(item)
-    pcall(vim.api.nvim_win_set_cursor, 0, { item.lnum, 0 })
+  return select_fallback("Buffer Lines", items, function(it) return it.text end, function(it)
+    pcall(vim.api.nvim_win_set_cursor, 0, { it.lnum, 0 })
     pcall(vim.cmd, "normal! zz")
-  end, { preview = path ~= nil })
+  end)
 end
 
 ---Search Neovim help tags (`<leader>sh`).
 function M.help()
-  local pick = get_mini_pick()
-  if pick and type(pick.builtin.help) == "function" then
-    pick.builtin.help()
-    return
+  local sp = get_snacks_picker()
+  if sp and type(sp.help) == "function" then
+    return sp.help()
   end
   vim.ui.input({ prompt = "Help topic: ", completion = "help" }, function(topic)
     if topic and vim.trim(topic) ~= "" then
@@ -703,210 +352,164 @@ end
 
 ---Search active keymaps (`<leader>sk`).
 function M.keymaps()
+  local sp = get_snacks_picker()
+  if sp and type(sp.keymaps) == "function" then
+    return sp.keymaps()
+  end
   local items = {}
-  local seen = {}
-  local key_ic = icons.get("mode")
   for _, m in ipairs({ "n", "i", "v", "x", "t" }) do
     for _, km in ipairs(vim.api.nvim_get_keymap(m)) do
-      local lhs = km.lhs or ""
-      local desc = km.desc or km.rhs or "<lua>"
-      local dedup = m .. "::" .. lhs
-      if lhs ~= "" and not seen[dedup] then
-        seen[dedup] = true
-        items[#items + 1] = {
-          kind = "keymap",
-          icon = key_ic,
-          icon_hl = "AVimKey",
-          label = lhs,
-          detail = tostring(desc),
-          badge = m,
-          badge_hl = "AVimMuted",
-          text = ("[%s] %-18s  %s"):format(m, lhs, tostring(desc)),
-          search = lhs .. " " .. tostring(desc) .. " " .. m,
-          lhs = lhs,
-          mode = m,
-          preview_card = {
-            title = lhs,
-            subtitle = "Neovim Keymap",
-            fields = {
-              { key = "Mode", value = m, hl = "AVimKey" },
-              { key = "Desc", value = tostring(desc), hl = "AVimLabel" },
-              { key = "RHS", value = tostring(km.rhs or "<Lua callback>"), hl = "AVimMuted" },
-            },
-          },
-        }
+      if km.lhs and km.lhs ~= "" then
+        items[#items + 1] = ("[%s] %-18s  %s"):format(m, km.lhs, tostring(km.desc or km.rhs or "<lua>"))
       end
     end
   end
-  table.sort(items, function(a, b) return a.text < b.text end)
-  return pick_list("Keymaps", items, function(item)
-    vim.notify(item.text, vim.log.levels.INFO)
+  table.sort(items)
+  return select_fallback("Keymaps", items, function(s) return s end, function(s)
+    vim.notify(s, vim.log.levels.INFO)
   end)
 end
 
 ---Search and re-run Ex command history (`:AVimCommandHistory`).
 function M.command_history()
+  local sp = get_snacks_picker()
+  if sp and type(sp.command_history) == "function" then
+    return sp.command_history()
+  end
   local items = {}
-  local seen = {}
-  local count = vim.fn.histnr(":")
-  local ic = icons.get("menu")
-  for i = count, math.max(1, count - 200), -1 do
+  for i = vim.fn.histnr(":"), math.max(1, vim.fn.histnr(":") - 100), -1 do
     local entry = vim.trim(vim.fn.histget(":", i) or "")
-    if entry ~= "" and not seen[entry] then
-      seen[entry] = true
-      items[#items + 1] = {
-        icon = ic,
-        icon_hl = "AVimKey",
-        label = ":" .. entry,
-        text = ":" .. entry,
-        cmd = entry,
-      }
+    if entry ~= "" then
+      items[#items + 1] = entry
     end
   end
-  return pick_list("Command History", items, function(item)
-    local ok, err = pcall(vim.cmd, item.cmd)
-    if not ok then
-      vim.notify("aVim: command failed: " .. tostring(err), vim.log.levels.ERROR)
-    end
-  end, { preview = false })
+  return select_fallback("Command History", items, function(s) return ":" .. s end, function(s)
+    pcall(vim.cmd, s)
+  end)
 end
 
 ---Search and run available Ex user commands (`:AVimCommands`).
 function M.commands()
-  local items = {}
-  local ic = icons.get("settings")
-  for name, def in pairs(vim.api.nvim_get_commands({ builtin = false })) do
-    local desc = (type(def) == "table" and type(def.definition) == "string") and def.definition or ""
-    items[#items + 1] = {
-      icon = ic,
-      icon_hl = "AVimKey",
-      label = ":" .. name,
-      detail = desc,
-      text = desc ~= "" and (":%-26s  %s"):format(name, desc) or (":" .. name),
-      name = name,
-    }
+  local sp = get_snacks_picker()
+  if sp and type(sp.commands) == "function" then
+    return sp.commands()
   end
-  table.sort(items, function(a, b) return a.name < b.name end)
-  return pick_list("Commands", items, function(item)
-    vim.api.nvim_feedkeys(":" .. item.name .. " ", "n", false)
-  end, { preview = false })
+  local names = vim.tbl_keys(vim.api.nvim_get_commands({ builtin = false }))
+  table.sort(names)
+  return select_fallback("Commands", names, function(s) return ":" .. s end, function(s)
+    vim.api.nvim_feedkeys(":" .. s .. " ", "n", false)
+  end)
 end
 
 ---Search document (`bufnr = 0`) or workspace (`bufnr = nil`) diagnostics (`<leader>sd`).
 ---@param bufnr? integer
 function M.diagnostics(bufnr)
-  local diags = vim.diagnostic.get(bufnr)
-  local sev_meta = {
-    [vim.diagnostic.severity.ERROR] = { tag = "E", ic = icons.get("err"), hl = "AVimStatusDiagErr" },
-    [vim.diagnostic.severity.WARN] = { tag = "W", ic = icons.get("warn"), hl = "AVimStatusDiagWarn" },
-    [vim.diagnostic.severity.INFO] = { tag = "I", ic = icons.get("menu"), hl = "AVimBrandCyan" },
-    [vim.diagnostic.severity.HINT] = { tag = "H", ic = icons.get("menu"), hl = "AVimMuted" },
-  }
+  local sp = get_snacks_picker()
+  if sp then
+    if bufnr ~= nil and type(sp.diagnostics_buffer) == "function" then
+      return sp.diagnostics_buffer()
+    elseif type(sp.diagnostics) == "function" then
+      return sp.diagnostics()
+    end
+  end
   local items = {}
-  for _, d in ipairs(diags) do
+  for _, d in ipairs(vim.diagnostic.get(bufnr)) do
     local bname = vim.api.nvim_buf_is_valid(d.bufnr) and vim.api.nvim_buf_get_name(d.bufnr) or ""
     local rel = bname ~= "" and vim.fn.fnamemodify(bname, ":~:.") or ("buf#" .. tostring(d.bufnr))
-    local fname = bname ~= "" and vim.fn.fnamemodify(bname, ":t") or rel
-    local msg = tostring(d.message or ""):gsub("%s+", " ")
-    local sm = sev_meta[d.severity] or { tag = "?", ic = icons.get("warn"), hl = "AVimMuted" }
-    local path = (bname ~= "" and vim.fn.filereadable(bname) == 1) and platform.normalize(bname) or nil
     items[#items + 1] = {
-      kind = "diagnostic",
-      icon = sm.ic,
-      icon_hl = sm.hl,
-      label = ("%s:%d"):format(fname, (d.lnum or 0) + 1),
-      detail = msg,
-      badge = sm.tag,
-      badge_hl = sm.hl,
-      rel = rel,
-      text = ("[%s] %s:%d  %s"):format(sm.tag, rel, (d.lnum or 0) + 1, msg),
       bufnr = d.bufnr,
-      path = path,
       lnum = (d.lnum or 0) + 1,
       col = (d.col or 0) + 1,
+      text = ("%s:%d  %s"):format(rel, (d.lnum or 0) + 1, tostring(d.message or ""):gsub("%s+", " ")),
     }
   end
-  return pick_list(bufnr and "Document Diagnostics" or "Workspace Diagnostics", items, function(item)
-    if vim.api.nvim_buf_is_valid(item.bufnr) then
-      vim.api.nvim_set_current_buf(item.bufnr)
-      pcall(vim.api.nvim_win_set_cursor, 0, { item.lnum, math.max(0, item.col - 1) })
-      pcall(vim.cmd, "normal! zz")
+  return select_fallback("Diagnostics", items, function(it) return it.text end, function(it)
+    if vim.api.nvim_buf_is_valid(it.bufnr) then
+      vim.api.nvim_set_current_buf(it.bufnr)
+      pcall(vim.api.nvim_win_set_cursor, 0, { it.lnum, math.max(0, it.col - 1) })
     end
   end)
 end
 
 ---Search highlight groups (`:AVimHighlights`).
 function M.highlights()
-  local items = {}
-  local ic = icons.get("file")
-  for _, name in ipairs(vim.fn.getcompletion("", "highlight")) do
-    items[#items + 1] = {
-      icon = ic,
-      icon_hl = name,
-      label = name,
-      text = name,
-      name = name,
-    }
+  local sp = get_snacks_picker()
+  if sp and type(sp.highlights) == "function" then
+    return sp.highlights()
   end
-  return pick_list("Highlights", items, function(item)
-    local hl = vim.api.nvim_get_hl(0, { name = item.name })
-    vim.notify(item.name .. " = " .. vim.inspect(hl), vim.log.levels.INFO)
-  end, { preview = false })
+  local names = vim.fn.getcompletion("", "highlight")
+  return select_fallback("Highlights", names, function(s) return s end, function(s)
+    vim.notify(s .. " = " .. vim.inspect(vim.api.nvim_get_hl(0, { name = s })), vim.log.levels.INFO)
+  end)
 end
 
----Resume the last `mini.pick` picker.
+---Search document LSP symbols (`<leader>ss` / `:AVimSymbols`).
+function M.symbols()
+  local sp = get_snacks_picker()
+  if sp and type(sp.lsp_symbols) == "function" then
+    return sp.lsp_symbols()
+  end
+  local clients = vim.lsp.get_clients({ bufnr = 0 })
+  if #clients > 0 then
+    pcall(vim.lsp.buf.document_symbol)
+    return
+  end
+  vim.notify("aVim picker: no active LSP server for current buffer", vim.log.levels.INFO)
+end
+
+---Resume the last `snacks.picker` session (`<leader>sR` / `:AVimResume`).
 function M.resume()
-  local pick = get_mini_pick()
-  if pick and type(pick.builtin.resume) == "function" then
-    local ok = pcall(pick.builtin.resume)
-    if ok then
-      return
-    end
+  local sp = get_snacks_picker()
+  if sp and type(sp.resume) == "function" then
+    return sp.resume()
   end
   vim.notify("aVim picker: nothing to resume yet", vim.log.levels.INFO)
 end
 
----Switch between open listed buffers (`<leader>fb` / `:AVimBuffers`).
+---Return whether `buf` is a normal listed file buffer (excluding Agent terminals and utility buffers).
+---@param buf? integer
+---@return boolean
+function M.is_file_buffer(buf)
+  if not (type(buf) == "number" and vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].buflisted) then
+    return false
+  end
+  if vim.bo[buf].buftype ~= "" or vim.b[buf].avim_bottom_term or vim.b[buf].avim_scratch then
+    return false
+  end
+  local ag = package.loaded["avim.agent"]
+  if type(ag) == "table" and type(ag.is_agent_buf) == "function" and ag.is_agent_buf(buf) then
+    return false
+  end
+  return true
+end
+
+---Switch between open listed file buffers (`<leader>,` / `<leader>fb` / `:AVimBuffers`).
+---Excludes Agent terminal buffers so picking files never replaces code panes with Agent terminals
+---(`<C-h/j/k/l>` window navigation and `]a`/`[a` Agent cycling remain unaffected).
 function M.buffers()
-  local cur_buf = vim.api.nvim_get_current_buf()
+  local sp = get_snacks_picker()
+  if sp and type(sp.buffers) == "function" then
+    return sp.buffers({
+      filter = {
+        filter = function(item)
+          return M.is_file_buffer(item and item.buf)
+        end,
+      },
+    })
+  end
   local items = {}
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted then
+    if M.is_file_buffer(b) then
       local name = vim.api.nvim_buf_get_name(b)
-      local rel = name ~= "" and vim.fn.fnamemodify(name, ":~:.") or "[No Name]"
-      local fname = name ~= "" and vim.fn.fnamemodify(name, ":t") or "[No Name]"
-      local dir = name ~= "" and vim.fn.fnamemodify(rel, ":h") or ""
-      if dir == "." then
-        dir = ""
-      end
-      local mod = vim.bo[b].modified and " ●" or ""
-      local ic, ic_hl = icons.file_icon(name, vim.bo[b].filetype)
-      local path = (name ~= "" and vim.fn.filereadable(name) == 1) and platform.normalize(name) or nil
       items[#items + 1] = {
-        kind = "buffer",
         bufnr = b,
-        icon = ic,
-        icon_hl = ic_hl or "AVimLabel",
-        label = fname .. mod,
-        detail = dir,
-        badge = b == cur_buf and "active" or ("#" .. tostring(b)),
-        badge_hl = b == cur_buf and "AVimBadgeActive" or "AVimSubtle",
-        rel = rel,
-        path = path,
-        text = rel .. (vim.bo[b].modified and " [+]" or ""),
+        text = (name ~= "" and vim.fn.fnamemodify(name, ":~:.") or "[No Name]") .. (vim.bo[b].modified and " [+]" or ""),
       }
     end
   end
-  return pick_list("Buffers", items, function(choice, action)
-    if choice and vim.api.nvim_buf_is_valid(choice.bufnr) then
-      if action == "vsplit" then
-        vim.cmd("vsplit")
-      elseif action == "split" then
-        vim.cmd("split")
-      elseif action == "tab" then
-        vim.cmd("tabnew")
-      end
-      vim.api.nvim_set_current_buf(choice.bufnr)
+  return select_fallback("Buffers", items, function(it) return it.text end, function(it)
+    if vim.api.nvim_buf_is_valid(it.bufnr) then
+      vim.api.nvim_set_current_buf(it.bufnr)
     end
   end)
 end
@@ -927,30 +530,32 @@ function M.setup()
   vim.api.nvim_create_user_command("AVimDiagnostics", function(cmd_opts)
     M.diagnostics(cmd_opts.bang and nil or 0)
   end, { bang = true, desc = "Search buffer (! = workspace) diagnostics" })
+  vim.api.nvim_create_user_command("AVimSymbols", function() M.symbols() end, { desc = "Search document LSP symbols" })
+  vim.api.nvim_create_user_command("AVimResume", function() M.resume() end, { desc = "Resume last search picker" })
   vim.api.nvim_create_user_command("AVimHighlights", function() M.highlights() end, { desc = "Search highlight groups" })
 
   local actions = require("avim.core.actions")
   local map_default = require("avim.core.keymaps").map_default
 
-  -- Top-level quick launcher: pinned Agents & Workflows + fuzzy project files
   actions.map("n", "<leader><space>", "<cmd>AVimQuickOpen<cr>", { group = "Editor & System", module = "picker", desc = "Quick open", label = "Quick open: Agents, Workflows & Files (<leader><space>)", cmd = "AVimQuickOpen" })
+  actions.map("n", "<leader>/", "<cmd>AVimGrep<cr>", { group = "Editor & System", module = "picker", desc = "Grep", label = "Grep text across project (:AVimGrep)", cmd = "AVimGrep" })
+  actions.map("n", "<leader>,", "<cmd>AVimBuffers<cr>", { group = "Editor & System", module = "picker", desc = "Buffers", label = "Switch open buffer (:AVimBuffers)", cmd = "AVimBuffers" })
 
-  -- Files (<leader>f*)
   actions.map("n", "<leader>ff", "<cmd>AVimFiles<cr>", { group = "Editor & System", module = "picker", desc = "Find", label = "Find files (:AVimFiles)", cmd = "AVimFiles" })
   actions.map("n", "<leader>fr", "<cmd>AVimRecent<cr>", { group = "Editor & System", module = "picker", desc = "Recent", label = "Recent files (:AVimRecent)", cmd = "AVimRecent" })
   actions.map("n", "<leader>fn", "<cmd>enew<cr>", { group = "Editor & System", module = "picker", desc = "New", label = "New empty file (:enew)", cmd = "enew" })
   actions.map("n", "<leader>fb", "<cmd>AVimBuffers<cr>", { group = "Editor & System", module = "picker", desc = "Buffers", label = "Switch open buffer (:AVimBuffers)", cmd = "AVimBuffers" })
 
-  -- Search (<leader>s*)
   actions.map("n", "<leader>sg", "<cmd>AVimGrep<cr>", { group = "Editor & System", module = "picker", desc = "Grep", label = "Grep text across project (:AVimGrep)", cmd = "AVimGrep" })
   actions.map("n", "<leader>sw", M.grep_word, { group = "Editor & System", module = "picker", desc = "Word", label = "Search word or selection (:AVimGrepWord)", cmd = "AVimGrepWord" })
   map_default("x", "<leader>sw", M.grep_word, { desc = "Selection" })
   actions.map("n", "<leader>sb", "<cmd>AVimBufferLines<cr>", { group = "Editor & System", module = "picker", desc = "Lines", label = "Search lines in current buffer (:AVimBufferLines)", cmd = "AVimBufferLines" })
+  actions.map("n", "<leader>ss", "<cmd>AVimSymbols<cr>", { group = "Editor & System", module = "picker", desc = "Symbols", label = "Search document LSP symbols (:AVimSymbols)", cmd = "AVimSymbols" })
+  actions.map("n", "<leader>sR", "<cmd>AVimResume<cr>", { group = "Editor & System", module = "picker", desc = "Resume", label = "Resume last search picker (:AVimResume)", cmd = "AVimResume" })
   actions.map("n", "<leader>sh", "<cmd>AVimHelpTags<cr>", { group = "Editor & System", module = "picker", desc = "Help", label = "Search Neovim help (:AVimHelpTags)", cmd = "AVimHelpTags" })
   actions.map("n", "<leader>sk", "<cmd>AVimKeymaps<cr>", { group = "Editor & System", module = "picker", desc = "Keymaps", label = "Search active keymaps (:AVimKeymaps)", cmd = "AVimKeymaps" })
   actions.map("n", "<leader>sd", "<cmd>AVimDiagnostics<cr>", { group = "Diagnostics", module = "picker", desc = "Diagnostics", label = "Search diagnostics (:AVimDiagnostics)", cmd = "AVimDiagnostics" })
 
-  -- Keep secondary picker Ex commands searchable in aVim Menu without cluttering <leader>f / <leader>s
   actions.register_many({
     { group = "Editor & System", module = "picker", key = ":AVimConfigFiles", label = "Find files in aVim config (:AVimConfigFiles)", cmd = "AVimConfigFiles" },
     { group = "Editor & System", module = "picker", key = ":AVimCommandHistory", label = "Search Ex command history (:AVimCommandHistory)", cmd = "AVimCommandHistory" },

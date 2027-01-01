@@ -228,6 +228,111 @@ function M.send_to_agent(opts)
   })
 end
 
+---Format current Quickfix list items for Agent handoff.
+---@param qflist? table[]
+---@return string|nil
+function M.format_quickfix(qflist)
+  local list = qflist or vim.fn.getqflist()
+  if not list or #list == 0 then
+    return nil
+  end
+  local lines = { "Please inspect and fix the following Quickfix items:" }
+  local limit = math.min(#list, 40)
+  for i = 1, limit do
+    local item = list[i]
+    local fname = item.filename
+    if (not fname or fname == "") and item.bufnr and item.bufnr > 0 and vim.api.nvim_buf_is_valid(item.bufnr) then
+      fname = vim.api.nvim_buf_get_name(item.bufnr)
+    end
+    fname = (fname and fname ~= "") and vim.fn.fnamemodify(fname, ":~:.") or "[quickfix]"
+    local lnum = item.lnum or 0
+    local col = item.col or 0
+    local text = vim.trim(tostring(item.text or ""))
+    if lnum > 0 then
+      lines[#lines + 1] = ("- %s:%d:%d %s"):format(fname, lnum, col, text)
+    else
+      lines[#lines + 1] = ("- %s %s"):format(fname, text)
+    end
+  end
+  return table.concat(lines, "\n")
+end
+
+---Send current Quickfix items to the most recently focused running Agent.
+---@param opts? { submit?: boolean, target_bufnr?: integer, prompt_multi?: boolean, on_done?: fun(sent: boolean) }
+---@return boolean|nil, string
+function M.send_quickfix(opts)
+  opts = opts or {}
+  local payload = M.format_quickfix()
+  if not payload then
+    vim.notify("aVim: Quickfix list is empty", vim.log.levels.INFO)
+    if opts.on_done then opts.on_done(false) end
+    return false, "empty"
+  end
+  return agent.send(payload, {
+    bufnr = opts.target_bufnr,
+    submit = opts.submit ~= false,
+    prompt_multi = opts.prompt_multi,
+    on_sent = function()
+      vim.notify("aVim: sent Quickfix items to agent", vim.log.levels.INFO)
+    end,
+    on_done = opts.on_done,
+  })
+end
+
+---Send the active nvim-dap breakpoint & stack frame context to the target Agent.
+function M.send_dap_context()
+  local ok_dap, dap = pcall(require, "dap")
+  if not ok_dap then
+    vim.notify("aVim debug: nvim-dap is not loaded", vim.log.levels.WARN)
+    return
+  end
+  local session = dap.session()
+  if not session then
+    vim.notify("aVim debug: no active DAP session", vim.log.levels.INFO)
+    return
+  end
+  local threads = session.threads or {}
+  local frame = session.current_frame
+  if not frame then
+    for _, th in pairs(threads) do
+      if th.frames and th.frames[1] then
+        frame = th.frames[1]
+        break
+      end
+    end
+  end
+  local parts = { "Active DAP breakpoint context:" }
+  if frame then
+    local src = frame.source and (frame.source.path or frame.source.name) or "[unknown]"
+    parts[#parts + 1] = ("- Frame: %s at `%s:%s`"):format(tostring(frame.name), tostring(src), tostring(frame.line))
+  end
+  for _, th in pairs(threads) do
+    if th.frames and #th.frames > 0 then
+      parts[#parts + 1] = "Stack frames:"
+      for i = 1, math.min(#th.frames, 12) do
+        local f = th.frames[i]
+        local src = f.source and (f.source.path or f.source.name) or "?"
+        parts[#parts + 1] = ("  #%d %s (%s:%s)"):format(i, tostring(f.name), tostring(src), tostring(f.line))
+      end
+      break
+    end
+  end
+  parts[#parts + 1] = "Please help diagnose the issue at this breakpoint."
+  agent.send(table.concat(parts, "\n"), { submit = true })
+end
+
+---Open diagnostics list (fuzzy picker when enabled, native location list fallback otherwise).
+function M.list_diagnostics()
+  if require("avim.core.actions").mod_enabled("picker") then
+    local ok_p, picker = pcall(require, "avim.picker")
+    if ok_p and type(picker) == "table" and type(picker.diagnostics) == "function" then
+      picker.diagnostics(0)
+      return
+    end
+  end
+  vim.diagnostic.setloclist()
+end
+
 ---@param opts? { lsp?: boolean|table, diagnostic?: table }
 function M.setup(opts)
   opts = opts or {}
@@ -252,7 +357,10 @@ function M.setup(opts)
   end
   if merged_diag.float == nil then
     if cur_diag.float == nil or cur_diag.float == true then
-      merged_diag.float = { border = "solid", source = "if_many" }
+      local fb = (vim.fn.exists("+winborder") == 1 and type(vim.o.winborder) == "string" and vim.o.winborder ~= "")
+          and vim.o.winborder
+        or "solid"
+      merged_diag.float = { border = fb, source = "if_many" }
     end
   end
   if next(merged_diag) ~= nil then
@@ -285,23 +393,40 @@ function M.setup(opts)
   })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>dd", vim.diagnostic.open_float, { group = "Diagnostics", module = "diagnostics", desc = "Line float", label = "Show line diagnostic float" })
+  actions.map("n", "<leader>dd", vim.diagnostic.open_float, { group = "Diagnostics", module = "diagnostics", desc = "Line diagnostic", label = "Show line diagnostic details" })
+  actions.map("n", "<leader>dl", M.list_diagnostics, { group = "Diagnostics", module = "diagnostics", desc = "List diagnostics", label = "List buffer diagnostics" })
+  actions.map("n", "<leader>da", "<cmd>AVimSendDiagnostics<cr>", { group = "Diagnostics", module = "diagnostics", desc = "Send line diag", label = "Send line diagnostics to Agent (:AVimSendDiagnostics)", cmd = "AVimSendDiagnostics" })
+  actions.map("n", "<leader>df", "<cmd>AVimSendDiagnostics!<cr>", { group = "Diagnostics", module = "diagnostics", desc = "Send file diags", label = "Send file diagnostics to Agent (:AVimSendDiagnostics!)", cmd = "AVimSendDiagnostics!" })
+  actions.map("n", "<leader>dq", "<cmd>AVimSendQuickfix<cr>", { group = "Diagnostics", module = "diagnostics", desc = "Send quickfix", label = "Send Quickfix items to Agent (:AVimSendQuickfix)", cmd = "AVimSendQuickfix" })
   actions.map("n", "]d", function()
     vim.diagnostic.jump({ count = 1 })
   end, { group = "Diagnostics", module = "diagnostics", desc = "Next diagnostic", label = "Jump to next diagnostic" })
   actions.map("n", "[d", function()
     vim.diagnostic.jump({ count = -1 })
   end, { group = "Diagnostics", module = "diagnostics", desc = "Previous diagnostic", label = "Jump to previous diagnostic" })
+
+  local has_neotest = function() return actions.plugin_available("neotest", nil, "test") end
+  local has_dap = function() return actions.plugin_available("dap", nil, "debug") end
   actions.register_many({
-    { group = "Diagnostics", module = "diagnostics", key = ":AVimSendDiagnostics", label = "Send line diagnostics to Agent (:AVimSendDiagnostics)", cmd = "AVimSendDiagnostics" },
     { group = "Diagnostics", module = "diagnostics", key = "gd", label = "LSP go to definition", cmd = function() vim.lsp.buf.definition() end },
     { group = "Diagnostics", module = "diagnostics", key = "gr", label = "LSP list references", cmd = function() vim.lsp.buf.references() end },
     { group = "Diagnostics", module = "diagnostics", key = "K", label = "LSP hover documentation", cmd = function() vim.lsp.buf.hover() end },
+    { group = "Diagnostics", key = "<leader>tn", label = "Neotest: run nearest test (extras.test)", cmd = function() require("neotest").run.run() end, when = has_neotest },
+    { group = "Diagnostics", key = "<leader>tf", label = "Neotest: run current file (extras.test)", cmd = function() require("neotest").run.run(vim.fn.expand("%")) end, when = has_neotest },
+    { group = "Diagnostics", key = "<leader>tS", label = "Neotest: toggle test tree summary (extras.test)", cmd = function() require("neotest").summary.toggle() end, when = has_neotest },
+    { group = "Diagnostics", key = "<leader>to", label = "Neotest: show test output (extras.test)", cmd = function() require("neotest").output.open({ enter = true, auto_close = true }) end, when = has_neotest },
+    { group = "Diagnostics", key = "<leader>db", label = "DAP: toggle breakpoint (extras.debug)", cmd = function() require("dap").toggle_breakpoint() end, when = has_dap },
+    { group = "Diagnostics", key = "<leader>du", label = "DAP: toggle debug UI (extras.debug)", cmd = function() require("dapui").toggle() end, when = has_dap },
+    { group = "Diagnostics", key = "<leader>dA", label = "DAP: send active stack frame to Agent (extras.debug)", cmd = M.send_dap_context, when = has_dap },
   })
 
   vim.api.nvim_create_user_command("AVimSendDiagnostics", function(cmd_opts)
     M.send_to_agent({ all = cmd_opts.bang, submit = true })
   end, { bang = true, desc = "Send line diagnostics (! = whole buffer) to active Agent" })
+
+  vim.api.nvim_create_user_command("AVimSendQuickfix", function()
+    M.send_quickfix()
+  end, { desc = "Send Quickfix list items to active Agent" })
 end
 
 ---Return whether built-in read-only LSP setup is enabled (false when configured with `{ lsp = false }`).

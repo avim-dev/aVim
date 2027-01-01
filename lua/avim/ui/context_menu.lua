@@ -11,28 +11,7 @@ local M = {}
 
 local active_state = nil
 
-local function truncate_display(text, max_w)
-  local s = tostring(text or "")
-  if vim.fn.strdisplaywidth(s) <= max_w then
-    return s
-  end
-  if max_w <= 1 then
-    return "…"
-  end
-  local out = ""
-  local w = 0
-  local n = vim.fn.strchars(s)
-  for i = 0, n - 1 do
-    local ch = vim.fn.strcharpart(s, i, 1)
-    local cw = vim.fn.strdisplaywidth(ch)
-    if w + cw + 1 > max_w then
-      break
-    end
-    out = out .. ch
-    w = w + cw
-  end
-  return out .. "…"
-end
+local truncate_display = board.truncate_display
 
 local function exec_cmd(cmd)
   if type(cmd) == "function" then
@@ -173,7 +152,7 @@ function M.build_root_items(opts)
 
   -- Direct top-level actions matching `<leader>` which-key descriptions
   local quick_specs = {
-    { key = "<leader>h", hotkey = "h", icon = icons.get("project"), hl = "AVimSection", label = "Dashboard" },
+    { key = "<leader>qh", hotkey = "h", icon = icons.get("project"), hl = "AVimSection", label = "Dashboard" },
     { key = "<leader>S", hotkey = "S", icon = icons.get("settings"), hl = "AVimSection", label = "Settings" },
     { key = "<leader>?", hotkey = "?", icon = icons.get("menu"), hl = "AVimSection", label = "Help" },
     { key = "<leader>ft", hotkey = "/", icon = icons.get("continue"), hl = "AVimMuted", label = "Terminal", hint = "^/" },
@@ -240,17 +219,10 @@ function M.build_root_items(opts)
       match = function(it) return is_leader_action(it) and it.key:find("<leader>g", 1, true) == 1 end,
     },
     {
-      hotkey = "t",
-      icon = icons.get("uat"),
-      hl = "AVimBrandCyan",
-      title = "Test",
-      match = function(it) return is_leader_action(it) and it.key:find("<leader>t", 1, true) == 1 end,
-    },
-    {
       hotkey = "d",
       icon = icons.get("warn"),
       hl = "AVimBadgeGate",
-      title = "Debug",
+      title = "Diagnostics",
       match = function(it) return is_leader_action(it) and it.key:find("<leader>d", 1, true) == 1 end,
     },
     {
@@ -262,13 +234,6 @@ function M.build_root_items(opts)
         return is_leader_action(it)
           and (it.key:find("<leader>b", 1, true) == 1 or it.key:find("<leader>w", 1, true) == 1 or it.key:find("<leader><tab>", 1, true) == 1)
       end,
-    },
-    {
-      hotkey = "u",
-      icon = "󰏘",
-      hl = "AVimBrandTeal",
-      title = "UI",
-      match = function(it) return is_leader_action(it) and it.key:find("<leader>u", 1, true) == 1 end,
     },
   }
 
@@ -528,6 +493,7 @@ function M.open(opts)
         title_pos = "left",
       })
     else
+      local border = board.float_border()
       st.win = vim.api.nvim_open_win(buf, true, {
         relative = "editor",
         row = row,
@@ -535,7 +501,7 @@ function M.open(opts)
         width = max_w,
         height = win_h,
         style = "minimal",
-        border = "solid",
+        border = border,
         title = title,
         title_pos = "left",
         zindex = 90,

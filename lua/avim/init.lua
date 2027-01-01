@@ -22,8 +22,6 @@ local MODULE_SPECS = {
   { name = "spec", mod = "avim.spec" },
   { name = "review", mod = "avim.review" },
   { name = "diagnostics", mod = "avim.review.diagnostics" },
-  { name = "test", mod = "avim.test" },
-  { name = "debug", mod = "avim.debug" },
   { name = "agent_config", mod = "avim.agent_config" },
   { name = "customize", mod = "avim.customize" },
   { name = "help", mod = "avim.ui.help" },
@@ -137,9 +135,7 @@ function M.setup(opts)
     ["loong"] = get_core_plugin_opts("loong"),
     ["im-switch"] = get_core_plugin_opts("im-switch"),
     ["mini.icons"] = get_core_plugin_opts("mini.icons"),
-    ["mini.pick"] = get_core_plugin_opts("mini.pick"),
     ["snacks"] = get_core_plugin_opts("snacks"),
-    ["nvim-tree"] = get_core_plugin_opts("nvim-tree"),
     ["gitsigns"] = get_core_plugin_opts("gitsigns"),
     ["bufferline"] = get_core_plugin_opts("bufferline"),
     ["noice"] = get_core_plugin_opts("noice"),
@@ -180,7 +176,7 @@ function M.setup(opts)
   end
 
   local disabled_plugins = {}
-  for _, pname in ipairs({ "explorer", "picker", "gitsigns", "im_switch", "theme", "tabline", "cmdline", "markdown", "review" }) do
+  for _, pname in ipairs({ "dialogs", "explorer", "picker", "scratch", "gitsigns", "im_switch", "theme", "tabline", "cmdline", "markdown", "review" }) do
     local pcfg = user_modules[pname]
     if pcfg == false or (type(pcfg) == "table" and pcfg.enabled == false) then
       disabled_plugins[pname] = true
@@ -195,8 +191,13 @@ function M.setup(opts)
   run_core("options", function() require("avim.core.options").setup(user_options) end)
   run_core("keymaps", function() require("avim.core.keymaps").setup(user_options) end)
   run_core("mode", function() require("avim.core.mode").setup(user_options) end)
+  run_core("session", function() require("avim.core.session").setup() end)
   run_core("lazy", function() require("avim.core.lazy").setup(user_lazy, user_extras) end)
   run_core("agent", function() require("avim.agent").setup() end)
+  run_core("agent_dock", function() require("avim.ui.agent_dock").setup() end)
+  run_core("workflow_dock", function() require("avim.ui.workflow_dock").setup() end)
+  run_core("modes", function() require("avim.ui.modes").setup() end)
+  run_core("settings", function() require("avim.ui.settings").setup() end)
 
   for _, spec in ipairs(MODULE_SPECS) do
     local cfg = user_modules[spec.name]

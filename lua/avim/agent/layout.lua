@@ -1,6 +1,7 @@
 -- Tri-state Agent <-> File/Review window layout ergonomics for aVim.
 -- Operates strictly on native Neovim buffers and windows (never locks windows with winfixbuf).
 
+local board = require("avim.ui.board")
 local platform = require("avim.core.platform")
 local project = require("avim.core.project")
 
@@ -38,9 +39,7 @@ local function is_floating_win(win)
   return ok and type(cfg) == "table" and cfg.relative ~= nil and cfg.relative ~= ""
 end
 
-local function is_sidebar_ft(ft)
-  return ft == "NvimTree" or ft == "neo-tree" or ft == "avim-agent-dock" or ft == "avim-workflow-dock" or ft == "avim-spacer"
-end
+local is_sidebar_ft = board.is_sidebar_ft
 
 local function partition_tab_wins()
   local agent_wins, code_wins = {}, {}
@@ -183,7 +182,9 @@ function M.toggle_agent(agent)
 
   M.track_code_focus(vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf())
   local dock = package.loaded["avim.ui.agent_dock"]
-  local dock_win = (type(dock) == "table" and type(dock.find_win) == "function") and dock.find_win() or nil
+  local dock_win = (type(dock) == "table" and type(dock.morphable_right_win) == "function")
+      and dock.morphable_right_win()
+    or nil
   local pref = preferred_running(agent)
   if pref and vim.api.nvim_buf_is_valid(pref.bufnr) then
     if dock_win and vim.api.nvim_win_is_valid(dock_win) then

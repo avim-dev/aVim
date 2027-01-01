@@ -48,7 +48,7 @@ local ok_test, test_err = pcall(function()
   assert_true(vim.api.nvim_win_is_valid(hwin), "help palette floating window valid")
   assert_eq(vim.bo[hbuf].filetype, "avim-help", "help palette filetype")
   local htext = table.concat(vim.api.nvim_buf_get_lines(hbuf, 0, -1, false), "\n")
-  for _, needle in ipairs({ "[Agent]", "[Workflow]", "[Review]", "[Test & UAT]", "[Debug]", "[Settings]", ":AVimReviewStage", ":AVimReviewRevert", ":AVimReviewClose", ":AVimTestStop", ":AVimDebugStop", ":AVimCustomizeEdit", ":AVimCustomizeRestore!", "<leader>gs", "<leader>gu", "<leader>gx", "<leader>tx", "<leader>dl", "<leader>a<space>", "<leader>la", "<leader>lw", "<leader>lc", "]d", "[d", "gd", "gr", "K" }) do
+  for _, needle in ipairs({ "[Agent]", "[Workflow]", "[Review]", "[Diagnostics]", "[Settings]", ":AVimReviewStage", ":AVimReviewRevert", ":AVimReviewClose", ":AVimSendQuickfix", ":AVimCustomizeEdit", ":AVimCustomizeRestore!", "<leader>gs", "<leader>gu", "<leader>gx", "<leader>dd", "<leader>dl", "<leader>da", "<leader>df", "<leader>dq", "<leader>a<space>", "<leader>la", "<leader>lw", "<leader>lc", "]d", "[d", "gd", "gr", "K" }) do
     assert_true(htext:find(needle, 1, true) ~= nil, "help palette contains " .. needle)
   end
   -- Every registered AVim* user command (except AVimHelp itself) is discoverable in aVim Menu
@@ -351,33 +351,28 @@ local ok_test, test_err = pcall(function()
   local spaced_dir = tmp_repo .. "/dir with spaces"
   vim.fn.mkdir(spaced_dir, "p")
   vim.fn.writefile({ "token a+b/c|d found here" }, spaced_dir .. "/note.txt")
-  local plat_mod = require("avim.core.platform")
-  local orig_resolve_exe = plat_mod.resolve_executable
   local orig_input = vim.ui.input
-  local orig_mp = package.loaded["mini.pick"]
-  package.loaded["mini.pick"] = false
-  plat_mod.resolve_executable = function(bin)
-    if bin == "rg" then return nil end
-    return orig_resolve_exe(bin)
-  end
+  local orig_snacks_g = package.loaded["snacks"]
+  package.loaded["snacks"] = false
   vim.ui.input = function(_, cb) cb("a+b/c|d") end
   require("avim.picker").grep(spaced_dir)
-  plat_mod.resolve_executable = orig_resolve_exe
   vim.ui.input = orig_input
-  package.loaded["mini.pick"] = orig_mp
+  package.loaded["snacks"] = orig_snacks_g
   local grep_qf = vim.fn.getqflist()
   assert_true(#grep_qf >= 1, "picker.grep fallback finds special-char literal in spaced directory")
   pcall(vim.cmd, "cclose")
-  -- Live rg floating grep_pattern also finds regex-like literals cleanly in spaced directories
-  if orig_resolve_exe("rg") then
-    local gh = require("avim.picker").grep_pattern("a+b/c|d", spaced_dir)
-    assert_true(gh ~= nil and gh.is_active(), "live rg grep_pattern opens floating picker")
-    local rg_hit = vim.wait(4000, function()
-      return #(gh.state.all_items or {}) >= 1
-    end, 20)
-    assert_true(rg_hit, "live rg grep_pattern finds special-char literal in spaced directory")
-    gh.close()
-  end
+  -- When snacks.picker is available, grep_pattern delegates cleanly with --fixed-strings
+  local seen_grep_opts = nil
+  package.loaded["snacks"] = {
+    picker = {
+      grep = function(gopts)
+        seen_grep_opts = gopts
+      end,
+    },
+  }
+  require("avim.picker").grep_pattern("a+b/c|d", spaced_dir)
+  package.loaded["snacks"] = orig_snacks_g
+  assert_true(seen_grep_opts ~= nil and seen_grep_opts.search == "a+b/c|d", "grep_pattern delegates to snacks.picker.grep")
   vim.fn.delete(spaced_dir, "rf")
 
   -- 4. Optional which-key Extra spec valid & lazy-loaded
@@ -536,6 +531,27 @@ local ok_test, test_err = pcall(function()
   vim.cmd("tabclose!")
   pcall(vim.api.nvim_buf_delete, split_a, { force = true })
   pcall(vim.api.nvim_buf_delete, split_b, { force = true })
+
+  -- Sidebar classification covers snacks.explorer filetypes and agent_dock_actions skips them
+  local board_mod = require("avim.ui.board")
+  assert_eq(board_mod.is_explorer_ft("snacks_picker_list"), true, "snacks_picker_list is recognized as explorer")
+  assert_eq(board_mod.is_explorer_ft("snacks_layout_box"), true, "snacks_layout_box is recognized as explorer")
+  assert_eq(board_mod.is_sidebar_ft("snacks_picker_input"), true, "snacks_picker_input is recognized as sidebar")
+  assert_eq(board_mod.is_sidebar_ft("lua"), false, "normal code filetype is not a sidebar")
+  vim.cmd("tabnew")
+  local exp_buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[exp_buf].filetype = "snacks_picker_list"
+  local edit_buf = vim.api.nvim_create_buf(true, false)
+  vim.bo[edit_buf].filetype = "lua"
+  vim.api.nvim_set_current_buf(exp_buf)
+  vim.cmd("vsplit")
+  vim.api.nvim_set_current_buf(edit_buf)
+  local edit_win = vim.api.nvim_get_current_win()
+  local dock_actions = require("avim.ui.agent_dock_actions")
+  assert_eq(dock_actions.find_content_win(), edit_win, "find_content_win skips snacks_picker_list sidebar and picks code window")
+  vim.cmd("tabclose!")
+  pcall(vim.api.nvim_buf_delete, exp_buf, { force = true })
+  pcall(vim.api.nvim_buf_delete, edit_buf, { force = true })
 end)
 
 vim.fn.delete(tmp_state, "rf")

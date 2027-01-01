@@ -125,6 +125,12 @@ end
 local cached_path_env = nil
 local path_index = nil
 
+---Invalidate the cached PATH executable index so newly installed CLIs are discovered immediately.
+function M.invalidate_path_cache()
+  cached_path_env = nil
+  path_index = nil
+end
+
 local function build_path_index()
   local env_path = vim.env.PATH or ""
   if path_index and cached_path_env == env_path then

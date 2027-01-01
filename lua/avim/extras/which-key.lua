@@ -32,11 +32,14 @@ local function build_icon_rules(icons)
     { pattern = "explorer", icon = icons.get("explorer"), color = "blue" },
     { pattern = "^layout$", icon = icons.get("explorer"), color = "cyan" },
     { pattern = "^coding", icon = icons.get("explorer"), color = "cyan" },
-    { pattern = "exit layout", icon = icons.get("quit"), color = "orange" },
-    { pattern = "loong", icon = "󰏘", color = "purple" },
+    { pattern = "lazy", icon = icons.get("settings"), color = "azure" },
+    { pattern = "diag", icon = icons.get("warn"), color = "yellow" },
     { pattern = "settings", icon = icons.get("settings"), color = "orange" },
     { pattern = "plugin", icon = icons.get("settings"), color = "azure" },
     { pattern = "dashboard", icon = icons.get("project"), color = "azure" },
+    { pattern = "^home$", icon = icons.get("project"), color = "azure" },
+    { pattern = "session", icon = icons.get("clock"), color = "cyan" },
+    { pattern = "quit", icon = icons.get("quit"), color = "red" },
     { pattern = "menu", icon = icons.get("menu"), color = "yellow" },
 
     -- Common editing / workbench verbs not covered by stock which-key rules
@@ -54,9 +57,9 @@ local function build_icon_rules(icons)
     { pattern = "stage", icon = icons.get("git_staged"), color = "green" },
     { pattern = "revert", icon = icons.get("continue"), color = "red" },
     { pattern = "spec", icon = icons.get("spec"), color = "cyan" },
-    { pattern = "uat", icon = icons.get("uat"), color = "yellow" },
-    { pattern = "repro", icon = icons.get("uat"), color = "red" },
-    { pattern = "log", icon = icons.get("file"), color = "yellow" },
+    { pattern = "symbol", icon = icons.get("spec"), color = "purple" },
+    { pattern = "resume", icon = icons.get("continue"), color = "cyan" },
+    { pattern = "buffers", icon = icons.get("file"), color = "cyan" },
     { pattern = "grep", icon = icons.get("files"), color = "green" },
     { pattern = "keymap", icon = icons.get("mode"), color = "purple" },
     { pattern = "help", icon = icons.get("menu"), color = "cyan" },
@@ -79,6 +82,37 @@ local function build_icon_rules(icons)
   }
 end
 
+local AGENT_KEY_TO_PROFILE = {
+  c = "claude",
+  x = "codex",
+  o = "opencode",
+  a = "agy",
+  g = "copilot",
+  p = "pi",
+}
+
+local cached_runnable_set = nil
+local cached_runnable_at = 0
+
+local function runnable_profile_set()
+  local now = os.time()
+  if cached_runnable_set ~= nil and (now - cached_runnable_at) < 10 then
+    return cached_runnable_set
+  end
+  local set = {}
+  local count = 0
+  local ok_ag, ag = pcall(require, "avim.agent")
+  if ok_ag and type(ag.runnable_profiles) == "function" then
+    for _, name in ipairs(ag.runnable_profiles() or {}) do
+      set[name] = true
+      count = count + 1
+    end
+  end
+  cached_runnable_set = count > 0 and set or false
+  cached_runnable_at = now
+  return cached_runnable_set
+end
+
 return {
   {
     "folke/which-key.nvim",
@@ -90,13 +124,21 @@ return {
         preset = "helix",
         delay = 200,
         filter = function(mapping)
-          -- Hide editing-only split/window/buffer entries while on the Dashboard landing surface
-          if vim.bo.filetype == "avim-dashboard" then
-            local lhs = mapping.lhs or ""
-            local leader = vim.g.mapleader or " "
-            if lhs:sub(1, #leader) == leader then
-              local rest = lhs:sub(#leader + 1)
+          local lhs = mapping.lhs or ""
+          local leader = vim.g.mapleader or " "
+          if lhs:sub(1, #leader) == leader then
+            local rest = lhs:sub(#leader + 1)
+            -- Hide editing-only split/window/buffer entries while on the Dashboard landing surface
+            if vim.bo.filetype == "avim-dashboard" then
               if rest == "-" or rest == "|" or rest == "<Bar>" or rest:sub(1, 1) == "b" or rest:sub(1, 1) == "w" then
+                return false
+              end
+            end
+            -- Hide uninstalled CLI sub-keys under `<leader>a{v,s,t,f,m}{c,x,o,a,g,p}` when at least 1 CLI is runnable
+            local sub_mode, cli_key = rest:match("^a([vstfm])([cxoagp])$")
+            if sub_mode and cli_key then
+              local runnable = runnable_profile_set()
+              if type(runnable) == "table" and not runnable[AGENT_KEY_TO_PROFILE[cli_key]] then
                 return false
               end
             end
@@ -104,8 +146,8 @@ return {
           return true
         end,
         win = {
-          border = "solid",
-          padding = { 0, 1 },
+          border = require("avim.ui.board").float_border(),
+          padding = { 1, 2 },
           title = true,
           title_pos = "center",
           wo = {
@@ -132,7 +174,7 @@ return {
             ScrollWheelDown = "󱕐 ",
             ScrollWheelUp = "󱕑 ",
             NL = "↵ ",
-            BS = "⌫ ",
+            BS = "← ",
             Space = "␣ ",
             Tab = "⇥ ",
           },
@@ -143,7 +185,7 @@ return {
             { "<[Tt]ab>", "⇥" },
             { "<[Cc][Rr]>", "↵" },
             { "<[Ee]sc>", "⎋" },
-            { "<[Bb][Ss]>", "⌫" },
+            { "<[Bb][Ss]>", "←" },
             { "<[Ll]eader>", "␣" },
             { "<[Bb]ar>", "|" },
           },

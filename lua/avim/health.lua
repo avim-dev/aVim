@@ -98,14 +98,12 @@ function M.check()
   end
 
   health.info(
-    ("Built-in Infra: snacks=%s, mini.pick=%s, gitsigns=%s, bufferline=%s, noice=%s, render-markdown=%s, lazygit=%s"):format(
+    ("Built-in Infra: snacks=%s, gitsigns=%s, bufferline=%s, noice=%s, render-markdown=%s"):format(
       package.loaded["snacks"] and "loaded" or "lazy/fallback",
-      package.loaded["mini.pick"] and "loaded" or "lazy/fallback",
       package.loaded["gitsigns"] and "loaded" or "lazy",
       package.loaded["bufferline"] and "loaded" or "lazy",
       package.loaded["noice"] and "loaded" or "lazy",
-      package.loaded["render-markdown"] and "loaded" or "lazy",
-      package.loaded["lazygit"] and "loaded" or "lazy"
+      package.loaded["render-markdown"] and "loaded" or "lazy"
     )
   )
 
@@ -162,24 +160,9 @@ function M.check()
   health.info("project root: " .. root)
   if ws then
     health.info("spec.md: " .. (vim.fn.filereadable(ws.spec_file(root)) == 1 and "present" or "not present"))
-    health.info("uat.md:  " .. (vim.fn.filereadable(ws.uat_file(root)) == 1 and "present" or "not present"))
     health.info("recent projects recorded: " .. tostring(#ws.recent_projects()))
   else
     health.info("workspace module disabled")
-  end
-
-  if enabled("test") then
-    local test_mod = package.loaded["avim.test"]
-    if test_mod and type(test_mod.detect_command) == "function" then
-      local detected = test_mod.detect_command(root)
-      if detected then
-        health.ok("Detected test command: " .. table.concat(detected, " "))
-      else
-        health.info("No default test runner auto-detected in " .. root .. " (:AVimTest will prompt)")
-      end
-    end
-  else
-    health.info("test module disabled")
   end
 
   local function extra_status(extra_name, mod_name)

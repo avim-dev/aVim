@@ -1,6 +1,6 @@
--- LazyVim-style floating Cmdline & completion popupmenu (folke/noice.nvim).
--- Styled natively by `loong.nvim` (`Noice*` highlights); scoped strictly to floating
--- cmdline + popupmenu so `avim.ui.dialogs`, `vim.notify`, and read-only LSP stay lightweight.
+-- LazyVim-style floating Cmdline, completion popupmenu, and non-blocking mini message/notify toasts (folke/noice.nvim).
+-- Styled natively by `loong.nvim` (`Noice*` highlights); keeps `avim.ui.dialogs` and read-only LSP lightweight
+-- while preventing `cmdheight = 0` Hit-Enter prompts (`Press ENTER or type command to continue`).
 -- Disable via lua/user/config.lua: `return { modules = { cmdline = false } }`.
 
 local function is_disabled()
@@ -10,7 +10,9 @@ end
 
 local function build_default_opts()
   local icons = require("avim.ui.icons")
+  local board = require("avim.ui.board")
   local nerd = icons.use_nerd()
+  local float_border = board.float_border()
   return {
     cmdline = {
       enabled = true,
@@ -25,14 +27,20 @@ local function build_default_opts()
       },
     },
     messages = {
-      enabled = false,
+      enabled = true,
+      view = "mini",
+      view_error = "mini",
+      view_warn = "mini",
+      view_history = "messages",
+      view_search = false,
     },
     popupmenu = {
       enabled = true,
       backend = "nui",
     },
     notify = {
-      enabled = false,
+      enabled = true,
+      view = "mini",
     },
     lsp = {
       progress = { enabled = false },
@@ -56,7 +64,7 @@ local function build_default_opts()
           height = "auto",
         },
         border = {
-          style = { " ", " ", " ", " ", " ", " ", " ", " " },
+          style = float_border,
           padding = { 0, 1 },
         },
         win_options = {
@@ -78,7 +86,7 @@ local function build_default_opts()
           height = 10,
         },
         border = {
-          style = { " ", " ", " ", " ", " ", " ", " ", " " },
+          style = float_border,
           padding = { 0, 1 },
         },
         win_options = {
@@ -86,6 +94,26 @@ local function build_default_opts()
             Normal = "NoicePopupmenu",
             FloatBorder = "NoicePopupmenuBorder",
             CursorLine = "NoicePopupmenuSelected",
+          },
+        },
+      },
+      mini = {
+        timeout = 3500,
+        position = {
+          row = -2,
+          col = "100%",
+        },
+        border = {
+          style = "none",
+          padding = { 0, 1 },
+        },
+        win_options = {
+          winblend = 0,
+          winhighlight = {
+            Normal = "NoiceMini",
+            IncSearch = "",
+            CurSearch = "",
+            Search = "",
           },
         },
       },

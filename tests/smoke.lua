@@ -60,14 +60,27 @@ local ok_test, test_err = pcall(function()
   assert_eq(ap_spec.name, "agent-powers.nvim", "agent-powers spec registered")
   assert_eq(ap_spec.dependencies[1], "agent-buffer.nvim", "agent-powers depends on agent-buffer")
 
+  -- 2a. Interactive startup never auto-opens lazy.nvim install UI (manual <leader>L / :Lazy sync); explicit override honored
+  local lazy_core = require("avim.core.lazy")
+  local prev_nb = vim.g.avim_no_bootstrap
+  vim.g.avim_no_bootstrap = false
+  local ui_lazy_opts = lazy_core.build_setup_opts(tmp_state, true, {}, true)
+  assert_eq(ui_lazy_opts.install.missing, false, "interactive startup keeps install.missing=false (no auto Lazy popup)")
+  assert_eq(ui_lazy_opts.checker.enabled, false, "startup update checker stays disabled")
+  local ui_override_opts = lazy_core.build_setup_opts(tmp_state, true, { install = { missing = true } }, true)
+  assert_eq(ui_override_opts.install.missing, true, "explicit user lazy.install.missing=true override honored")
+  local headless_lazy_opts = lazy_core.build_setup_opts(tmp_state, true, {}, false)
+  assert_eq(headless_lazy_opts.install.missing, true, "headless CI bootstrap retains install.missing=true")
+  vim.g.avim_no_bootstrap = prev_nb
+
   -- 2b. Built-in picker commands & zero <leader>f prefix collision + gitsigns/picker specs
   assert_eq(vim.fn.exists(":AVimFiles"), 2, ":AVimFiles command registered")
   assert_eq(vim.fn.exists(":AVimGrep"), 2, ":AVimGrep command registered")
   assert_eq(vim.fn.exists(":AVimBuffers"), 2, ":AVimBuffers command registered")
   assert_true(vim.fn.maparg("<leader>ff", "n") ~= "", "<leader>ff mapped for AVimFiles")
   assert_eq(vim.fn.maparg("<leader>f", "n"), "", "bare <leader>f not mapped (no prefix lag on <leader>ff/fg/fb)")
-  local pick_spec = require("avim.plugins.picker")
-  assert_eq(pick_spec[1][1], "echasnovski/mini.pick", "mini.pick spec declared")
+  local snacks_spec = require("avim.plugins.snacks")
+  assert_eq(snacks_spec[1][1], "folke/snacks.nvim", "snacks.nvim spec declared")
   local gs_spec = require("avim.plugins.gitsigns")
   assert_eq(gs_spec[1][1], "lewis6991/gitsigns.nvim", "gitsigns.nvim spec declared")
 

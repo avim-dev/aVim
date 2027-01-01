@@ -4,8 +4,6 @@
 -- Disable via lua/user/config.lua: `return { modules = { im_switch = false } }`.
 -- Customize via `core_plugin_opts = { ["im-switch"] = { on_enter = false } }`.
 
-local platform = require("avim.core.platform")
-
 local function is_supported_os()
   return vim.fn.has("win32") == 1 or vim.fn.has("mac") == 1
 end
@@ -15,18 +13,14 @@ local function is_disabled()
   return type(d) == "table" and d.im_switch == true
 end
 
-local local_dir = platform.sibling_dir("im-switch.nvim")
-
-local spec = {
+return {
+  "dusk1644/im-switch.nvim",
   name = "im-switch.nvim",
   lazy = true,
   event = { "InsertEnter", "TermEnter", "CmdlineEnter" },
   cmd = "IMSwitch",
   enabled = function()
-    if is_disabled() or not is_supported_os() then
-      return false
-    end
-    return local_dir ~= nil or not vim.g.avim_no_bootstrap
+    return not is_disabled() and is_supported_os()
   end,
   opts = function(_, base)
     local base_tbl = type(base) == "function" and base() or base
@@ -40,11 +34,3 @@ local spec = {
     end
   end,
 }
-
-if local_dir then
-  spec.dir = local_dir
-else
-  spec[1] = "dusk1644/im-switch.nvim"
-end
-
-return spec

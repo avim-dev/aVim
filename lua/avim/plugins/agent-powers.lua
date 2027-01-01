@@ -25,8 +25,6 @@ local function wire_keymaps()
   })
 end
 
-local local_dir = platform.sibling_dir("agent-powers.nvim")
-
 local function resolve_opts(base)
   local defaults = {
     user_workflows_dir = platform.user_dir() .. "/workflows",
@@ -35,10 +33,10 @@ local function resolve_opts(base)
   return require("avim.core.lazy").merge_plugin_opts("agent-powers", defaults, base)
 end
 
-local spec = {
+return {
+  "dusk1644/agent-powers.nvim",
   name = "agent-powers.nvim",
   dependencies = { "agent-buffer.nvim" },
-  enabled = local_dir ~= nil or not vim.g.avim_no_bootstrap,
   lazy = false,
   opts = function(_, base)
     return resolve_opts(base)
@@ -65,11 +63,3 @@ local spec = {
     end
   end,
 }
-
-if local_dir then
-  spec.dir = local_dir
-else
-  spec[1] = "dusk1644/agent-powers.nvim"
-end
-
-return spec

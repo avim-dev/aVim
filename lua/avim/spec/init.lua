@@ -6,7 +6,7 @@ local M = {}
 local SPEC_TEMPLATE = {
   "# Spec",
   "",
-  "<!-- Save (:w) to open SDD Workspace (<leader>ps), co-author with Agent (:AVimSpecAgent), or return to Dashboard (<leader>h). -->",
+  "<!-- Save (:w) to open SDD Workspace (<leader>ps), co-author with Agent (:AVimSpecAgent), or return to Dashboard (<leader>qh). -->",
   "",
   "## Goal",
   "",
@@ -75,7 +75,7 @@ local function wire_spec_save_loop(buf, root)
       }
       choices[#choices + 1] = {
         id = "dashboard",
-        label = "Return to aVim Dashboard (<leader>h)",
+        label = "Return to aVim Dashboard (<leader>qh)",
         run = function()
           local ok_d, dash = pcall(require, "avim.ui.dashboard")
           if ok_d and type(dash.open) == "function" then
@@ -138,7 +138,7 @@ function M.open(opts)
   wire_spec_save_loop(buf, opts.root)
   if #vim.api.nvim_list_uis() > 0 then
     vim.notify(
-      "aVim spec: save (:w) to open SDD (<leader>ps) · :AVimSpecAgent co-author · <leader>h Dashboard",
+      "aVim spec: save (:w) to open SDD (<leader>ps) · :AVimSpecAgent co-author · <leader>qh Dashboard",
       vim.log.levels.INFO
     )
   end

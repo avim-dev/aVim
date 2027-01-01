@@ -81,12 +81,12 @@ return {
   -- Set if user chose explicit main / auditor CLI profiles:
   -- agent_powers = {
   --   roles = {
-  --     main = "agy",
+  --     main = "claude",
   --     auditor = "codex",
   --   },
   -- },
   -- core_plugin_opts = {
-  --   ["agent-buffer"] = { default_profile = "agy" },
+  --   ["agent-buffer"] = { default_profile = "claude" },
   -- },
 }
 ```
@@ -129,4 +129,4 @@ Then give the user a 5-line completion summary:
 - Launch command (`avim` or `<launcher>` — note first interactive launch downloads pinned plugins via `lazy.nvim`)
 - Configured default `main` & `auditor` CLI Agents
 - Exact verification result (`AVIM_FULL_VERIFY_OK` or `AVIM_STATIC_VERIFY_OK` + next-step `:AVimCustomizeVerify` after first launch)
-- Two keys to remember: **`<leader>?`** (searchable Help / Menu) and **`<leader>Su`** (`:AVimCustomize` to tweak themes, indentation, keymaps, or plugins anytime with AI).
+- Two keys to remember: **`<leader>?`** (searchable Help / Menu) and **`<leader>S`** (Settings Center, or `:AVimCustomize` to tweak themes, indentation, keymaps, or plugins anytime with AI).

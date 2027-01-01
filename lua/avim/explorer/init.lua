@@ -1,7 +1,7 @@
 -- Sidebar project file tree for aVim (:AVimExplorer / <leader>fe).
 -- Backed by `folke/snacks.nvim` (`snacks.explorer`) for LazyVim-grade top search input,
 -- `│ ├ └ ─` tree guides, async Git/file scanning, and native mouse-draggable width resize,
--- falling back cleanly to `nvim-tree.lua` or a left-docked native split when offline.
+-- falling back cleanly to a left-docked native Netrw split when offline.
 
 local board = require("avim.ui.board")
 local project = require("avim.core.project")
@@ -12,7 +12,6 @@ local EXPLORER_FTS = {
   snacks_picker_list = true,
   snacks_picker_input = true,
   snacks_layout_box = true,
-  NvimTree = true,
 }
 
 M.HELP_SECTIONS = {
@@ -61,57 +60,15 @@ function M.is_explorer_ft(ft)
   return EXPLORER_FTS[ft] == true
 end
 
----Open a centered elevated Keymap Help popup for the File Explorer (`?`).
----@return integer win, integer buf
+---Open buffer-local keymap help for the File Explorer (`?`).
+---@return integer|nil win, integer|nil buf
 function M.show_help()
-  local buf = board.create_scratch("avim-help")
-  local ns = vim.api.nvim_create_namespace("avim_explorer_help")
-  local lines = { "" }
-  local spans_by_row = {}
-
-  local function push(segs)
-    local l, sp = board.build_row(segs)
-    lines[#lines + 1] = l
-    if sp and #sp > 0 then
-      spans_by_row[#lines] = sp
-    end
-  end
-
-  for idx, sec in ipairs(M.HELP_SECTIONS) do
-    if idx > 1 then
-      lines[#lines + 1] = ""
-    end
-    push({ { "  " }, { sec.title, "AVimSection" } })
-    for _, item in ipairs(sec.items) do
-      push({
-        { "    " },
-        { item.key, "AVimKey", 18 },
-        { "  " },
-        { item.desc, "AVimLabel" },
-      })
-    end
-  end
-  lines[#lines + 1] = ""
-  push({ { "  " }, { "Press ?, q, or <Esc> to close", "AVimMuted" } })
-
-  board.render(buf, ns, lines, spans_by_row)
-  local win = board.open_centered_float(buf, {
+  return board.show_keymap_help({
     title = " File Explorer · Keymaps ",
-    max_width = 74,
-    min_width = 56,
-    target_height = math.min(#lines + 1, 32),
-    min_height = 14,
+    ns = "avim_explorer_help",
+    sections = M.HELP_SECTIONS,
+    key_width = 18,
   })
-  local function close()
-    if vim.api.nvim_win_is_valid(win) then
-      pcall(vim.api.nvim_win_close, win, true)
-    end
-  end
-  local bopts = { buffer = buf, silent = true, nowait = true }
-  for _, k in ipairs({ "q", "<Esc>", "<CR>", "?" }) do
-    vim.keymap.set("n", k, close, bopts)
-  end
-  return win, buf
 end
 
 local function get_snacks()
@@ -132,14 +89,6 @@ local function active_snacks_explorers(tab)
     return list
   end
   return {}
-end
-
-local function get_nvim_tree_api()
-  local ok, api = pcall(require, "nvim-tree.api")
-  if ok and type(api) == "table" and type(api.tree) == "table" then
-    return api
-  end
-  return nil
 end
 
 ---Return whether the sidebar file tree is currently open in this tabpage.
@@ -168,10 +117,6 @@ function M.close_in_tab(tab)
     for _, picker in ipairs(active_snacks_explorers(true)) do
       pcall(function() picker:close() end)
     end
-    local nt = package.loaded["nvim-tree.api"]
-    if type(nt) == "table" and type(nt.tree) == "table" and type(nt.tree.close) == "function" then
-      pcall(nt.tree.close)
-    end
   end
   if not vim.api.nvim_tabpage_is_valid(tab) then
     return
@@ -198,28 +143,21 @@ function M.open_sidebar(opts)
   if snacks and type(snacks.explorer.open) == "function" then
     local existing = active_snacks_explorers(true)
     if #existing == 0 then
+      -- Keep `focus = "list"` and use `enter = false` so snacks.picker remembers `"list"`
+      -- as the default focus target instead of falling back to `"input"` on later `<C-h>` jumps.
       local ok = pcall(snacks.explorer.open, {
         cwd = root,
-        focus = opts.focus == true and "list" or false,
+        focus = "list",
+        enter = opts.focus == true,
       })
       if not ok then
         return false
       end
+    elseif opts.focus == true then
+      pcall(function() existing[1]:focus("list") end)
     end
     if opts.focus == false and prev_win and vim.api.nvim_win_is_valid(prev_win) then
       pcall(vim.cmd, "stopinsert")
-      pcall(vim.api.nvim_set_current_win, prev_win)
-    end
-    return true
-  end
-
-  local api = get_nvim_tree_api()
-  if api then
-    local ok = pcall(api.tree.open, { path = root, find_file = false })
-    if not ok then
-      return false
-    end
-    if opts.focus == false and prev_win and vim.api.nvim_win_is_valid(prev_win) then
       pcall(vim.api.nvim_set_current_win, prev_win)
     end
     return true
@@ -258,16 +196,6 @@ function M.toggle(opts)
     end
   end
 
-  local api = get_nvim_tree_api()
-  if api then
-    if opts.find_file then
-      api.tree.open({ path = root, find_file = true })
-    else
-      api.tree.toggle({ path = root, focus = true })
-    end
-    return true
-  end
-
   -- Offline / zero-plugin fallback: toggle a clean left-docked Netrw sidebar
   for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     local b = vim.api.nvim_win_get_buf(win)
@@ -298,44 +226,6 @@ function M.setup()
     label = "Toggle file tree (:AVimExplorer)",
     cmd = "AVimExplorer",
   })
-
-  -- When mouse-scrolling over sidebar lists (Explorer / Agent Dock / Workflow Dock),
-  -- move the selected item cursor rather than scrolling the viewport away from selection.
-  local SIDEBAR_SCROLL_FTS = {
-    snacks_picker_list = true,
-    NvimTree = true,
-    ["avim-agent-dock"] = true,
-    ["avim-workflow-dock"] = true,
-  }
-  local function wheel_sidebar(delta, fallback)
-    local mp = vim.fn.getmousepos()
-    local w = type(mp) == "table" and mp.winid or nil
-    if type(w) == "number" and w > 0 and vim.api.nvim_win_is_valid(w) then
-      local b = vim.api.nvim_win_get_buf(w)
-      local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
-      if SIDEBAR_SCROLL_FTS[ft] then
-        vim.schedule(function()
-          if not (vim.api.nvim_win_is_valid(w) and vim.api.nvim_buf_is_valid(b)) then
-            return
-          end
-          local line_cnt = vim.api.nvim_buf_line_count(b)
-          local cur = vim.api.nvim_win_get_cursor(w)
-          local next_row = math.max(1, math.min(line_cnt, cur[1] + delta))
-          pcall(vim.api.nvim_win_set_cursor, w, { next_row, cur[2] })
-        end)
-        return ""
-      end
-    end
-    return fallback
-  end
-
-  local keymaps = require("avim.core.keymaps")
-  keymaps.map_default("n", "<ScrollWheelDown>", function()
-    return wheel_sidebar(1, "<ScrollWheelDown>")
-  end, { expr = true, silent = true, desc = "Scroll (select next item in sidebars)" })
-  keymaps.map_default("n", "<ScrollWheelUp>", function()
-    return wheel_sidebar(-1, "<ScrollWheelUp>")
-  end, { expr = true, silent = true, desc = "Scroll (select prev item in sidebars)" })
 end
 
 return M

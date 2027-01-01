@@ -282,7 +282,7 @@ local ok_test, test_err = pcall(function()
     "}",
   }, tmp_user .. "/config.lua")
   vim.opt.showmode = true
-  pcall(vim.keymap.del, "n", "<leader>h")
+  pcall(vim.keymap.del, "n", "<leader>qh")
   local avim = require("avim")
   avim._reset_for_test()
   avim.setup()
@@ -292,12 +292,12 @@ local ok_test, test_err = pcall(function()
   assert_eq(avim.is_enabled("review"), false, "lua/user/config.lua modules.review=false applied")
   assert_eq(avim.is_enabled("dashboard"), false, "lua/user/config.lua modules.dashboard=false applied")
   assert_eq(avim.is_enabled("customize"), false, "lua/user/config.lua modules.customize=false applied")
-  assert_eq(vim.fn.maparg("<leader>h", "n"), "", "disabled dashboard does not bind broken <leader>h")
+  assert_eq(vim.fn.maparg("<leader>qh", "n"), "", "disabled dashboard does not bind broken <leader>qh")
   local hbuf, hwin = require("avim.ui.help").open()
   local htext = table.concat(vim.api.nvim_buf_get_lines(hbuf, 0, -1, false), "\n")
   vim.api.nvim_win_close(hwin, true)
   assert_true(htext:find("AVimCustomize", 1, true) == nil, "disabled customize hidden from Action Palette")
-  assert_true(htext:find("AVimDashboard", 1, true) == nil and htext:find("<leader>h", 1, true) == nil, "disabled dashboard <leader>h hidden from Action Palette")
+  assert_true(htext:find("AVimDashboard", 1, true) == nil and htext:find("<leader>qh", 1, true) == nil, "disabled dashboard <leader>qh hidden from Action Palette")
 
   -- 10. Malformed lua/user/config.lua field types degrade gracefully without aborting startup
   vim.g.avim_malformed_init_ran = nil

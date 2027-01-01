@@ -3,7 +3,6 @@
 
 local backup = require("avim.customize.backup")
 local baseline_mod = require("avim.customize.baseline")
-local job = require("avim.core.job")
 local platform = require("avim.core.platform")
 
 local M = {}
@@ -203,7 +202,12 @@ function M.verify_headless(on_done, opts)
           local trimmed = vim.trim(out)
           local detail = ("verification timed out after %dms"):format(timeout_ms)
           if trimmed ~= "" then
-            local tail = job.tail_lines(vim.split(trimmed, "\n", { plain = true }), 12)
+            local all_lines = vim.split(trimmed, "\n", { plain = true })
+            local start_idx = math.max(1, #all_lines - 11)
+            local tail = {}
+            for i = start_idx, #all_lines do
+              tail[#tail + 1] = all_lines[i]
+            end
             detail = detail .. "\nLast output:\n" .. table.concat(tail, "\n")
           end
           vim.notify("aVim customize verify FAILED: " .. detail, vim.log.levels.ERROR)

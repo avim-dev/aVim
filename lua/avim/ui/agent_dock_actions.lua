@@ -11,16 +11,15 @@ M.HELP_SECTIONS = {
   {
     title = "Navigation",
     items = {
-      { key = "j / k", desc = "Next / previous Agent (skips headers & dividers)" },
-      { key = "<Tab>", desc = "Jump between Installed and Discover sections" },
-      { key = "gg / G", desc = "Jump to first / last Agent" },
-      { key = "<C-h> / <C-l>", desc = "Switch focus between Explorer, Center, and Dock" },
+      { key = "j / k", desc = "Next / previous item" },
+      { key = "gg / G", desc = "Jump to first / last item" },
+      { key = "<C-h> / <C-l>", desc = "Switch focus between adjacent panes" },
     },
   },
   {
     title = "Launch & Open",
     items = {
-      { key = "<CR> / o / l", desc = "Launch / focus Agent in-place (or install hint)" },
+      { key = "<CR> / o / l", desc = "Launch / focus Agent (or run action)" },
       { key = "1 - 9", desc = "Instant launch installed Agent #1 - #9" },
       { key = "n", desc = "Spawn a new instance of highlighted Agent" },
       { key = "v / s / t", desc = "Open Agent in vertical split / horizontal split / new tab" },
@@ -31,20 +30,20 @@ M.HELP_SECTIONS = {
     items = {
       { key = "K / i", desc = "Inspect Agent details (role, path, jobs, configs)" },
       { key = "d", desc = "Set highlighted Agent as Main (default)" },
-      { key = "m", desc = "Assign global Role (Worker / Helper / Auditor / None)" },
+      { key = "m / p", desc = "Assign global Role / open Role Settings" },
       { key = "c", desc = "Edit highlighted Agent's CLI config files" },
       { key = "R / x", desc = "Restart / kill running instance of highlighted Agent" },
-      { key = "y", desc = "Copy binary path (or install command) to clipboard" },
+      { key = "a / D", desc = "Add custom CLI Agent / remove custom CLI" },
+      { key = "y", desc = "Copy executable path to clipboard" },
     },
   },
   {
-    title = "Filter & View",
+    title = "Filter & Refresh",
     items = {
       { key = "/  or  f", desc = "Filter Agents by name or vendor (<Esc> clears)" },
-      { key = "H", desc = "Toggle Discover section visibility" },
       { key = "r", desc = "Rescan PATH and refresh running statuses" },
       { key = "? / g?", desc = "Toggle this keymap help popup" },
-      { key = "q", desc = "Close CLI Agent Dock" },
+      { key = "q", desc = "Close CLI Agent List" },
     },
   },
 }
@@ -64,52 +63,18 @@ local function bind_close_keys(buf, win, extra_keys)
   end
 end
 
----Open the floating rounded Keymap Help popup for the CLI Agent Dock (`?` / `g?`).
----@return integer win, integer buf
+---Open buffer-local Keymap Help for the CLI Agent Dock (`?` / `g?`).
+---@return integer|nil win, integer|nil buf
 function M.show_help()
-  local buf = board.create_scratch("avim-help")
-  local ns = vim.api.nvim_create_namespace("avim_agent_dock_help")
-  local lines = { "" }
-  local spans_by_row = {}
-
-  local function push(segs)
-    local l, sp = board.build_row(segs)
-    lines[#lines + 1] = l
-    if sp and #sp > 0 then
-      spans_by_row[#lines] = sp
-    end
-  end
-
-  for idx, sec in ipairs(M.HELP_SECTIONS) do
-    if idx > 1 then
-      lines[#lines + 1] = ""
-    end
-    push({ { "  " }, { sec.title, "AVimSection" } })
-    for _, item in ipairs(sec.items) do
-      push({
-        { "    " },
-        { item.key, "AVimKey", 16 },
-        { "  " },
-        { item.desc, "AVimLabel" },
-      })
-    end
-  end
-  lines[#lines + 1] = ""
-  push({ { "  " }, { "Press ?, q, or <Esc> to close", "AVimMuted" } })
-
-  board.render(buf, ns, lines, spans_by_row)
-  local win = board.open_centered_float(buf, {
+  return board.show_keymap_help({
     title = " CLI Agent Dock · Keymaps ",
-    max_width = 74,
-    min_width = 56,
-    target_height = math.min(#lines + 1, 30),
-    min_height = 14,
+    ns = "avim_agent_dock_help",
+    sections = M.HELP_SECTIONS,
+    key_width = 16,
   })
-  bind_close_keys(buf, win, { "?" })
-  return win, buf
 end
 
----Open a floating Agent Info Card (`K` / `i`) inspecting binary path, running jobs, configs, and install command.
+---Open a floating Agent Info Card (`K` / `i`) inspecting binary path, running jobs, and configs.
 ---@param entry table
 ---@return integer|nil win, integer|nil buf
 function M.show_info(entry)
@@ -154,9 +119,6 @@ function M.show_info(entry)
   kv("Status:", status_label, status_hl)
   kv("Command:", entry.spawn_cmd or entry.id)
   kv("Executable:", entry.resolved_path or "(not found on PATH)", entry.resolved_path and "AVimLabel" or "AVimMuted")
-  if entry.install then
-    kv("Install:", entry.install, "AVimMuted")
-  end
 
   -- Running instances detail
   local active_jobs = {}
@@ -224,7 +186,7 @@ function M.find_content_win(exclude_win)
     if w ~= exclude_win and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
       local b = vim.api.nvim_win_get_buf(w)
       local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
-      if ft ~= "NvimTree" and ft ~= "neo-tree" and ft ~= "avim-agent-dock" and ft ~= "avim-workflow-dock" and ft ~= "avim-spacer" then
+      if not board.is_sidebar_ft(ft) then
         return w
       end
     end
@@ -275,6 +237,7 @@ function M.assign_role(entry, ensure_registered, on_refresh)
     { id = "worker", label = "Worker    — Primary executor & code builder" .. (has.worker and "  [active]" or "") },
     { id = "helper", label = "Helper    — Read-only file / docs / web assistant" .. (has.helper and "  [active]" or "") },
     { id = "auditor", label = "Auditor   — Independent quality gatekeeper & critic" .. (has.auditor and "  [active]" or "") },
+    { id = "wiki", label = "Wiki      — Dedicated Wiki vault & incremental sync" .. (has.wiki and "  [active]" or "") },
     { id = "none", label = "None      — Clear secondary roles (manual summon only)" },
   }
   vim.ui.select(items, {
@@ -364,22 +327,21 @@ function M.restart_agent(entry, on_refresh)
   return false
 end
 
----Copy executable path (installed) or install command (discover) to clipboard.
+---Copy executable path to clipboard.
 ---@param entry table
 ---@return boolean
 function M.yank(entry)
   if type(entry) ~= "table" then
     return false
   end
-  local text = entry.resolved_path or entry.install
+  local text = entry.resolved_path
   if not text or text == "" then
-    vim.notify("aVim: nothing to copy for " .. tostring(entry.name), vim.log.levels.INFO)
+    vim.notify("aVim: no executable path to copy for " .. tostring(entry.name), vim.log.levels.INFO)
     return false
   end
   pcall(vim.fn.setreg, "+", text)
   pcall(vim.fn.setreg, '"', text)
-  local kind = entry.resolved_path and "executable path" or "install command"
-  vim.notify(("aVim: copied %s — %s"):format(kind, text), vim.log.levels.INFO)
+  vim.notify(("aVim: copied executable path — %s"):format(text), vim.log.levels.INFO)
   return true
 end
 

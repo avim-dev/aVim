@@ -12,6 +12,86 @@ M.loaded = false
 M.merge_plugin_opts = spec_runner.merge_plugin_opts
 M.validate_and_run_spec = spec_runner.validate_and_run_spec
 
+---Build lazy.nvim setup options. Interactive launches keep `install.missing = false` so
+---startup never hijacks the editor with the plugin install/update UI (users trigger `<leader>L`
+---or `:Lazy sync` manually); headless CI bootstrap retains `install.missing = true`.
+---@param lazy_root string
+---@param is_std_config boolean
+---@param user_opts? table
+---@param interactive? boolean
+---@return table
+function M.build_setup_opts(lazy_root, is_std_config, user_opts, interactive)
+  if interactive == nil then
+    interactive = #vim.api.nvim_list_uis() > 0
+  end
+  return vim.tbl_deep_extend("force", {
+    root = lazy_root,
+    lockfile = platform.config_root() .. "/lazy-lock.json",
+    defaults = {
+      lazy = false,
+      version = false,
+    },
+    install = {
+      missing = (not interactive) and (not vim.g.avim_no_bootstrap),
+      colorscheme = { "loong", "habamax" },
+    },
+    checker = {
+      enabled = false,
+    },
+    change_detection = {
+      notify = false,
+    },
+    performance = {
+      rtp = {
+        reset = is_std_config,
+        paths = { platform.config_root() },
+        disabled_plugins = {
+          "gzip",
+          "netrwPlugin",
+          "tarPlugin",
+          "tohtml",
+          "tutor",
+          "zipPlugin",
+        },
+      },
+    },
+  }, type(user_opts) == "table" and user_opts or {})
+end
+
+local function notify_missing_plugins_later()
+  local group = vim.api.nvim_create_augroup("avim_lazy_missing_hint", { clear = true })
+  vim.api.nvim_create_autocmd("VimEnter", {
+    group = group,
+    once = true,
+    callback = function()
+      vim.schedule(function()
+        local ok_cfg, lcfg = pcall(require, "lazy.core.config")
+        if not (ok_cfg and type(lcfg) == "table" and type(lcfg.plugins) == "table") then
+          return
+        end
+        local missing = {}
+        for name, p in pairs(lcfg.plugins) do
+          if type(p) == "table" and p.enabled ~= false and type(p._) == "table" and not p._.installed then
+            missing[#missing + 1] = name
+          end
+        end
+        if #missing > 0 then
+          table.sort(missing)
+          local preview = table.concat(missing, ", ", 1, math.min(3, #missing))
+          if #missing > 3 then
+            preview = preview .. (", +%d more"):format(#missing - 3)
+          end
+          vim.notify(
+            ("aVim: %d plugin(s) not installed (%s) — press <leader>L or run :Lazy sync"):format(#missing, preview),
+            vim.log.levels.INFO
+          )
+        end
+      end)
+    end,
+    desc = "Show calm non-blocking hint when plugins are missing instead of auto-opening Lazy UI",
+  })
+end
+
 ---@param user_opts? table
 ---@param extras? table<string, boolean>
 function M.setup(user_opts, extras)
@@ -22,12 +102,13 @@ function M.setup(user_opts, extras)
   local lazypath = lazy_root .. "/lazy.nvim"
   local uv = vim.uv or vim.loop
 
+  if vim.g.avim_no_bootstrap then
+    spec_runner.fallback_load_local_plugins(extras)
+    M.loaded = true
+    return
+  end
+
   if not uv.fs_stat(lazypath) then
-    if vim.g.avim_no_bootstrap then
-      spec_runner.fallback_load_local_plugins(extras)
-      M.loaded = true
-      return
-    end
     local git_exe = platform.resolve_executable("git")
     if not git_exe then
       vim.notify("aVim: git not found on PATH; cannot bootstrap lazy.nvim (offline fallback active)", vim.log.levels.WARN)
@@ -124,38 +205,8 @@ function M.setup(user_opts, extras)
     end
   end
 
-  local opts = vim.tbl_deep_extend("force", {
-    root = lazy_root,
-    lockfile = platform.config_root() .. "/lazy-lock.json",
-    defaults = {
-      lazy = false,
-      version = false,
-    },
-    install = {
-      missing = not vim.g.avim_no_bootstrap,
-      colorscheme = { "loong", "habamax" },
-    },
-    checker = {
-      enabled = false,
-    },
-    change_detection = {
-      notify = false,
-    },
-    performance = {
-      rtp = {
-        reset = is_std_config,
-        paths = { platform.config_root() },
-        disabled_plugins = {
-          "gzip",
-          "netrwPlugin",
-          "tarPlugin",
-          "tohtml",
-          "tutor",
-          "zipPlugin",
-        },
-      },
-    },
-  }, type(user_opts) == "table" and user_opts or {})
+  local interactive = #vim.api.nvim_list_uis() > 0
+  local opts = M.build_setup_opts(lazy_root, is_std_config, user_opts, interactive)
 
   local cs_before_lazy = vim.g.colors_name
   vim.g.avim_lazy_fallback_cs = nil
@@ -163,9 +214,14 @@ function M.setup(user_opts, extras)
   if not ok_setup then
     vim.notify("aVim: lazy.setup failed (falling back to local core plugins): " .. tostring(setup_err), vim.log.levels.ERROR)
     spec_runner.fallback_load_local_plugins(extras)
-  elseif (cs_before_lazy == nil or cs_before_lazy == "" or cs_before_lazy == "default") and vim.g.colors_name == "habamax" then
-    -- lazy.nvim sets `habamax` as a temporary install-UI fallback; let avim.ui.theme still apply `loong`
-    vim.g.avim_lazy_fallback_cs = true
+  else
+    if (cs_before_lazy == nil or cs_before_lazy == "" or cs_before_lazy == "default") and vim.g.colors_name == "habamax" then
+      -- lazy.nvim sets `habamax` as a temporary install-UI fallback; let avim.ui.theme still apply `loong`
+      vim.g.avim_lazy_fallback_cs = true
+    end
+    if interactive and opts.install and opts.install.missing == false then
+      notify_missing_plugins_later()
+    end
   end
   M.loaded = true
 end

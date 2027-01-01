@@ -6,6 +6,7 @@
 local actions = require("avim.core.actions")
 local agent = require("avim.agent")
 local agent_dock = require("avim.ui.agent_dock")
+local board = require("avim.ui.board")
 local fs = require("avim.core.fs")
 local platform = require("avim.core.platform")
 local project = require("avim.core.project")
@@ -15,25 +16,29 @@ local workflow_dock = require("avim.ui.workflow_dock")
 local M = {}
 
 local wired = false
+local transitioning_depth = 0
+
+---Return whether a layout transition (`with_atomic_layout`) is currently in progress.
+---@return boolean
+function M.is_transitioning()
+  return transitioning_depth > 0
+end
 
 local function set_chrome_suspended(flag)
-  local cf = package.loaded["loong.card_frame"]
-  if type(cf) == "table" and type(cf.suspend) == "function" then
-    pcall(cf.suspend, flag)
-  end
-  local ws = package.loaded["loong.winsep"]
-  if type(ws) == "table" and type(ws.suspend) == "function" then
-    pcall(ws.suspend, flag)
+  local loong = package.loaded["loong"]
+  if type(loong) == "table" and type(loong.suspend_chrome) == "function" then
+    pcall(loong.suspend_chrome, flag)
   end
 end
 
 local function refresh_chrome(sync)
-  local cf = package.loaded["loong.card_frame"]
-  if type(cf) == "table" and type(cf.update) == "function" then
+  pcall(vim.api.nvim_exec_autocmds, "User", { pattern = "AVimModeChanged" })
+  local loong = package.loaded["loong"]
+  if type(loong) == "table" and type(loong.refresh_chrome) == "function" then
     if sync then
-      pcall(cf.update)
+      pcall(loong.refresh_chrome)
     else
-      vim.schedule(cf.update)
+      vim.schedule(loong.refresh_chrome)
     end
   end
   if sync then
@@ -45,31 +50,45 @@ local function refresh_chrome(sync)
   end
 end
 
----Execute a full layout transition atomically without intermediate redraw flashes.
+---Execute a full layout transition atomically without intermediate redraw flashes
+---or synchronous cmdheight=0 Hit-Enter prompts from mid-transition vim.notify calls.
 ---@param fn fun()
 ---@return boolean ok, any err
 local function with_atomic_layout(fn)
   local prev_lr = vim.o.lazyredraw
+  local prev_notify = vim.notify
+  local queued_notifs = {}
   vim.o.lazyredraw = true
+  transitioning_depth = transitioning_depth + 1
   set_chrome_suspended(true)
+  vim.notify = function(msg, level, nopts)
+    queued_notifs[#queued_notifs + 1] = { msg = msg, level = level, opts = nopts }
+  end
+
   local ok, err = pcall(fn)
+
+  vim.notify = prev_notify
   set_chrome_suspended(false)
+  transitioning_depth = math.max(0, transitioning_depth - 1)
   refresh_chrome(true)
   vim.o.lazyredraw = prev_lr
   if #vim.api.nvim_list_uis() > 0 then
     pcall(vim.cmd, "redraw")
   end
-  return ok, err
-end
 
-local function apply_terminal_wo(win)
-  if win and vim.api.nvim_win_is_valid(win) then
-    pcall(vim.api.nvim_set_option_value, "number", false, { scope = "local", win = win })
-    pcall(vim.api.nvim_set_option_value, "relativenumber", false, { scope = "local", win = win })
-    pcall(vim.api.nvim_set_option_value, "signcolumn", "no", { scope = "local", win = win })
-    pcall(vim.api.nvim_set_option_value, "cursorline", false, { scope = "local", win = win })
-    pcall(vim.api.nvim_set_option_value, "wrap", false, { scope = "local", win = win })
+  if #queued_notifs > 0 then
+    local flush = function()
+      for _, item in ipairs(queued_notifs) do
+        pcall(vim.notify, item.msg, item.level, item.opts)
+      end
+    end
+    if #vim.api.nvim_list_uis() > 0 then
+      vim.schedule(flush)
+    else
+      flush()
+    end
   end
+  return ok, err
 end
 
 local function apply_editor_wo(win)
@@ -81,9 +100,7 @@ local function apply_editor_wo(win)
   end
 end
 
-local function is_explorer_ft(ft)
-  return ft == "snacks_picker_list" or ft == "snacks_picker_input" or ft == "snacks_layout_box" or ft == "NvimTree"
-end
+local is_explorer_ft = board.is_explorer_ft
 
 local function close_explorer_in_tab(tab)
   local ok_exp, explorer = pcall(require, "avim.explorer")
@@ -132,7 +149,11 @@ local function collapse_tab_to_single_win(tab)
     host_win = wins[1] or vim.api.nvim_get_current_win()
   end
 
+  local pg = package.loaded["avim.ui.pane_group"]
   for _, w in ipairs(wins) do
+    if type(pg) == "table" and type(pg.detach) == "function" then
+      pg.detach(w)
+    end
     if w ~= host_win and vim.api.nvim_win_is_valid(w) and #vim.api.nvim_tabpage_list_wins(tab) > 1 then
       pcall(vim.api.nvim_win_close, w, true)
     end
@@ -244,17 +265,105 @@ local function get_ab()
   return nil
 end
 
+local function is_blank_normal_buf(buf)
+  if not (buf and vim.api.nvim_buf_is_valid(buf)) then
+    return false
+  end
+  if vim.bo[buf].buftype ~= "" or vim.bo[buf].filetype ~= "" or vim.bo[buf].modified then
+    return false
+  end
+  if vim.api.nvim_buf_get_name(buf) ~= "" then
+    return false
+  end
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, 2, false)
+  return #lines <= 1 and (lines[1] == nil or lines[1] == "")
+end
+
+---Find an active non-sidebar editing window in `tab` that already belongs to `root`.
+---@param tab integer
+---@param root string
+---@return integer|nil
+local function find_active_code_win(tab, root)
+  local candidates = {}
+  local cur_win = vim.api.nvim_get_current_win()
+  if vim.api.nvim_win_is_valid(cur_win) and vim.api.nvim_win_get_tabpage(cur_win) == tab then
+    candidates[#candidates + 1] = cur_win
+  end
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
+    if w ~= cur_win then
+      candidates[#candidates + 1] = w
+    end
+  end
+  for _, w in ipairs(candidates) do
+    if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
+      local b = vim.api.nvim_win_get_buf(w)
+      if vim.api.nvim_buf_is_valid(b) then
+        local ft = vim.bo[b].filetype
+        local bt = vim.bo[b].buftype
+        if bt == "" and ft ~= "avim-dashboard" and not is_explorer_ft(ft)
+          and ft ~= agent_dock.FILETYPE and ft ~= workflow_dock.FILETYPE
+        then
+          local bname = vim.api.nvim_buf_get_name(b)
+          if bname == "" or platform.is_subpath(bname, root) then
+            return w
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
 ---Mode 1: Coding Layout
----  Left  : File Tree (NvimTree)
+---  Left  : File Tree (snacks.explorer)
 ---  Right : Edit Buffer (existing project file, spec.md/README.md, or clean buffer)
 ---@param opts? { root?: string }
 function M.open_code(opts)
   opts = opts or {}
   local ok, err = with_atomic_layout(function()
+    local tab = vim.api.nvim_get_current_tabpage()
+    local root = opts.root or project.workspace_root() or project.root()
+
+    -- Already in Coding layout for this project: idempotently ensure File Tree is open
+    -- and focus the active editing window without tearing down buffers.
+    if vim.t[tab].avim_mode == "code" then
+      local keep_win = find_active_code_win(tab, root)
+      if keep_win then
+        vim.api.nvim_set_current_win(keep_win)
+        if actions.mod_enabled("explorer") then
+          local ok_exp, explorer = pcall(require, "avim.explorer")
+          if ok_exp and type(explorer.open_sidebar) == "function" then
+            explorer.open_sidebar({ root = root, focus = false, defer_git = true })
+          end
+        end
+        if vim.api.nvim_win_is_valid(keep_win) then
+          apply_editor_wo(keep_win)
+          vim.api.nvim_set_current_win(keep_win)
+          pcall(vim.cmd, "stopinsert")
+        end
+        return
+      end
+    end
+
     local host_win, detected_root = prepare_mode_host("code")
-    local root = opts.root or detected_root
+    root = opts.root or detected_root
     local edit_win = host_win
     vim.api.nvim_set_current_win(edit_win)
+
+    -- Left FIRST: anchor the File Tree before opening the edit file so the right pane
+    -- loads directly at its final position and width without a full-width flash/jump.
+    if actions.mod_enabled("explorer") then
+      local ok_exp, explorer = pcall(require, "avim.explorer")
+      if ok_exp and type(explorer.open_sidebar) == "function" then
+        explorer.open_sidebar({ root = root, focus = false, defer_git = true })
+      end
+    end
+
+    if vim.api.nvim_win_is_valid(edit_win) then
+      vim.api.nvim_set_current_win(edit_win)
+    else
+      edit_win = vim.api.nvim_get_current_win()
+    end
 
     -- Right: load an existing real buffer inside `root`, a canonical project file, or a clean editing buffer
     local existing_buf = find_existing_edit_buf(root)
@@ -263,19 +372,10 @@ function M.open_code(opts)
     else
       local candidate = pick_initial_project_file(root)
       if candidate then
-        fs.open_file(candidate)
-        edit_win = vim.api.nvim_get_current_win()
-      else
+        fs.open_file(candidate, edit_win)
+      elseif not is_blank_normal_buf(vim.api.nvim_win_get_buf(edit_win)) then
         vim.cmd("enew")
         edit_win = vim.api.nvim_get_current_win()
-      end
-    end
-
-    -- Left: File Tree
-    if actions.mod_enabled("explorer") then
-      local ok_exp, explorer = pcall(require, "avim.explorer")
-      if ok_exp and type(explorer.open_sidebar) == "function" then
-        explorer.open_sidebar({ root = root, focus = false, defer_git = true })
       end
     end
 
@@ -292,7 +392,7 @@ function M.open_code(opts)
 end
 
 ---Mode 2: Agent Layout
----  Left  : Agent List (installed + discover uninstalled + role assignment via d/m)
+---  Left  : Agent List (installed CLIs + custom CLI import + role assignment via d/m)
 ---  Right : Live Agent Terminal Buffer
 ---@param opts? { root?: string }
 function M.open_agent(opts)
@@ -307,6 +407,19 @@ function M.open_agent(opts)
     agent_win = host_win
     vim.api.nvim_set_current_win(agent_win)
 
+    -- Left FIRST: pin Agent List before spawning the CLI Agent so the terminal PTY boots
+    -- at its exact final width without a full-width flash or mid-boot SIGWINCH resize.
+    local dock_w = math.min(34, math.max(28, math.floor(vim.o.columns * 0.24)))
+    dock_win = agent_dock.open({
+      side = "left",
+      focus = false,
+      width = dock_w,
+    })
+
+    if vim.api.nvim_win_is_valid(agent_win) then
+      vim.api.nvim_set_current_win(agent_win)
+    end
+
     -- Right: launch/focus MAIN (or most recently running) CLI Agent in the main pane
     local ab = get_ab()
     local runnable = agent.runnable_profiles()
@@ -317,26 +430,17 @@ function M.open_agent(opts)
       if #running > 0 and running[1].profile then
         target_prof = running[1].profile
       end
-      local bufnr = ab.open(target_prof, { smods = {}, cwd = root })
+      local bufnr = ab.open(target_prof, { smods = {}, cwd = root, defer_insert = true })
       if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
         agent_win = vim.api.nvim_get_current_win()
-        apply_terminal_wo(agent_win)
         agent.mark_focused(bufnr)
         launched_agent = true
+        agent_dock.refresh_all()
       end
     else
       vim.cmd("enew")
       agent_win = vim.api.nvim_get_current_win()
     end
-
-    -- Left: pinned Agent List (DISCOVER collapsed by default for clean vertical rhythm; press `H` to expand)
-    local dock_w = math.min(34, math.max(28, math.floor(vim.o.columns * 0.24)))
-    dock_win = agent_dock.open({
-      side = "left",
-      focus = not launched_agent,
-      width = dock_w,
-      show_discover = false,
-    })
 
     if launched_agent and vim.api.nvim_win_is_valid(agent_win) then
       vim.api.nvim_set_current_win(agent_win)
@@ -366,8 +470,22 @@ function M.open_workflow(opts)
 
   local snap = roles.snapshot()
   local wf_id = opts.workflow or snap.default_workflow or "sdd"
-  if wf_id ~= "sdd" and wf_id ~= "audit" and wf_id ~= "wiki" then
+  if type(wf_id) ~= "string" or wf_id == "" then
     wf_id = "sdd"
+  elseif wf_id ~= "sdd" and wf_id ~= "audit" and wf_id ~= "wiki" then
+    local ok_ap, ap = pcall(require, "agent-powers")
+    local valid_user = false
+    if ok_ap and type(ap) == "table" and type(ap.workflows) == "function" then
+      for _, wf in ipairs(ap.workflows()) do
+        if wf.name == wf_id then
+          valid_user = true
+          break
+        end
+      end
+    end
+    if not valid_user then
+      wf_id = "sdd"
+    end
   end
 
   local ok_wf, wf_mod = pcall(require, "avim.workflow")
@@ -381,6 +499,20 @@ function M.open_workflow(opts)
     local host_win, detected_root = prepare_mode_host("workflow")
     local root = opts.root or detected_root
     vim.api.nvim_set_current_win(host_win)
+
+    -- Left FIRST: pin Workflow List before launching the Workflow Agent + Live Docs so every
+    -- pane lands at its final geometry on the first painted frame with zero jump/resize stutter.
+    local dock_w = math.min(32, math.max(26, math.floor(vim.o.columns * 0.22)))
+    local dock_win = workflow_dock.open({
+      side = "left",
+      focus = false,
+      width = dock_w,
+    })
+
+    if vim.api.nvim_win_is_valid(host_win) then
+      vim.api.nvim_set_current_win(host_win)
+    end
+
     local wf_buf = wf_mod.open_workflow(wf_id, {
       root = root,
       keep_workflow_dock = true,
@@ -388,14 +520,6 @@ function M.open_workflow(opts)
       defer_insert = true,
     })
     local active_win = vim.api.nvim_get_current_win()
-
-    -- Pin Workflow List cleanly on the Left so users can switch workflows, open presets, or add custom workflows
-    local dock_w = math.min(32, math.max(26, math.floor(vim.o.columns * 0.22)))
-    local dock_win = workflow_dock.open({
-      side = "left",
-      focus = not (wf_buf and vim.api.nvim_buf_is_valid(wf_buf)),
-      width = dock_w,
-    })
 
     -- Give the active Workflow Agent pane generous horizontal room when Live Docs is split beside it
     if wf_buf and vim.api.nvim_buf_is_valid(wf_buf) and vim.api.nvim_win_is_valid(active_win) then
@@ -409,6 +533,7 @@ function M.open_workflow(opts)
         local avail = math.max(60, vim.o.columns - dock_w - #right_wins)
         pcall(vim.api.nvim_win_set_width, active_win, math.floor(avail * 0.56))
       end
+      workflow_dock.refresh_all()
       vim.api.nvim_set_current_win(active_win)
       focus_insert_win = active_win
     elseif dock_win and vim.api.nvim_win_is_valid(dock_win) then
@@ -424,6 +549,28 @@ function M.open_workflow(opts)
   end
 end
 
+---Context-aware toggle for the active layout's left sidebar (`<leader>e` / `:AVimSidebar`):
+---  - Agent layout    -> toggles left CLI Agent List
+---  - Workflow layout -> toggles left Workflow List
+---  - Coding / other  -> toggles left File Tree
+---@return boolean opened
+function M.toggle_sidebar()
+  local cur_mode = vim.t[vim.api.nvim_get_current_tabpage()].avim_mode
+  if cur_mode == "agent" then
+    return agent_dock.toggle({ side = "left" })
+  elseif cur_mode == "workflow" then
+    return workflow_dock.toggle({ side = "left" })
+  end
+  if actions.mod_enabled("explorer") then
+    local ok_exp, explorer = pcall(require, "avim.explorer")
+    if ok_exp and type(explorer.toggle) == "function" then
+      return explorer.toggle()
+    end
+  end
+  vim.notify("aVim: explorer module is disabled", vim.log.levels.WARN)
+  return false
+end
+
 function M.setup()
   if wired then
     return
@@ -434,6 +581,15 @@ function M.setup()
   vim.api.nvim_create_user_command("AVimAgentMode", function() M.open_agent() end, { desc = "Enter Agent mode layout" })
   vim.api.nvim_create_user_command("AVimWorkflowMode", function() M.open_workflow() end, { desc = "Enter Workflow mode layout" })
   vim.api.nvim_create_user_command("AVimModeExit", function() M.exit_layout() end, { desc = "Exit active mode layout and return to Dashboard" })
+  vim.api.nvim_create_user_command("AVimSidebar", function() M.toggle_sidebar() end, { desc = "Toggle active layout left sidebar (Explorer / Agents / Workflows)" })
+
+  -- Context-aware primary sidebar toggle (<leader>e, LazyVim-aligned)
+  actions.map("n", "<leader>e", "<cmd>AVimSidebar<cr>", {
+    group = "Project",
+    desc = "Sidebar",
+    label = "Toggle active layout sidebar (:AVimSidebar)",
+    cmd = "AVimSidebar",
+  })
 
   -- Preset mode layout submenu (<leader>l*)
   actions.map("n", "<leader>lc", "<cmd>AVimCode<cr>", {
@@ -455,8 +611,9 @@ function M.setup()
     label = "Enter Workflow layout (:AVimWorkflowMode)",
     cmd = "AVimWorkflowMode",
   })
-  actions.map("n", "<leader>ql", "<cmd>AVimModeExit<cr>", {
+  actions.register({
     group = "Editor & System",
+    key = ":AVimModeExit",
     desc = "Exit layout",
     label = "Exit active layout and return to Dashboard (:AVimModeExit)",
     cmd = "AVimModeExit",

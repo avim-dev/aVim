@@ -352,7 +352,10 @@ local ok_test, test_err = pcall(function()
   local default_dcfg = vim.diagnostic.config()
   assert_eq(default_dcfg.severity_sort, true, "stock Neovim 0.13 receives aVim severity_sort=true default")
   assert_true(type(default_dcfg.virtual_text) == "table" and default_dcfg.virtual_text.prefix == "●", "stock Neovim 0.13 receives aVim virtual_text default")
-  assert_true(type(default_dcfg.float) == "table" and default_dcfg.float.border == "single", "stock Neovim 0.13 receives square single float default")
+  local want_fb = (vim.fn.exists("+winborder") == 1 and type(vim.o.winborder) == "string" and vim.o.winborder ~= "")
+      and vim.o.winborder
+    or "solid"
+  assert_true(type(default_dcfg.float) == "table" and default_dcfg.float.border == want_fb, "stock Neovim 0.13 receives harmonized diagnostic float border default")
 
   -- Explicit opts.diagnostic = { false, false, false } is strictly respected
   local user_next_diag_called = false

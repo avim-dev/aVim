@@ -528,8 +528,67 @@ local function register_commands()
   end, { bang = true, nargs = "?", desc = "Send file-level architecture or style review comment to Agent" })
 end
 
+local function refresh_git_surfaces()
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) and vim.api.nvim_buf_is_loaded(b) and vim.bo[b].buftype == "" and not vim.bo[b].modified then
+      pcall(vim.api.nvim_buf_call, b, function()
+        vim.cmd("silent! checktime")
+      end)
+    end
+  end
+  local ok_gs, gs = pcall(require, "gitsigns")
+  if ok_gs and type(gs.refresh) == "function" then
+    pcall(gs.refresh)
+  end
+  refresh_if_open(nil)
+  pcall(vim.cmd.redrawstatus)
+end
+
+---Open floating LazyGit via `snacks.lazygit` in project root (or current file dir when `use_file_dir == true`).
+---@param use_file_dir? boolean
+function M.lazygit(use_file_dir)
+  if not platform.resolve_executable("lazygit") then
+    vim.notify(
+      "aVim: 'lazygit' not found on PATH. Install with:\n"
+        .. "  Windows: winget install JesseDuffield.lazygit  (or: scoop install lazygit)\n"
+        .. "  macOS:   brew install lazygit\n"
+        .. "  Linux:   https://github.com/jesseduffield/lazygit#installation",
+      vim.log.levels.WARN
+    )
+    return
+  end
+  local cwd = nil
+  if use_file_dir then
+    local buf_name = vim.api.nvim_buf_get_name(0)
+    cwd = (buf_name ~= "" and vim.bo.buftype == "") and vim.fs.dirname(buf_name) or vim.fn.getcwd()
+  else
+    cwd = project.root()
+  end
+  local ok_s, snacks = pcall(require, "snacks")
+  if ok_s and type(snacks) == "table" and type(snacks.lazygit) == "table" and type(snacks.lazygit.open) == "function" then
+    snacks.lazygit.open({
+      cwd = cwd,
+      win = {
+        position = "float",
+        border = require("avim.ui.board").float_border(),
+        on_close = function()
+          vim.schedule(refresh_git_surfaces)
+        end,
+      },
+    })
+    return
+  end
+  vim.notify("aVim: snacks.nvim is not installed yet (run :Lazy sync)", vim.log.levels.WARN)
+end
+
 local function register_actions()
+  vim.api.nvim_create_user_command("AVimLazyGit", function(cmd_opts)
+    M.lazygit(cmd_opts.bang)
+  end, { bang = true, desc = "Open floating LazyGit via snacks.lazygit (! = current file dir)" })
+
   local actions = require("avim.core.actions")
+  actions.map("n", "<leader>gg", function() M.lazygit(false) end, { group = "Review", module = "review", desc = "LazyGit (Root)", label = "Open LazyGit in project root (:AVimLazyGit)", cmd = "AVimLazyGit" })
+  actions.map("n", "<leader>gG", function() M.lazygit(true) end, { group = "Review", module = "review", desc = "LazyGit (cwd)", label = "Open LazyGit in current file dir (:AVimLazyGit!)", cmd = "AVimLazyGit!" })
   actions.map("n", "<leader>gr", "<cmd>AVimReview<cr>", { group = "Review", module = "review", desc = "Diff review", label = "Open Git Diff Review workbench (sidebar: c/s/X/R/q)", cmd = "AVimReview" })
   actions.register_many({
     { group = "Review", module = "review", key = ":AVimReviewFileComment", label = "Send file-level review comment to Agent (sidebar: c)", cmd = "AVimReviewFileComment" },
@@ -551,6 +610,30 @@ local function register_actions()
           gs.toggle_current_line_blame()
         else
           vim.notify("aVim: gitsigns.nvim is not loaded", vim.log.levels.INFO)
+        end
+      end,
+    },
+    {
+      group = "Review",
+      module = "gitsigns",
+      key = "]h",
+      label = "Jump to next Git hunk (gitsigns.nvim)",
+      cmd = function()
+        local ok_gs, gs = pcall(require, "gitsigns")
+        if ok_gs and type(gs.nav_hunk) == "function" then
+          gs.nav_hunk("next")
+        end
+      end,
+    },
+    {
+      group = "Review",
+      module = "gitsigns",
+      key = "[h",
+      label = "Jump to previous Git hunk (gitsigns.nvim)",
+      cmd = function()
+        local ok_gs, gs = pcall(require, "gitsigns")
+        if ok_gs and type(gs.nav_hunk) == "function" then
+          gs.nav_hunk("prev")
         end
       end,
     },

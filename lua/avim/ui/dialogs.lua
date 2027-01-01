@@ -1,6 +1,7 @@
--- Centered floating dialogs (`vim.ui.select`, `vim.ui.input`, and Yes/No confirm) for aVim.
--- Keeps confirmation and choice prompts visible in the center of the editor instead of the
--- bottom statusline/cmdheight=0 bar, harmonized with the active colorscheme (`AVimBorder`/`AVimTitle`).
+-- Centered floating confirmation card (`M.confirm`) and `snacks.nvim`-backed `vim.ui.select` / `vim.ui.input`.
+-- Delegates general selection and completion-aware text input to `snacks.picker.select` and `snacks.input`,
+-- while keeping a crisp single-key (`y`/`d`/`n`) centered confirmation card for Quit, Unsaved Changes,
+-- and `y/N` prompts (falling back cleanly to stock Neovim UI when offline or headless).
 
 local board = require("avim.ui.board")
 
@@ -44,11 +45,12 @@ end
 local function open_dialog_win(buf, opts)
   local max_w = math.max(24, vim.o.columns - 6)
   local max_h = math.max(3, vim.o.lines - 6)
-  local width = math.min(max_w, math.max(opts.min_width or 36, opts.width or 48))
+  local width = math.min(max_w, math.max(opts.min_width or 36, opts.width or 44))
   local height = math.min(max_h, math.max(1, opts.height or 5))
   local row = math.max(1, math.floor((vim.o.lines - height) / 2) - 1)
   local col = math.max(1, math.floor((vim.o.columns - width) / 2))
 
+  local border = board.float_border()
   local win_cfg = {
     relative = "editor",
     width = width,
@@ -56,7 +58,7 @@ local function open_dialog_win(buf, opts)
     row = row,
     col = col,
     style = "minimal",
-    border = "solid",
+    border = border,
     title = opts.title,
     title_pos = "center",
     zindex = opts.zindex or 80,
@@ -67,13 +69,28 @@ local function open_dialog_win(buf, opts)
   end
 
   local win = vim.api.nvim_open_win(buf, true, win_cfg)
-  vim.wo[win].cursorline = opts.cursorline ~= false
+  vim.wo[win].cursorline = opts.cursorline == true
   vim.wo[win].wrap = opts.wrap == true
   vim.wo[win].winhighlight = "Normal:NormalFloat,FloatBorder:AVimFloatBorder,FloatTitle:AVimFloatTitle,FloatFooter:AVimFloatFooter"
   return win
 end
 
----Open a centered floating confirmation dialog with crisp choices and instant shortcut keys.
+local function choice_hls(choice)
+  if choice.hl == "AVimBadgeError" then
+    return "AVimDialogBtnSelDanger", "AVimDialogKeyDanger"
+  elseif choice.hl == "AVimBadgeActive" then
+    return "AVimDialogBtnSelOk", "AVimDialogKeyOk"
+  end
+  return "AVimDialogBtnSel", "AVimDialogKey"
+end
+
+local function format_choice_parts(choice, idx)
+  local key_char = (type(choice.key) == "string" and choice.key ~= "") and choice.key:upper() or tostring(idx)
+  local lbl = tostring(choice.label or "")
+  return key_char, lbl
+end
+
+---Open a light, airy centered floating confirmation card with crisp shortcut keys.
 ---@param opts { title?: string, message?: string, choices?: { id: string, label: string, key?: string, hl?: string }[] }
 ---@param on_choice fun(choice: table|nil)
 ---@return integer win, integer buf
@@ -89,8 +106,23 @@ function M.confirm(opts, on_choice)
   local ns = vim.api.nvim_create_namespace("avim_dialog_confirm")
   local settled = false
   local sel_idx = 1
-  local choice_rows = {}
+  local choice_hits = {} -- list of { idx, row, start_col, end_col }
   local win = nil
+  local saved_guicursor = nil
+
+  local function restore_cursor()
+    if saved_guicursor ~= nil then
+      pcall(function() vim.o.guicursor = saved_guicursor end)
+      saved_guicursor = nil
+    end
+  end
+
+  local function hide_cursor()
+    if #vim.api.nvim_list_uis() > 0 and saved_guicursor == nil then
+      saved_guicursor = vim.o.guicursor
+      pcall(function() vim.o.guicursor = "a:ver1-AVimDialogCursor" end)
+    end
+  end
 
   local msg_lines = {}
   if type(opts.message) == "string" and vim.trim(opts.message) ~= "" then
@@ -99,21 +131,37 @@ function M.confirm(opts, on_choice)
     end
   end
 
-  local max_line_w = vim.fn.strdisplaywidth(opts.title or "Confirm") + 6
-  for _, l in ipairs(msg_lines) do
-    max_line_w = math.max(max_line_w, vim.fn.strdisplaywidth(l) + 6)
-  end
-  for _, c in ipairs(choices) do
-    max_line_w = math.max(max_line_w, vim.fn.strdisplaywidth(c.label) + 12)
+  local btn_gap = 3
+  local horiz_btns_w = 0
+  local max_btn_w = 0
+  for i, c in ipairs(choices) do
+    local key_char, lbl = format_choice_parts(c, i)
+    local bw = vim.fn.strdisplaywidth("  " .. key_char .. "  " .. lbl .. "  ")
+    max_btn_w = math.max(max_btn_w, bw)
+    horiz_btns_w = horiz_btns_w + bw + (i > 1 and btn_gap or 0)
   end
 
-  local total_h = 2 + (#msg_lines > 0 and (#msg_lines + 1) or 0) + #choices
+  local horizontal = (#choices <= 3) and (horiz_btns_w <= 54)
+  local footer_txt = " ↵ confirm · esc cancel "
+  local content_w = math.max(
+    vim.fn.strdisplaywidth(opts.title or "Confirm") + 8,
+    vim.fn.strdisplaywidth(footer_txt) + 6,
+    horizontal and (horiz_btns_w + 6) or (max_btn_w + 8)
+  )
+  for _, l in ipairs(msg_lines) do
+    content_w = math.max(content_w, vim.fn.strdisplaywidth(l) + 8)
+  end
+
+  local win_w = math.min(62, math.max(36, content_w))
+  local choice_block_h = horizontal and 1 or math.max(1, #choices * 2 - 1)
+  local total_h = 2 + (#msg_lines > 0 and (#msg_lines + 1) or 0) + choice_block_h
 
   local function finish(choice)
     if settled then
       return
     end
     settled = true
+    restore_cursor()
     safe_close(win, prev_win)
     if type(on_choice) == "function" then
       on_choice(choice)
@@ -124,50 +172,108 @@ function M.confirm(opts, on_choice)
     if not vim.api.nvim_buf_is_valid(buf) then
       return
     end
+    local w = (win and vim.api.nvim_win_is_valid(win)) and vim.api.nvim_win_get_width(win) or win_w
     local lines = { "" }
     local spans_by_row = {}
-    choice_rows = {}
+    choice_hits = {}
 
     if #msg_lines > 0 then
       for _, ml in ipairs(msg_lines) do
-        local l, sp = board.build_row({ { "   " }, { ml, "AVimLabel" }, { "   " } })
+        local mw = vim.fn.strdisplaywidth(ml)
+        local left_pad = math.max(2, math.floor((w - mw) / 2))
+        local l, sp = board.build_row({
+          { string.rep(" ", left_pad) },
+          { ml, "AVimLabel" },
+        })
         lines[#lines + 1] = l
         spans_by_row[#lines] = sp
       end
       lines[#lines + 1] = ""
     end
 
-    for i, c in ipairs(choices) do
-      local active = (i == sel_idx)
-      local ptr = active and "▸" or " "
-      local key_hint = c.key and ("[" .. c.key .. "]") or tostring(i)
-      local l, sp = board.build_row({
-        { "   " },
-        { ptr .. " ", active and "AVimTitle" or "AVimMuted" },
-        { key_hint, active and "AVimKey" or "AVimMuted", 4 },
-        { " " },
-        { c.label, active and (c.hl or "AVimTitle") or "AVimLabel" },
-        { "   " },
-      })
+    if horizontal then
+      local left_pad = math.max(2, math.floor((w - horiz_btns_w) / 2))
+      local segs = { { string.rep(" ", left_pad) } }
+      local byte_pos = left_pad
+      local row_idx = #lines + 1
+
+      for i, c in ipairs(choices) do
+        if i > 1 then
+          segs[#segs + 1] = { string.rep(" ", btn_gap) }
+          byte_pos = byte_pos + btn_gap
+        end
+        local active = (i == sel_idx)
+        local sel_hl = choice_hls(c)
+        local key_char, lbl = format_choice_parts(c, i)
+        local start_col = byte_pos
+        local txt = "  " .. key_char .. "  " .. lbl .. "  "
+        segs[#segs + 1] = { txt, active and sel_hl or "AVimMuted" }
+        byte_pos = byte_pos + #txt
+        choice_hits[i] = {
+          idx = i,
+          row = row_idx,
+          start_col = start_col,
+          end_col = byte_pos - 1,
+        }
+      end
+
+      local l, sp = board.build_row(segs)
       lines[#lines + 1] = l
       spans_by_row[#lines] = sp
-      choice_rows[i] = #lines
+    else
+      local left_pad = math.max(2, math.floor((w - max_btn_w) / 2))
+      for i, c in ipairs(choices) do
+        if i > 1 then
+          lines[#lines + 1] = ""
+        end
+        local active = (i == sel_idx)
+        local sel_hl = choice_hls(c)
+        local key_char, lbl = format_choice_parts(c, i)
+        local row_idx = #lines + 1
+        local inner = "  " .. key_char .. "  " .. lbl .. "  "
+        local trail = string.rep(" ", math.max(0, max_btn_w - vim.fn.strdisplaywidth(inner)))
+        local segs = {
+          { string.rep(" ", left_pad) },
+          { inner .. trail, active and sel_hl or "AVimMuted" },
+        }
+        local l, sp = board.build_row(segs)
+        lines[#lines + 1] = l
+        spans_by_row[#lines] = sp
+        choice_hits[i] = {
+          idx = i,
+          row = row_idx,
+          start_col = left_pad,
+          end_col = left_pad + #inner + #trail - 1,
+        }
+      end
     end
-    lines[#lines + 1] = ""
 
+    lines[#lines + 1] = ""
     board.render(buf, ns, lines, spans_by_row)
-    if win and vim.api.nvim_win_is_valid(win) and choice_rows[sel_idx] then
-      pcall(vim.api.nvim_win_set_cursor, win, { choice_rows[sel_idx], 3 })
+    if win and vim.api.nvim_win_is_valid(win) then
+      -- Park cursor on the empty bottom-left margin so no terminal cursor block overlaps the Y/N button pill.
+      pcall(vim.api.nvim_win_set_cursor, win, { #lines, 0 })
     end
+  end
+
+  local function find_hit_at(row, col)
+    for _, hit in ipairs(choice_hits) do
+      if hit.row == row and (not horizontal or (col >= hit.start_col and col <= hit.end_col)) then
+        return hit.idx
+      end
+    end
+    return nil
   end
 
   win = open_dialog_win(buf, {
     title = clean_title(opts.title, "Confirm"),
-    footer = " ↵ confirm · q/esc cancel ",
-    width = math.min(72, math.max(44, max_line_w + 6)),
+    footer = footer_txt,
+    width = win_w,
     height = total_h,
+    cursorline = false,
     zindex = 85,
   })
+  hide_cursor()
   render()
 
   local bopts = { buffer = buf, silent = true, nowait = true }
@@ -177,20 +283,24 @@ function M.confirm(opts, on_choice)
   end
   vim.keymap.set("n", "j", function() step(1) end, bopts)
   vim.keymap.set("n", "<Down>", function() step(1) end, bopts)
+  vim.keymap.set("n", "<C-j>", function() step(1) end, bopts)
   vim.keymap.set("n", "l", function() step(1) end, bopts)
+  vim.keymap.set("n", "<Right>", function() step(1) end, bopts)
+  vim.keymap.set("n", "<C-l>", function() step(1) end, bopts)
   vim.keymap.set("n", "<Tab>", function() step(1) end, bopts)
   vim.keymap.set("n", "k", function() step(-1) end, bopts)
   vim.keymap.set("n", "<Up>", function() step(-1) end, bopts)
+  vim.keymap.set("n", "<C-k>", function() step(-1) end, bopts)
   vim.keymap.set("n", "h", function() step(-1) end, bopts)
+  vim.keymap.set("n", "<Left>", function() step(-1) end, bopts)
+  vim.keymap.set("n", "<C-h>", function() step(-1) end, bopts)
   vim.keymap.set("n", "<S-Tab>", function() step(-1) end, bopts)
   vim.keymap.set("n", "<CR>", function() finish(choices[sel_idx]) end, bopts)
   vim.keymap.set("n", "<2-LeftMouse>", function()
-    local row = vim.api.nvim_win_get_cursor(win)[1]
-    for i, r in ipairs(choice_rows) do
-      if r == row then
-        finish(choices[i])
-        return
-      end
+    local pos = vim.api.nvim_win_get_cursor(win)
+    local hit_idx = find_hit_at(pos[1], pos[2])
+    if hit_idx then
+      finish(choices[hit_idx])
     end
   end, bopts)
   vim.keymap.set("n", "<Esc>", function() finish(nil) end, bopts)
@@ -202,7 +312,7 @@ function M.confirm(opts, on_choice)
     end
     if type(c.key) == "string" and #c.key == 1 then
       local low = c.key:lower()
-      if low ~= "j" and low ~= "k" then
+      if low ~= "j" and low ~= "k" and low ~= "h" and low ~= "l" then
         vim.keymap.set("n", low, function() finish(c) end, bopts)
         vim.keymap.set("n", c.key:upper(), function() finish(c) end, bopts)
       end
@@ -215,13 +325,24 @@ function M.confirm(opts, on_choice)
       if settled or not (win and vim.api.nvim_win_is_valid(win)) then
         return
       end
-      local row = vim.api.nvim_win_get_cursor(win)[1]
-      for i, r in ipairs(choice_rows) do
-        if r == row and sel_idx ~= i then
-          sel_idx = i
-          render()
-          return
-        end
+      local pos = vim.api.nvim_win_get_cursor(win)
+      local hit_idx = find_hit_at(pos[1], pos[2])
+      if hit_idx and sel_idx ~= hit_idx then
+        sel_idx = hit_idx
+        render()
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("WinLeave", {
+    buffer = buf,
+    once = true,
+    callback = function()
+      restore_cursor()
+      if not settled then
+        vim.schedule(function()
+          finish(nil)
+        end)
       end
     end,
   })
@@ -230,6 +351,7 @@ function M.confirm(opts, on_choice)
     buffer = buf,
     once = true,
     callback = function()
+      restore_cursor()
       if not settled then
         settled = true
         if type(on_choice) == "function" then
@@ -244,169 +366,24 @@ function M.confirm(opts, on_choice)
   return win, buf
 end
 
----Centered floating replacement for `vim.ui.select`.
+---Selection dialog: delegates to `snacks.picker.select` for live fuzzy filtering when loaded,
+---falling back to stock `vim.ui.select` when offline or headless.
 ---@param items any[]
 ---@param opts? { prompt?: string, format_item?: fun(item: any): string, kind?: string }
 ---@param on_choice fun(item: any, idx: integer|nil)
----@return integer|nil win, integer|nil buf
 function M.select(items, opts, on_choice)
-  opts = opts or {}
-  items = type(items) == "table" and items or {}
-  if #items == 0 then
-    if type(on_choice) == "function" then
-      on_choice(nil, nil)
-    end
-    return nil, nil
+  local ok_s, snacks = pcall(require, "snacks")
+  if ok_s and type(snacks) == "table" and type(snacks.picker) == "table" and type(snacks.picker.select) == "function" then
+    return snacks.picker.select(items, opts, on_choice)
   end
-
-  local prev_win = vim.api.nvim_get_current_win()
-  local fmt = type(opts.format_item) == "function" and opts.format_item or tostring
-  local labels = {}
-  local max_w = vim.fn.strdisplaywidth(opts.prompt or "Select") + 6
-  for i, item in ipairs(items) do
-    local ok_f, txt = pcall(fmt, item)
-    local label = ok_f and tostring(txt or "") or tostring(item)
-    labels[i] = label
-    max_w = math.max(max_w, vim.fn.strdisplaywidth(label) + 10)
-  end
-
-  local buf = board.create_scratch("avim-select")
-  local ns = vim.api.nvim_create_namespace("avim_dialog_select")
-  local settled = false
-  local sel_idx = 1
-  local win = nil
-
-  local function finish(idx)
-    if settled then
-      return
-    end
-    settled = true
-    safe_close(win, prev_win)
-    if type(on_choice) == "function" then
-      if idx and items[idx] ~= nil then
-        on_choice(items[idx], idx)
-      else
-        on_choice(nil, nil)
-      end
-    end
-  end
-
-  local function render()
-    if not vim.api.nvim_buf_is_valid(buf) then
-      return
-    end
-    local lines = { "" }
-    local spans_by_row = {}
-    for i, label in ipairs(labels) do
-      local active = (i == sel_idx)
-      local ptr = active and "▸" or " "
-      local num = i <= 9 and tostring(i) or "·"
-      local l, sp = board.build_row({
-        { "   " },
-        { ptr .. " ", active and "AVimTitle" or "AVimMuted" },
-        { num .. " ", active and "AVimKey" or "AVimMuted" },
-        { label, active and "AVimTitle" or "AVimLabel" },
-        { "   " },
-      })
-      lines[#lines + 1] = l
-      spans_by_row[#lines] = sp
-    end
-    lines[#lines + 1] = ""
-    board.render(buf, ns, lines, spans_by_row)
-    if win and vim.api.nvim_win_is_valid(win) then
-      pcall(vim.api.nvim_win_set_cursor, win, { sel_idx + 1, 3 })
-    end
-  end
-
-  local height = math.min(math.max(4, #items + 2), math.max(6, math.floor(vim.o.lines * 0.6)))
-  win = open_dialog_win(buf, {
-    title = clean_title(opts.prompt, "Select"),
-    footer = " j/k · ↵ select · q/esc close ",
-    width = math.min(78, math.max(42, max_w + 4)),
-    height = height,
-    zindex = 80,
-  })
-  render()
-
-  local bopts = { buffer = buf, silent = true, nowait = true }
-  local function step(delta)
-    sel_idx = ((sel_idx - 1 + delta) % #items) + 1
-    render()
-  end
-  vim.keymap.set("n", "j", function() step(1) end, bopts)
-  vim.keymap.set("n", "<Down>", function() step(1) end, bopts)
-  vim.keymap.set("n", "k", function() step(-1) end, bopts)
-  vim.keymap.set("n", "<Up>", function() step(-1) end, bopts)
-  vim.keymap.set("n", "<CR>", function() finish(sel_idx) end, bopts)
-  vim.keymap.set("n", "<2-LeftMouse>", function()
-    local row = vim.api.nvim_win_get_cursor(win)[1]
-    local idx = row - 1
-    if idx >= 1 and idx <= #items then
-      finish(idx)
-    end
-  end, bopts)
-  vim.keymap.set("n", "<Esc>", function() finish(nil) end, bopts)
-  vim.keymap.set("n", "q", function() finish(nil) end, bopts)
-
-  for i = 1, math.min(9, #items) do
-    vim.keymap.set("n", tostring(i), function() finish(i) end, bopts)
-  end
-
-  -- Quick y/n shortcuts when a 2-option picker represents an affirmative/negative confirmation
-  if #items == 2 then
-    local low1 = labels[1]:lower()
-    local low2 = labels[2]:lower()
-    local yes_idx, no_idx
-    if low1:match("^cancel") or low1:match("^no") or low1:match("^keep") then
-      no_idx, yes_idx = 1, 2
-    elseif low2:match("^cancel") or low2:match("^no") or low2:match("^keep") then
-      yes_idx, no_idx = 1, 2
-    end
-    if yes_idx and no_idx then
-      vim.keymap.set("n", "y", function() finish(yes_idx) end, bopts)
-      vim.keymap.set("n", "Y", function() finish(yes_idx) end, bopts)
-      vim.keymap.set("n", "n", function() finish(no_idx) end, bopts)
-      vim.keymap.set("n", "N", function() finish(no_idx) end, bopts)
-    end
-  end
-
-  vim.api.nvim_create_autocmd("CursorMoved", {
-    buffer = buf,
-    callback = function()
-      if settled or not (win and vim.api.nvim_win_is_valid(win)) then
-        return
-      end
-      local idx = vim.api.nvim_win_get_cursor(win)[1] - 1
-      if idx >= 1 and idx <= #items and sel_idx ~= idx then
-        sel_idx = idx
-        render()
-      end
-    end,
-  })
-
-  vim.api.nvim_create_autocmd("BufWipeout", {
-    buffer = buf,
-    once = true,
-    callback = function()
-      if not settled then
-        settled = true
-        if type(on_choice) == "function" then
-          vim.schedule(function()
-            on_choice(nil, nil)
-          end)
-        end
-      end
-    end,
-  })
-
-  return win, buf
+  return orig_select(items, opts, on_choice)
 end
 
----Centered floating replacement for `vim.ui.input`.
----Automatically upgrades `y/n` prompts (such as nvim-tree delete/trash) into a centered Yes/No card.
+---Text input dialog: upgrades `y/n` prompts into a centered Yes/No card and delegates general
+---prompts (including `completion`) to `snacks.input` when loaded, falling back to stock `vim.ui.input`.
 ---@param opts? { prompt?: string, default?: string, completion?: string }
 ---@param on_confirm fun(input: string|nil)
----@return integer win, integer buf
+---@return integer|nil win, integer|nil buf
 function M.input(opts, on_confirm)
   opts = opts or {}
   if is_yes_no_prompt(opts.prompt) then
@@ -423,66 +400,11 @@ function M.input(opts, on_confirm)
       end
     end)
   end
-
-  local prev_win = vim.api.nvim_get_current_win()
-  local buf = board.create_scratch("avim-input")
-  vim.bo[buf].modifiable = true
-  local default_val = type(opts.default) == "string" and opts.default or ""
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { default_val })
-
-  local settled = false
-  local win = open_dialog_win(buf, {
-    title = clean_title(opts.prompt, "Input"),
-    footer = " ↵ confirm · esc cancel ",
-    width = math.min(72, math.max(44, vim.fn.strdisplaywidth(opts.prompt or "") + 16, vim.fn.strdisplaywidth(default_val) + 12)),
-    height = 1,
-    cursorline = false,
-    zindex = 80,
-  })
-
-  local function finish(val)
-    if settled then
-      return
-    end
-    settled = true
-    pcall(vim.cmd, "stopinsert")
-    safe_close(win, prev_win)
-    if type(on_confirm) == "function" then
-      on_confirm(val)
-    end
+  local ok_s, snacks = pcall(require, "snacks")
+  if ok_s and type(snacks) == "table" and type(snacks.input) == "table" and type(snacks.input.input) == "function" then
+    return snacks.input.input(opts, on_confirm)
   end
-
-  local function submit()
-    local line = vim.api.nvim_buf_is_valid(buf) and (vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or "") or ""
-    finish(line)
-  end
-
-  local bopts = { buffer = buf, silent = true, nowait = true }
-  vim.keymap.set({ "i", "n" }, "<CR>", submit, bopts)
-  vim.keymap.set({ "i", "n" }, "<Esc>", function() finish(nil) end, bopts)
-  vim.keymap.set({ "i", "n" }, "<C-c>", function() finish(nil) end, bopts)
-  vim.keymap.set("n", "q", function() finish(nil) end, bopts)
-
-  vim.api.nvim_create_autocmd("BufWipeout", {
-    buffer = buf,
-    once = true,
-    callback = function()
-      if not settled then
-        settled = true
-        if type(on_confirm) == "function" then
-          vim.schedule(function()
-            on_confirm(nil)
-          end)
-        end
-      end
-    end,
-  })
-
-  if #vim.api.nvim_list_uis() > 0 then
-    pcall(vim.cmd, "startinsert!")
-  end
-
-  return win, buf
+  return orig_input(opts, on_confirm)
 end
 
 function M.setup()

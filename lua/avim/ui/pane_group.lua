@@ -42,6 +42,13 @@ local function stop_watcher(grp)
     end)
     grp.debounce_timer = nil
   end
+  if grp and grp.pulse_timer then
+    pcall(function()
+      grp.pulse_timer:stop()
+      grp.pulse_timer:close()
+    end)
+    grp.pulse_timer = nil
+  end
 end
 
 local function cleanup_group(group_id)
@@ -71,6 +78,26 @@ local function prune_invalid_groups()
   end
 end
 
+local function refresh_winbar(win)
+  if win and is_valid_win(win) then
+    local wb = package.loaded["avim.ui.winbar"]
+    if type(wb) == "table" and type(wb.sync_win) == "function" then
+      wb.sync_win(win)
+    end
+  end
+  pcall(vim.cmd, "redrawstatus")
+end
+
+---Detach any PaneGroup attached to `win` (e.g. when switching workspace modes in-place).
+---@param win integer
+function M.detach(win)
+  local gid = win and win_to_group[win] or nil
+  if gid then
+    cleanup_group(gid)
+    refresh_winbar(win)
+  end
+end
+
 ---Find the PaneGroup owning `win` (defaults to current window).
 ---@param win? integer
 ---@return table|nil
@@ -97,7 +124,7 @@ local function make_waiting_buf(rel_path)
     ("   Waiting for %s …"):format(rel_path),
     "",
     "   This pane updates live as soon as the Agent writes the file.",
-    "   Switch tabs with [g / ]g or click the header · z to split-expand.",
+    "   Switch tabs with [g / ]g or click the header · <leader>gz to split-expand.",
   }
   local spans = {
     [3] = { { hl = "AVimTitle", start_col = 3, end_col = #lines[3] } },
@@ -149,17 +176,6 @@ local function bind_member_keys(grp, buf)
     M.step(gid, -1)
   end, vim.tbl_extend("force", bopts, { desc = "Prev pane in group" }))
   vim.keymap.set("n", "<leader>gz", function() M.toggle_expand(gid) end, vim.tbl_extend("force", bopts, { desc = "Expand / collapse pane group" }))
-
-  if grp.kind == "docs" then
-    for i = 1, math.min(9, #grp.members) do
-      vim.keymap.set("n", tostring(i), function() M.select(gid, i) end, vim.tbl_extend("force", bopts, { desc = "Select group doc #" .. i }))
-    end
-    vim.keymap.set("n", "z", function() M.toggle_expand(gid) end, vim.tbl_extend("force", bopts, { desc = "Expand / collapse docs group" }))
-  end
-end
-
-local function refresh_winbar()
-  pcall(vim.cmd, "redrawstatus")
 end
 
 ---Select member `idx` inside PaneGroup `group_id`.
@@ -192,11 +208,6 @@ function M.select(group_id, idx)
   vim.api.nvim_win_set_buf(grp.win, buf)
   bind_member_keys(grp, buf)
   if grp.kind == "agent" then
-    vim.wo[grp.win].number = false
-    vim.wo[grp.win].relativenumber = false
-    vim.wo[grp.win].signcolumn = "no"
-    vim.wo[grp.win].cursorline = false
-    vim.wo[grp.win].wrap = false
     agent.mark_focused(buf)
   else
     local is_wait = vim.bo[buf].filetype == "avim-docs-waiting"
@@ -206,7 +217,7 @@ function M.select(group_id, idx)
     vim.wo[grp.win].wrap = true
   end
 
-  refresh_winbar()
+  refresh_winbar(grp.win)
   return true
 end
 
@@ -243,7 +254,7 @@ function M.toggle_expand(group_id)
     if is_valid_win(grp.win) then
       vim.api.nvim_set_current_win(grp.win)
     end
-    refresh_winbar()
+    refresh_winbar(grp.win)
     return false
   end
 
@@ -288,8 +299,129 @@ function M.toggle_expand(group_id)
   if is_valid_win(prev_win) then
     vim.api.nvim_set_current_win(prev_win)
   end
-  refresh_winbar()
+  refresh_winbar(grp.win)
+  for _, w in ipairs(grp.extra_wins) do
+    refresh_winbar(w)
+  end
   return grp.expanded
+end
+
+local SPAWN_FLASH_MS = 900
+local PULSE_INTERVAL_MS = 450
+
+local function now_ms()
+  local uv = vim.uv or vim.loop
+  return uv and uv.now() or (os.time() * 1000)
+end
+
+---Resolve the dot glyph, dot highlight, and label highlight for an Agent Pane Group member.
+---States: spawn flash (first 900ms) -> working breathing light (`st.busy`) -> idle -> done / error.
+---@param member table
+---@param is_active boolean
+---@param focused boolean
+---@param pulse_phase integer
+---@return string dot, string dot_hl, string label_hl
+local function agent_member_style(member, is_active, focused, pulse_phase)
+  local base_hl = focused and "AVimWinbar" or "AVimWinbarNC"
+  local pill_hl = is_active and (focused and "AVimStatusProjBar" or "AVimWinbar") or base_hl
+  local prefix
+  if is_active and focused then
+    prefix = "AVimWinbarPill"
+  elseif focused then
+    prefix = "AVimWinbarAgent"
+  else
+    prefix = "AVimWinbarNC"
+  end
+
+  local st = is_valid_buf(member.buf) and agent.status(member.buf) or nil
+  if st and st.status == "exited" then
+    local failed = st.exit_code ~= nil and st.exit_code ~= 0
+    if failed then
+      return "✕", prefix .. "Err", pill_hl
+    end
+    return "✓", prefix .. "Done", pill_hl
+  end
+
+  local spawn_age = type(member.spawned_at) == "number" and (now_ms() - member.spawned_at) or nil
+  if spawn_age ~= nil and spawn_age >= 0 and spawn_age < SPAWN_FLASH_MS then
+    if spawn_age < 300 then
+      return "✦", prefix .. "Spawn", prefix .. "Spawn"
+    elseif spawn_age < 600 then
+      return "◉", prefix .. "Spawn", prefix .. "Spawn"
+    end
+    return "●", prefix .. "BusyBright", pill_hl
+  end
+
+  if st and st.busy == true then
+    local bright = (pulse_phase % 2) == 0
+    if bright then
+      return "●", prefix .. "BusyBright", pill_hl
+    end
+    return "◉", prefix .. "BusyDim", pill_hl
+  end
+
+  return (is_active and "●" or "○"), pill_hl, pill_hl
+end
+
+local function group_needs_pulse(grp)
+  if not grp or grp.kind ~= "agent" or not is_valid_win(grp.win) then
+    return false
+  end
+  local t = now_ms()
+  for _, m in ipairs(grp.members) do
+    if type(m.spawned_at) == "number" and (t - m.spawned_at) < SPAWN_FLASH_MS then
+      return true
+    end
+    local st = is_valid_buf(m.buf) and agent.status(m.buf) or nil
+    if st and st.status == "running" and st.busy == true then
+      return true
+    end
+  end
+  return false
+end
+
+local function ensure_pulse_timer(grp)
+  if not grp or grp.kind ~= "agent" or #vim.api.nvim_list_uis() == 0 then
+    return
+  end
+  if not group_needs_pulse(grp) then
+    if grp.pulse_timer then
+      pcall(function()
+        grp.pulse_timer:stop()
+        grp.pulse_timer:close()
+      end)
+      grp.pulse_timer = nil
+    end
+    return
+  end
+  if grp.pulse_timer then
+    return
+  end
+  local uv = vim.uv or vim.loop
+  if not (uv and type(uv.new_timer) == "function") then
+    return
+  end
+  local timer = uv.new_timer()
+  grp.pulse_timer = timer
+  local gid = grp.id
+  pcall(function()
+    timer:start(PULSE_INTERVAL_MS, PULSE_INTERVAL_MS, vim.schedule_wrap(function()
+      local g = groups_by_id[gid]
+      if not g or not group_needs_pulse(g) then
+        if g and g.pulse_timer == timer then
+          g.pulse_timer = nil
+        end
+        pcall(function()
+          timer:stop()
+          timer:close()
+        end)
+        refresh_winbar()
+        return
+      end
+      g.pulse_phase = ((g.pulse_phase or 0) + 1) % 4
+      refresh_winbar()
+    end))
+  end)
 end
 
 ---Render the clickable Winbar pill strip for a Pane Group window (consumed by `avim.ui.winbar`).
@@ -300,21 +432,46 @@ function M.render_winbar(win)
   if not grp then
     return nil
   end
+  local cur_buf = is_valid_win(win) and vim.api.nvim_win_get_buf(win) or nil
+  if cur_buf then
+    local owns_cur = false
+    for _, m in ipairs(grp.members) do
+      if m.buf == cur_buf then
+        owns_cur = true
+        break
+      end
+    end
+    if not owns_cur then
+      -- Never tear down augroups or libuv handles synchronously inside %! winbar evaluation.
+      win_to_group[win] = nil
+      if win == grp.win then
+        local gid = grp.id
+        vim.schedule(function()
+          cleanup_group(gid)
+        end)
+      else
+        local kept = {}
+        for _, ew in ipairs(grp.extra_wins or {}) do
+          if ew ~= win then
+            kept[#kept + 1] = ew
+          end
+        end
+        grp.extra_wins = kept
+      end
+      return nil
+    end
+  end
   local focused = (win == vim.api.nvim_get_current_win())
   local base_hl = focused and "AVimWinbar" or "AVimWinbarNC"
   local parts = { "%#" .. base_hl .. "# " }
-  local cur_buf = is_valid_win(win) and vim.api.nvim_win_get_buf(win) or nil
+  local used_w = 1
+  local phase = grp.pulse_phase or 0
 
   for i, m in ipairs(grp.members) do
     local is_active = (win == grp.win and i == grp.active) or (win ~= grp.win and cur_buf and m.buf == cur_buf)
-    local dot
+    local dot, dot_hl, label_hl
     if grp.kind == "agent" then
-      local st = is_valid_buf(m.buf) and agent.status(m.buf) or nil
-      if st and st.status == "exited" then
-        dot = "✓"
-      else
-        dot = is_active and "●" or "○"
-      end
+      dot, dot_hl, label_hl = agent_member_style(m, is_active, focused, phase)
     else
       if m.status == "waiting" then
         dot = "·"
@@ -323,30 +480,35 @@ function M.render_winbar(win)
       else
         dot = is_active and "●" or "○"
       end
+      local pill_hl = is_active and (focused and "AVimStatusProjBar" or "AVimWinbar") or base_hl
+      dot_hl = pill_hl
+      label_hl = pill_hl
     end
 
-    local pill_hl = is_active and (focused and "AVimStatusProjBar" or "AVimWinbar") or base_hl
     -- Encode (group_id * 100 + idx) into click minwid so mouse clicks jump straight to that member
     local click_id = grp.id * 100 + i
-    parts[#parts + 1] = ("%%%d@v:lua._avim_pane_group_click@%%#%s# %s %s %%X%%#%s#"):format(
+    parts[#parts + 1] = ("%%%d@v:lua._avim_pane_group_click@%%#%s# %s %%#%s#%s %%X%%#%s#"):format(
       click_id,
-      pill_hl,
+      dot_hl,
       dot,
+      label_hl,
       esc(m.label),
       base_hl
     )
+    used_w = used_w + vim.fn.strdisplaywidth(dot) + vim.fn.strdisplaywidth(tostring(m.label or "")) + 3
     if i < #grp.members then
       parts[#parts + 1] = " "
+      used_w = used_w + 1
     end
   end
 
-  local hint = ""
-  if focused and #grp.members > 1 then
-    hint = grp.expanded and " [g/]g · z collapse " or " [g/]g · z split "
-  elseif focused and grp.title then
-    hint = " " .. esc(grp.title) .. " "
+  local title = (focused and grp.title and grp.title ~= "") and (" " .. esc(grp.title) .. " ") or ""
+  local win_w = is_valid_win(win) and vim.api.nvim_win_get_width(win) or 80
+  if title ~= "" and (used_w + vim.fn.strdisplaywidth(title) + 2) <= win_w then
+    parts[#parts + 1] = "%=" .. "%#" .. base_hl .. "#" .. title
+  else
+    parts[#parts + 1] = "%=" .. "%#" .. base_hl .. "#"
   end
-  parts[#parts + 1] = "%=" .. "%#" .. base_hl .. "#" .. hint
   return table.concat(parts)
 end
 
@@ -402,7 +564,7 @@ local function sync_docs_group(grp)
       end
     end
   end
-  refresh_winbar()
+  refresh_winbar(grp.win)
 end
 
 ---Open a Live Docs Preview Pane Group (`spec.md` / `AGENTS.md` / `README.md`) inside `win`.
@@ -548,7 +710,7 @@ function M.attach_agent_group(win, primary_buf, opts)
     end
     existing.active = found_idx
     bind_member_keys(existing, primary_buf)
-    refresh_winbar()
+    refresh_winbar(win)
     return existing
   end
 
@@ -578,7 +740,7 @@ function M.attach_agent_group(win, primary_buf, opts)
   win_to_group[win] = gid
 
   bind_member_keys(grp, primary_buf)
-  refresh_winbar()
+  refresh_winbar(win)
 
   local function has_buf(bufnr)
     for _, m in ipairs(grp.members) do
@@ -589,8 +751,32 @@ function M.attach_agent_group(win, primary_buf, opts)
     return false
   end
 
+  local function resolve_sub_role(bufnr, prof)
+    local explicit = vim.b[bufnr].avim_agent_role
+    if type(explicit) == "string" and explicit ~= "" then
+      return explicit:gsub("^%l", string.upper)
+    end
+    local ok_r, roles_mod = pcall(require, "avim.agent.roles")
+    if ok_r and type(roles_mod) == "table" and type(roles_mod.snapshot) == "function" then
+      local snap = roles_mod.snapshot()
+      local rmap = type(snap) == "table" and type(snap.roles) == "table" and snap.roles or {}
+      for _, rk in ipairs({ "helper", "auditor", "worker" }) do
+        if rmap[rk] == prof then
+          return rk:gsub("^%l", string.upper)
+        end
+      end
+    end
+    return "Sub"
+  end
+
   local function add_helper_buf(bufnr, profile)
     if not is_valid_buf(bufnr) or has_buf(bufnr) then
+      return
+    end
+    -- Visible sub-agents already own their own split pane & Winbar; only fold hidden background
+    -- helpers into the primary Agent Pane Group so Winbar pills never duplicate open splits.
+    local shown = vim.fn.win_findbuf(bufnr)
+    if type(shown) == "table" and #shown > 0 then
       return
     end
     local meta = agent.status(bufnr)
@@ -598,25 +784,26 @@ function M.attach_agent_group(win, primary_buf, opts)
     if cwd and platform.path_key(cwd) ~= root_key and not platform.is_subpath(cwd, root) then
       return
     end
-    local role_tag = vim.b[bufnr].avim_agent_role
     local prof = profile or (meta and meta.profile) or "agent"
-    local lbl = (type(role_tag) == "string" and role_tag ~= "")
-        and (role_tag:gsub("^%l", string.upper) .. " · " .. prof)
-      or ("Helper · " .. prof)
+    local lbl = resolve_sub_role(bufnr, prof) .. " · " .. prof
     grp.members[#grp.members + 1] = {
       id = "buf:" .. tostring(bufnr),
       label = lbl,
       buf = bufnr,
       kind = "agent",
       status = "running",
+      spawned_at = now_ms(),
     }
     bind_member_keys(grp, bufnr)
-    refresh_winbar()
+    ensure_pulse_timer(grp)
+    refresh_winbar(grp.win)
   end
+
+  ensure_pulse_timer(grp)
 
   vim.api.nvim_create_autocmd("User", {
     group = grp.augroup,
-    pattern = { "AgentBufferOpen", "AgentBufferExit", "AgentBufferClosed" },
+    pattern = { "AgentBufferOpen", "AgentBufferActivity", "AgentBufferExit", "AgentBufferClosed" },
     callback = function(ev)
       local data = ev.data or {}
       if ev.match == "AgentBufferOpen" and type(data.bufnr) == "number" then
@@ -625,6 +812,9 @@ function M.attach_agent_group(win, primary_buf, opts)
             add_helper_buf(data.bufnr, data.profile)
           end
         end)
+      elseif ev.match == "AgentBufferActivity" then
+        ensure_pulse_timer(grp)
+        refresh_winbar()
       elseif ev.match == "AgentBufferClosed" and type(data.bufnr) == "number" then
         for i = #grp.members, 1, -1 do
           if grp.members[i].buf == data.bufnr then
@@ -634,8 +824,10 @@ function M.attach_agent_group(win, primary_buf, opts)
             end
           end
         end
+        ensure_pulse_timer(grp)
         refresh_winbar()
       else
+        ensure_pulse_timer(grp)
         refresh_winbar()
       end
     end,

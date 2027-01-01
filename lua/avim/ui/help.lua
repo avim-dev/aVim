@@ -74,13 +74,12 @@ function M.filter_actions(query)
   return out
 end
 
-local function open_with_mini_pick(initial_query)
-  local ok_p, pick = pcall(require, "mini.pick")
-  if not ok_p or type(pick.start) ~= "function" then
+local function open_with_snacks_picker(initial_query)
+  local ok_s, snacks = pcall(require, "snacks")
+  if not (ok_s and type(snacks) == "table" and type(snacks.picker) == "table") then
     return false
   end
-  local can_set_query = type(pick.set_picker_query) == "function"
-  local list = (initial_query ~= "" and not can_set_query) and M.filter_actions(initial_query) or M.actions()
+  local list = M.actions()
   local items = {}
   for _, item in ipairs(list) do
     items[#items + 1] = {
@@ -88,37 +87,39 @@ local function open_with_mini_pick(initial_query)
       action = item,
     }
   end
-  if initial_query ~= "" and can_set_query then
-    vim.schedule(function()
-      if type(pick.is_picker_active) == "function" and pick.is_picker_active() then
-        pcall(pick.set_picker_query, vim.fn.split(initial_query, "\\zs"))
+  snacks.picker({
+    title = "aVim Menu",
+    items = items,
+    pattern = initial_query ~= "" and initial_query or nil,
+    layout = { preview = false },
+    format = function(it)
+      local act = it.action
+      return {
+        { "[" .. act.group .. "]  ", "AVimSection" },
+        { board.pad_display(act.key, 18) .. "  ", "AVimKey" },
+        { act.label, "AVimLabel" },
+      }
+    end,
+    confirm = function(picker, chosen)
+      picker:close()
+      if not chosen or not chosen.action then
+        return
       end
-    end)
-  end
-  pick.start({
-    source = {
-      name = "aVim Menu",
-      items = items,
-      choose = function(chosen)
-        if not chosen or not chosen.action then
-          return
+      local cmd = chosen.action.cmd
+      vim.schedule(function()
+        if type(cmd) == "function" then
+          cmd()
+        elseif type(cmd) == "string" then
+          vim.cmd(cmd)
         end
-        local cmd = chosen.action.cmd
-        vim.schedule(function()
-          if type(cmd) == "function" then
-            cmd()
-          elseif type(cmd) == "string" then
-            vim.cmd(cmd)
-          end
-        end)
-      end,
-    },
+      end)
+    end,
   })
   return true
 end
 
 ---Open the searchable aVim Menu / Command Center.
----Uses `mini.pick` for live-as-you-type fuzzy filtering in interactive UIs when available,
+---Uses `snacks.picker` for live-as-you-type fuzzy filtering in interactive UIs when available,
 ---falling back cleanly to the native floating window offline or in headless sessions.
 ---@param opts? { query?: string, native?: boolean, use_picker?: boolean }
 ---@return integer|nil bufnr, integer|nil win
@@ -127,7 +128,7 @@ function M.open(opts)
   local active_query = vim.trim(tostring(opts.query or ""))
   local want_picker = opts.use_picker == true
     or (opts.native ~= true and #vim.api.nvim_list_uis() > 0 and actions.mod_enabled("picker"))
-  if want_picker and open_with_mini_pick(active_query) then
+  if want_picker and open_with_snacks_picker(active_query) then
     return nil, nil
   end
   local buf = board.create_scratch("avim-help")

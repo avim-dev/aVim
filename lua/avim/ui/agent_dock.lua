@@ -1,10 +1,11 @@
--- Right-docked CLI Agent Launcher & Discovery panel for aVim (:AVimAgentDock / <leader>A).
--- Scans installed CLI coding Agents (merging agent-buffer.nvim profiles with a curated market catalog),
--- renders branded emblems for INSTALLED and DISCOVER sections, and morphs in-place into the live
--- Agent terminal buffer when an installed Agent is selected.
+-- CLI Agent List sidebar panel for aVim (:AVimAgentDock / <leader>al).
+-- Scans installed CLI coding Agents (merging agent-buffer.nvim profiles, persisted custom CLIs,
+-- and a lightweight known-CLI icon catalog) and launches or switches live Agent buffers.
 
 local agent = require("avim.agent")
 local board = require("avim.ui.board")
+local catalog = require("avim.agent.catalog")
+local custom_agents = require("avim.agent.custom")
 local dock_actions = require("avim.ui.agent_dock_actions")
 local icons = require("avim.ui.icons")
 local platform = require("avim.core.platform")
@@ -16,137 +17,8 @@ local M = {}
 M.FILETYPE = "avim-agent-dock"
 M.DEFAULT_WIDTH = 32
 
----Curated catalog of mainstream CLI coding Agents with distinct brand emblems and install hints.
----All glyphs stay within crisp single-cell Unicode / Nerd Font icons to avoid terminal width drift.
-M.CATALOG = {
-  {
-    id = "claude",
-    name = "Claude Code",
-    vendor = "Anthropic",
-    cmds = { "claude" },
-    logo = "✽",
-    hl = "AVimAgentClaude",
-    install = "npm install -g @anthropic-ai/claude-code",
-  },
-  {
-    id = "codex",
-    name = "OpenAI Codex",
-    vendor = "OpenAI",
-    cmds = { "codex" },
-    logo = "◎",
-    hl = "AVimAgentCodex",
-    install = "npm install -g @openai/codex",
-  },
-  {
-    id = "opencode",
-    name = "OpenCode",
-    vendor = "OpenCode",
-    cmds = { "opencode" },
-    logo = "◈",
-    hl = "AVimAgentOpenCode",
-    install = "npm install -g opencode-ai",
-  },
-  {
-    id = "agy",
-    name = "Antigravity",
-    vendor = "Google",
-    cmds = { "agy" },
-    logo = "✦",
-    hl = "AVimAgentAgy",
-    install = "Install Google Antigravity CLI (agy)",
-  },
-  {
-    id = "gemini",
-    name = "Gemini CLI",
-    vendor = "Google",
-    cmds = { "gemini" },
-    logo = "✧",
-    hl = "AVimAgentGemini",
-    install = "npm install -g @google/gemini-cli",
-  },
-  {
-    id = "copilot",
-    name = "Copilot CLI",
-    vendor = "GitHub",
-    cmds = { "copilot" },
-    logo = "",
-    logo_unicode = "◆",
-    hl = "AVimAgentCopilot",
-    install = "npm install -g @github/copilot",
-  },
-  {
-    id = "pi",
-    name = "Pi",
-    vendor = "Pi",
-    cmds = { "pi" },
-    logo = "π",
-    hl = "AVimAgentPi",
-    install = "npm install -g @mariozechner/pi-coding-agent",
-  },
-  {
-    id = "aider",
-    name = "Aider",
-    vendor = "Aider",
-    cmds = { "aider" },
-    logo = "⌘",
-    hl = "AVimAgentAider",
-    install = "pip install aider-install && aider-install",
-  },
-  {
-    id = "qwen",
-    name = "Qwen Code",
-    vendor = "Alibaba",
-    cmds = { "qwen" },
-    logo = "❖",
-    hl = "AVimAgentQwen",
-    install = "npm install -g @qwen-code/qwen-code",
-  },
-  {
-    id = "kimi",
-    name = "Kimi CLI",
-    vendor = "Moonshot",
-    cmds = { "kimi" },
-    logo = "☾",
-    hl = "AVimAgentKimi",
-    install = "uv tool install kimi-cli",
-  },
-  {
-    id = "goose",
-    name = "Goose",
-    vendor = "Block",
-    cmds = { "goose" },
-    logo = "❯",
-    hl = "AVimAgentGoose",
-    install = "brew install block-goose-cli",
-  },
-  {
-    id = "amp",
-    name = "Amp",
-    vendor = "Sourcegraph",
-    cmds = { "amp" },
-    logo = "Δ",
-    hl = "AVimAgentAmp",
-    install = "npm install -g @sourcegraph/amp",
-  },
-  {
-    id = "kiro",
-    name = "Kiro CLI",
-    vendor = "AWS",
-    cmds = { "kiro-cli", "kiro" },
-    logo = "◇",
-    hl = "AVimAgentKiro",
-    install = "https://kiro.dev/cli/",
-  },
-  {
-    id = "cursor-agent",
-    name = "Cursor Agent",
-    vendor = "Cursor",
-    cmds = { "cursor-agent" },
-    logo = "▸",
-    hl = "AVimAgentCursor",
-    install = "curl https://cursor.com/install -fsS | bash",
-  },
-}
+---Known mainstream CLI coding Agents (shared with `avim.agent.catalog`).
+M.CATALOG = catalog.ENTRIES
 
 local wired = false
 local dock_states = {} -- bufnr -> state table
@@ -158,28 +30,7 @@ local function resolve_logo(item)
   return item.logo or icons.get("agent")
 end
 
-local function truncate_display(text, max_w)
-  local s = tostring(text or "")
-  if vim.fn.strdisplaywidth(s) <= max_w then
-    return s
-  end
-  if max_w <= 1 then
-    return "…"
-  end
-  local out = ""
-  local w = 0
-  local n = vim.fn.strchars(s)
-  for i = 0, n - 1 do
-    local ch = vim.fn.strcharpart(s, i, 1)
-    local cw = vim.fn.strdisplaywidth(ch)
-    if w + cw + 1 > max_w then
-      break
-    end
-    out = out .. ch
-    w = w + cw
-  end
-  return out .. "…"
-end
+local truncate_display = board.truncate_display
 
 local function resolve_cmd(cmd, cwd)
   local ok_ab, ab = pcall(require, "agent-buffer")
@@ -218,9 +69,10 @@ local function agent_buffer_profiles()
   return out, default_prof
 end
 
----Scan PATH and configured agent-buffer profiles to build INSTALLED and DISCOVER lists.
----@return { installed: table[], discover: table[], default_profile: string|nil }
+---Scan PATH, persisted custom CLIs, and configured agent-buffer profiles to build the INSTALLED list.
+---@return { installed: table[], default_profile: string|nil, roles_snapshot: table }
 function M.scan()
+  custom_agents.sync_runtime()
   local profiles, default_prof = agent_buffer_profiles()
   local snap = roles.snapshot()
   local effective_main = (type(snap) == "table" and snap.main) or default_prof
@@ -237,8 +89,12 @@ function M.scan()
     end
   end
 
+  local custom_map = {}
+  for _, ce in ipairs(custom_agents.list()) do
+    custom_map[ce.id] = ce
+  end
+
   local installed = {}
-  local discover = {}
   local seen = {}
 
   for idx, item in ipairs(M.CATALOG) do
@@ -263,27 +119,24 @@ function M.scan()
     end
 
     local run_info = running_map[item.id]
-    local entry = {
-      id = item.id,
-      name = item.name,
-      vendor = item.vendor,
-      logo = resolve_logo(item),
-      hl = item.hl or "AVimAgentCustom",
-      install = item.install,
-      configured = prof ~= nil,
-      installed = resolved_bin ~= nil,
-      resolved_path = resolved_bin,
-      spawn_cmd = spawn_cmd or (item.cmds and item.cmds[1]) or item.id,
-      running = run_info ~= nil,
-      running_count = run_info and run_info.count or 0,
-      running_bufnr = run_info and run_info.latest_buf or nil,
-      is_default = (item.id == effective_main),
-      order = idx,
-    }
-    if entry.installed or entry.running then
-      installed[#installed + 1] = entry
-    else
-      discover[#discover + 1] = entry
+    if resolved_bin or run_info then
+      installed[#installed + 1] = {
+        id = item.id,
+        name = item.name,
+        vendor = item.vendor,
+        logo = resolve_logo(item),
+        hl = item.hl or "AVimAgentCustom",
+        configured = prof ~= nil,
+        installed = resolved_bin ~= nil,
+        custom = custom_map[item.id] ~= nil,
+        resolved_path = resolved_bin,
+        spawn_cmd = spawn_cmd or (item.cmds and item.cmds[1]) or item.id,
+        running = run_info ~= nil,
+        running_count = run_info and run_info.count or 0,
+        running_bufnr = run_info and run_info.latest_buf or nil,
+        is_default = (item.id == effective_main),
+        order = idx,
+      }
     end
   end
 
@@ -304,12 +157,13 @@ function M.scan()
     if resolved_bin or run_info then
       installed[#installed + 1] = {
         id = name,
-        name = name,
+        name = (custom_map[name] and custom_map[name].name) or name,
         vendor = "Custom",
         logo = icons.get("agent"),
         hl = "AVimAgentCustom",
         configured = true,
         installed = true,
+        custom = custom_map[name] ~= nil,
         resolved_path = resolved_bin,
         spawn_cmd = bin,
         running = run_info ~= nil,
@@ -340,7 +194,6 @@ function M.scan()
 
   return {
     installed = installed,
-    discover = discover,
     default_profile = effective_main,
     roles_snapshot = snap,
   }
@@ -358,6 +211,21 @@ function M.find_win()
     end
   end
   return nil, nil
+end
+
+---Return the Agent Dock window only when it is standalone on the right and safe to morph
+---in-place into an Agent terminal (never hijacks the left-pinned Agent List sidebar).
+---@return integer|nil win
+function M.morphable_right_win()
+  local win, buf = M.find_win()
+  if not (win and buf) then
+    return nil
+  end
+  local st = dock_states[buf]
+  if st and st.side == "left" then
+    return nil
+  end
+  return win
 end
 
 ---Ensure a discovered CLI Agent is registered in agent-buffer.nvim's runtime profiles before launching.
@@ -395,28 +263,8 @@ function M.prepare_win_for_agent(dock_win)
   end
 end
 
----Show install hint for a DISCOVER entry (with one-click clipboard copy).
----@param entry table
-local function show_discover_action(entry)
-  local hint = entry.install or ("Install " .. entry.name .. " and add it to PATH")
-  vim.ui.select({
-    { id = "copy", label = "Copy install command: " .. hint },
-    { id = "close", label = "Close" },
-  }, {
-    prompt = ("%s (%s) is not installed on PATH:"):format(entry.name, entry.vendor),
-    format_item = function(item)
-      return item.label
-    end,
-  }, function(choice)
-    if choice and choice.id == "copy" then
-      pcall(vim.fn.setreg, "+", hint)
-      pcall(vim.fn.setreg, '"', hint)
-      vim.notify("aVim: copied to clipboard — " .. hint, vim.log.levels.INFO)
-    end
-  end)
-end
-
----Launch an Agent entry, morphing the Agent Dock window in-place (or opening in split/tab via `opts.mode`).
+---Launch an Agent entry (or execute an ACTIONS row), morphing the Agent Dock window in-place
+---(or opening in split/tab via `opts.mode`).
 ---@param entry table
 ---@param opts? { win?: integer, force_new?: boolean, mode?: "inplace"|"vsplit"|"hsplit"|"tab" }
 ---@return boolean
@@ -425,8 +273,11 @@ function M.launch(entry, opts)
   if type(entry) ~= "table" then
     return false
   end
+  if entry.kind == "action" and type(entry.run) == "function" then
+    entry.run()
+    return true
+  end
   if not entry.installed and not entry.running then
-    show_discover_action(entry)
     return false
   end
 
@@ -488,12 +339,6 @@ function M.launch(entry, opts)
       local bufnr = opts.force_new and ab.new(entry.id, { smods = open_smods, cwd = cwd })
         or ab.open(entry.id, { smods = open_smods, cwd = cwd })
       if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
-        local target_w = vim.api.nvim_get_current_win()
-        pcall(vim.api.nvim_set_option_value, "number", false, { scope = "local", win = target_w })
-        pcall(vim.api.nvim_set_option_value, "relativenumber", false, { scope = "local", win = target_w })
-        pcall(vim.api.nvim_set_option_value, "signcolumn", "no", { scope = "local", win = target_w })
-        pcall(vim.api.nvim_set_option_value, "cursorline", false, { scope = "local", win = target_w })
-        pcall(vim.api.nvim_set_option_value, "wrap", false, { scope = "local", win = target_w })
         agent.mark_focused(bufnr)
         if #vim.api.nvim_list_uis() > 0 then
           pcall(vim.cmd, "startinsert")
@@ -569,7 +414,6 @@ local function render_dock(buf, win, state)
   state.scan = scan
 
   local filter = type(state.filter) == "string" and vim.trim(state.filter) or ""
-  local show_discover = state.show_discover ~= false
 
   local installed_list = {}
   for _, e in ipairs(scan.installed) do
@@ -577,19 +421,11 @@ local function render_dock(buf, win, state)
       installed_list[#installed_list + 1] = e
     end
   end
-  local discover_list = {}
-  if show_discover then
-    for _, e in ipairs(scan.discover) do
-      if matches_filter(e, filter) then
-        discover_list[#discover_list + 1] = e
-      end
-    end
-  end
 
   local body_lines = {}
   local body_spans = {}
   local body_row_entries = {}
-  local body_nav_items = {} -- ordered list of { rel_row = r1, section = "installed"|"discover", entry = entry }
+  local body_nav_items = {} -- ordered list of { rel_row = r1, section = "installed"|"actions", entry = entry }
   local prev_selected_id = nil
   local ok_cur, cur_pos = pcall(vim.api.nvim_win_get_cursor, win)
   if ok_cur and type(state.row_entries) == "table" and state.row_entries[cur_pos[1]] then
@@ -636,7 +472,7 @@ local function render_dock(buf, win, state)
   push_blank()
 
   if #installed_list == 0 then
-    local empty_msg = filter ~= "" and "No matching CLI" or "No CLI Agent on PATH"
+    local empty_msg = filter ~= "" and "No matching CLI" or "None on PATH (press a)"
     push({ { pad }, { truncate_display(empty_msg, inner_w), "AVimBadgeGate" } })
   else
     for _, entry in ipairs(installed_list) do
@@ -679,40 +515,63 @@ local function render_dock(buf, win, state)
     end
   end
 
-  -- Discover section (collapsed by default for clean vertical breathing; press `H` to expand/collapse)
-  if #scan.discover > 0 then
-    push_blank()
-    push_blank()
-    local disc_left = (show_discover and "▾ " or "▸ ") .. "DISCOVER"
-    local disc_right = show_discover and tostring(#discover_list) or tostring(#scan.discover)
-    local d_gap = math.max(1, inner_w - vim.fn.strdisplaywidth(disc_left) - vim.fn.strdisplaywidth(disc_right))
-    push({
-      { pad },
-      { disc_left, "AVimSection" },
-      { string.rep(" ", d_gap) },
-      { disc_right, "AVimMuted" },
-    })
+  -- Compact ACTIONS footer matching Workflow List sidebar grammar
+  push_blank()
+  push_blank()
+  push({ { pad }, { "ACTIONS", "AVimSection" } })
+  push_blank()
 
-    if show_discover then
-      push_blank()
-      if #discover_list == 0 then
-        push({ { pad }, { truncate_display("No matching CLI", inner_w), "AVimMuted" } })
-      else
-        for _, entry in ipairs(discover_list) do
-          local logo_w = vim.fn.strdisplaywidth(entry.logo)
-          local left_fixed = 1 + 1 + logo_w + 1
-          local name_txt = truncate_display(entry.name, math.max(8, inner_w - left_fixed))
-          local r = push({
-            { pad .. "· ", "AVimSubtle" },
-            { entry.logo, "AVimMuted" },
-            { " " },
-            { name_txt, "AVimMuted" },
-          })
-          body_row_entries[r] = entry
-          body_nav_items[#body_nav_items + 1] = { rel_row = r, section = "discover", entry = entry }
-        end
-      end
-    end
+  local action_entries = {
+    {
+      id = "_add_custom",
+      kind = "action",
+      name = "Add Custom CLI",
+      hotkey = "a",
+      run = function()
+        custom_agents.prompt_add(function(ok)
+          if ok then
+            M.refresh_all()
+          end
+        end)
+      end,
+    },
+    {
+      id = "_rescan",
+      kind = "action",
+      name = "Rescan PATH",
+      hotkey = "r",
+      run = function()
+        local found = agent.rescan()
+        M.refresh_all()
+        vim.notify(("aVim: detected %d CLI Agent(s) on PATH"):format(#found), vim.log.levels.INFO)
+      end,
+    },
+    {
+      id = "_role_settings",
+      kind = "action",
+      name = "Role Settings",
+      hotkey = "p",
+      run = function()
+        require("avim.ui.settings").open({ tab = "agents" })
+      end,
+    },
+  }
+
+  for _, ae in ipairs(action_entries) do
+    local key_txt = ae.hotkey
+    local prefix = "·  "
+    local name_max = math.max(6, inner_w - vim.fn.strdisplaywidth(prefix) - vim.fn.strdisplaywidth(key_txt) - 2)
+    local name_txt = truncate_display(ae.name, name_max)
+    local gap = math.max(1, inner_w - vim.fn.strdisplaywidth(prefix) - vim.fn.strdisplaywidth(name_txt) - vim.fn.strdisplaywidth(key_txt))
+    local ra = push({
+      { pad },
+      { prefix, "AVimSubtle" },
+      { name_txt, "AVimMuted" },
+      { string.rep(" ", gap) },
+      { key_txt, "AVimKey" },
+    })
+    body_row_entries[ra] = ae
+    body_nav_items[#body_nav_items + 1] = { rel_row = ra, section = "actions", entry = ae }
   end
 
   -- Top-anchored dynamic height: row 0 is reserved by winbar for the titled top border;
@@ -749,9 +608,9 @@ local function render_dock(buf, win, state)
     end
     pcall(vim.api.nvim_win_set_cursor, win, { target_row, 2 })
   end
-  local cf = package.loaded["loong.card_frame"]
-  if type(cf) == "table" and type(cf.update) == "function" then
-    vim.schedule(cf.update)
+  local loong = package.loaded["loong"]
+  if type(loong) == "table" and type(loong.refresh_chrome) == "function" then
+    vim.schedule(loong.refresh_chrome)
   end
 end
 
@@ -785,7 +644,7 @@ function M.close()
 end
 
 ---Open (or refresh) the CLI Agent Launcher panel (`opts.side = "left" | "right"`).
----@param opts? { focus?: boolean, width?: integer, side?: "left"|"right", show_discover?: boolean }
+---@param opts? { focus?: boolean, width?: integer, side?: "left"|"right" }
 ---@return integer|nil win, integer|nil buf
 function M.open(opts)
   opts = opts or {}
@@ -800,9 +659,6 @@ function M.open(opts)
     if st then
       if opts.side ~= nil then
         st.side = side
-      end
-      if opts.show_discover ~= nil then
-        st.show_discover = opts.show_discover == true
       end
       render_dock(existing_buf, existing_win, st)
     end
@@ -837,7 +693,6 @@ function M.open(opts)
     row_entries = {},
     nav_items = {},
     scan = nil,
-    show_discover = opts.show_discover == true,
     filter = "",
   }
   dock_states[buf] = state
@@ -897,41 +752,13 @@ function M.open(opts)
     pcall(vim.api.nvim_win_set_cursor, cur_win, { items[target_idx].row, 2 })
   end
 
-  local function jump_section()
-    local items = state.nav_items or {}
-    if #items == 0 then
-      return
-    end
-    local cur_win = vim.api.nvim_get_current_win()
-    local cur_row = vim.api.nvim_win_get_cursor(cur_win)[1]
-    local cur_sec = "installed"
-    for _, ni in ipairs(items) do
-      if ni.row == cur_row or (state.row_entries[cur_row] and state.row_entries[cur_row].id == ni.entry.id) then
-        cur_sec = ni.section
-        break
-      end
-    end
-    local want_sec = cur_sec == "installed" and "discover" or "installed"
-    for _, ni in ipairs(items) do
-      if ni.section == want_sec then
-        pcall(vim.api.nvim_win_set_cursor, cur_win, { ni.row, 2 })
-        return
-      end
-    end
-  end
-
-  local function trigger_current(force_new, mode)
-    local entry, cur_win = current_entry()
-    if entry then
-      M.launch(entry, { win = cur_win, force_new = force_new, mode = mode })
-    end
-  end
-
   -- Smart item-jumping navigation (skips headers, blank lines, and dividers)
   vim.keymap.set("n", "j", function() move_item(1) end, bopts)
   vim.keymap.set("n", "<Down>", function() move_item(1) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelDown>", function() move_item(1) end, bopts)
   vim.keymap.set("n", "k", function() move_item(-1) end, bopts)
   vim.keymap.set("n", "<Up>", function() move_item(-1) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelUp>", function() move_item(-1) end, bopts)
   vim.keymap.set("n", "gg", function()
     if state.nav_items and state.nav_items[1] then
       pcall(vim.api.nvim_win_set_cursor, 0, { state.nav_items[1].row, 2 })
@@ -942,69 +769,79 @@ function M.open(opts)
       pcall(vim.api.nvim_win_set_cursor, 0, { state.nav_items[#state.nav_items].row, 2 })
     end
   end, bopts)
-  vim.keymap.set("n", "<Tab>", jump_section, bopts)
 
-  -- Launch & open modes (consistent with NvimTree's <CR>/o/v/s/t)
-  vim.keymap.set("n", "<CR>", function() trigger_current(false, "inplace") end, bopts)
+  local function trigger_current(force_new, mode)
+    local entry, cur_win = current_entry()
+    if entry then
+      M.launch(entry, { win = cur_win, force_new = force_new, mode = mode })
+    end
+  end
+
+  local function dopt(desc)
+    return vim.tbl_extend("force", bopts, { desc = desc })
+  end
+
+  -- Launch & open modes
+  vim.keymap.set("n", "<CR>", function() trigger_current(false, "inplace") end, dopt("Open Agent"))
   vim.keymap.set("n", "<2-LeftMouse>", function() trigger_current(false, "inplace") end, bopts)
-  vim.keymap.set("n", "o", function() trigger_current(false, "inplace") end, bopts)
-  vim.keymap.set("n", "l", function() trigger_current(false, "inplace") end, bopts)
-  vim.keymap.set("n", "n", function() trigger_current(true, "inplace") end, bopts)
-  vim.keymap.set("n", "v", function() trigger_current(false, "vsplit") end, bopts)
-  vim.keymap.set("n", "s", function() trigger_current(false, "hsplit") end, bopts)
-  vim.keymap.set("n", "t", function() trigger_current(false, "tab") end, bopts)
+  vim.keymap.set("n", "o", function() trigger_current(false, "inplace") end, dopt("Open Agent"))
+  vim.keymap.set("n", "l", function() trigger_current(false, "inplace") end, dopt("Open Agent"))
+  vim.keymap.set("n", "n", function() trigger_current(true, "inplace") end, dopt("New instance"))
+  vim.keymap.set("n", "v", function() trigger_current(false, "vsplit") end, dopt("Open in vsplit"))
+  vim.keymap.set("n", "s", function() trigger_current(false, "hsplit") end, dopt("Open in split"))
+  vim.keymap.set("n", "t", function() trigger_current(false, "tab") end, dopt("Open in new tab"))
 
   -- Manage & inspect highlighted Agent
   vim.keymap.set("n", "K", function()
     local entry = current_entry()
-    if entry then
+    if entry and entry.kind ~= "action" then
       dock_actions.show_info(entry)
     end
-  end, bopts)
+  end, dopt("Inspect Agent info"))
   vim.keymap.set("n", "i", function()
     local entry = current_entry()
-    if entry then
+    if entry and entry.kind ~= "action" then
       dock_actions.show_info(entry)
     end
-  end, bopts)
+  end, dopt("Inspect Agent info"))
   vim.keymap.set("n", "d", function()
     local entry = current_entry()
-    if entry then
+    if entry and entry.kind ~= "action" then
       dock_actions.set_default(entry, ensure_profile_registered, rerender)
     end
-  end, bopts)
+  end, dopt("Set as Main Agent"))
   vim.keymap.set("n", "m", function()
     local entry = current_entry()
-    if entry then
+    if entry and entry.kind ~= "action" then
       dock_actions.assign_role(entry, ensure_profile_registered, rerender)
     end
-  end, bopts)
+  end, dopt("Assign global role"))
   vim.keymap.set("n", "c", function()
     local entry, cur_win = current_entry()
-    if entry then
+    if entry and entry.kind ~= "action" then
       dock_actions.edit_config(entry, cur_win)
     end
-  end, bopts)
+  end, dopt("Edit CLI config"))
   vim.keymap.set("n", "x", function()
     local entry = current_entry()
-    if entry then
+    if entry and entry.kind ~= "action" then
       dock_actions.kill_agent(entry, rerender)
     end
-  end, bopts)
+  end, dopt("Kill running Agent"))
   vim.keymap.set("n", "R", function()
     local entry = current_entry()
-    if entry then
+    if entry and entry.kind ~= "action" then
       dock_actions.restart_agent(entry, rerender)
     end
-  end, bopts)
+  end, dopt("Restart running Agent"))
   vim.keymap.set("n", "y", function()
     local entry = current_entry()
-    if entry then
+    if entry and entry.kind ~= "action" then
       dock_actions.yank(entry)
     end
-  end, bopts)
+  end, dopt("Copy binary path"))
 
-  -- Filter, toggle DISCOVER, rescan, help popup (`?` / `g?`), and close
+  -- Filter, import custom CLI, rescan PATH, role settings, help (`?` / `g?`), and close
   local function prompt_filter()
     vim.ui.input({ prompt = "Filter CLI Agents (empty clears): ", default = state.filter or "" }, function(input)
       if input ~= nil then
@@ -1013,8 +850,8 @@ function M.open(opts)
       end
     end)
   end
-  vim.keymap.set("n", "/", prompt_filter, bopts)
-  vim.keymap.set("n", "f", prompt_filter, bopts)
+  vim.keymap.set("n", "/", prompt_filter, dopt("Filter Agents"))
+  vim.keymap.set("n", "f", prompt_filter, dopt("Filter Agents"))
   vim.keymap.set("n", "<Esc>", function()
     if state.filter ~= "" then
       state.filter = ""
@@ -1023,14 +860,36 @@ function M.open(opts)
       pcall(vim.cmd, "nohlsearch")
     end
   end, bopts)
-  vim.keymap.set("n", "H", function()
-    state.show_discover = not state.show_discover
+  vim.keymap.set("n", "a", function()
+    custom_agents.prompt_add(function(ok)
+      if ok then
+        rerender()
+      end
+    end)
+  end, dopt("Add custom CLI Agent"))
+  vim.keymap.set("n", "D", function()
+    local entry = current_entry()
+    if not entry or entry.kind == "action" then
+      return
+    end
+    if custom_agents.remove(entry.id) then
+      vim.notify("aVim: removed custom CLI Agent '" .. entry.id .. "'", vim.log.levels.INFO)
+      rerender()
+    else
+      vim.notify("aVim: only user-added custom CLIs can be removed here", vim.log.levels.INFO)
+    end
+  end, dopt("Remove custom CLI"))
+  vim.keymap.set("n", "p", function()
+    require("avim.ui.settings").open({ tab = "agents" })
+  end, dopt("Open Role Settings"))
+  vim.keymap.set("n", "r", function()
+    local found = agent.rescan()
     rerender()
-  end, bopts)
-  vim.keymap.set("n", "r", rerender, bopts)
-  vim.keymap.set("n", "?", function() dock_actions.show_help() end, bopts)
-  vim.keymap.set("n", "g?", function() dock_actions.show_help() end, bopts)
-  vim.keymap.set("n", "q", function() M.close() end, bopts)
+    vim.notify(("aVim: detected %d CLI Agent(s) on PATH"):format(#found), vim.log.levels.INFO)
+  end, dopt("Rescan PATH"))
+  vim.keymap.set("n", "?", function() dock_actions.show_help() end, dopt("Show keymaps"))
+  vim.keymap.set("n", "g?", function() dock_actions.show_help() end, dopt("Show keymaps"))
+  vim.keymap.set("n", "q", function() M.close() end, dopt("Close panel"))
 
   for i = 1, 9 do
     vim.keymap.set("n", tostring(i), function()
@@ -1073,9 +932,11 @@ function M.open(opts)
   return win, buf
 end
 
----Toggle the right-docked Agent Launcher panel.
+---Toggle the CLI Agent Launcher panel (pins left inside Agent layout, right standalone).
+---@param opts? { side?: "left"|"right", width?: integer, focus?: boolean }
 ---@return boolean opened
-function M.toggle()
+function M.toggle(opts)
+  opts = opts or {}
   local dash = package.loaded["avim.ui.dashboard"]
   if type(dash) == "table" and type(dash.mark_sidebar_manual) == "function" then
     dash.mark_sidebar_manual("dock")
@@ -1084,7 +945,15 @@ function M.toggle()
     M.close()
     return false
   end
-  M.open({ focus = true })
+  local tab_mode = vim.t[vim.api.nvim_get_current_tabpage()].avim_mode
+  local side = opts.side or (tab_mode == "agent" and "left" or "right")
+  local width = opts.width
+    or (side == "left" and math.min(34, math.max(28, math.floor(vim.o.columns * 0.24))) or nil)
+  M.open({
+    focus = opts.focus ~= false,
+    side = side,
+    width = width,
+  })
   return true
 end
 
@@ -1101,7 +970,7 @@ function M.setup()
   local actions = require("avim.core.actions")
   actions.map("n", "<leader>al", "<cmd>AVimAgentDock<cr>", {
     group = "Agent",
-    module = "dashboard",
+    module = "agent",
     desc = "Agent list",
     label = "Toggle Agent list (:AVimAgentDock)",
     cmd = "AVimAgentDock",

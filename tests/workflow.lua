@@ -84,7 +84,7 @@ local ok_test, test_err = pcall(function()
   local av_agent = require("avim.agent")
   local km = require("avim.core.keymaps")
   for _, lhs in ipairs({
-    "<leader>a<space>", "<M-a>", "<leader>la", "<leader>lc", "<leader>lw", "<leader>fe",
+    "<leader>a<space>", "<M-a>", "<leader>la", "<leader>lc", "<leader>lw", "<leader>e", "<leader>fe",
     "]a", "[a", "<leader>av<space>", "<leader>as<space>", "<leader>at<space>",
     "<leader>af<space>", "<leader>am<space>", "<leader>amc",
   }) do
@@ -93,7 +93,7 @@ local ok_test, test_err = pcall(function()
   for _, lhs in ipairs({ "<leader>am<space>", "<leader>amc", "<leader>amx" }) do
     assert_eq(km.has_keymap("x", lhs), true, "visual send keymap registered: " .. lhs)
   end
-  for _, removed_lhs in ipairs({ "<leader>aa", "<leader>A", "<leader>c", "<leader>W", "<leader>e", "<leader>aff", "<leader>amm", "<leader>amf", "<leader>aml", "<leader>amv", "<leader>amd", "<leader>ue" }) do
+  for _, removed_lhs in ipairs({ "<leader>aa", "<leader>A", "<leader>c", "<leader>W", "<leader>aff", "<leader>amm", "<leader>amf", "<leader>aml", "<leader>amv", "<leader>amd", "<leader>ue" }) do
     assert_eq(km.has_keymap("n", removed_lhs), false, "removed keymap not bound: " .. removed_lhs)
   end
   assert_eq(vim.fn.maparg("<leader>al", "n", false, true).desc, "Agent list", "<leader>al desc is Agent list")
@@ -113,47 +113,23 @@ local ok_test, test_err = pcall(function()
   end
   assert_true(saw_wf_sdd_preset and saw_wf_sdd_fast, "quick_items pins SDD Preset and SDD Fast workflows at top")
 
-  -- 3-pane floating Quick Open loads real project files (including hidden dotfiles), matches path & multi-token queries, supports toggle_ignored, and renders preview
-  vim.fn.mkdir(tmp_proj .. "/nested/sub", "p")
-  vim.fn.mkdir(tmp_proj .. "/.config_dir", "p")
-  vim.fn.writefile({ "ignored_local.lua" }, tmp_proj .. "/.gitignore")
-  vim.fn.writefile({ "local secret = true" }, tmp_proj .. "/ignored_local.lua")
-  vim.fn.writefile({ "local hello = 'picker_test_marker'", "return hello" }, tmp_proj .. "/nested/sub/demo_quick.lua")
-  vim.fn.writefile({ "hidden = true" }, tmp_proj .. "/.config_dir/dot_sample.toml")
-  local orig_q_cols, orig_q_lines = vim.o.columns, vim.o.lines
-  vim.o.columns = 140
-  vim.o.lines = 36
-  local qh = picker_mod.quick_open(tmp_proj)
-  assert_true(qh ~= nil and qh.is_active(), "quick_open opens centered floating picker")
-  assert_true(vim.api.nvim_win_is_valid(qh.wins.prompt), "picker prompt float valid")
-  assert_true(vim.api.nvim_win_is_valid(qh.wins.list), "picker list float valid")
-  assert_true(vim.api.nvim_win_is_valid(qh.wins.preview), "picker preview float valid on wide screen")
-  local files_loaded = vim.wait(4000, function()
-    local saw_nested, saw_dot = false, false
-    for _, it in ipairs(qh.state.all_items or {}) do
-      if it.kind == "file" and it.rel == "nested/sub/demo_quick.lua" then saw_nested = true end
-      if it.kind == "file" and it.rel == ".config_dir/dot_sample.toml" then saw_dot = true end
-    end
-    return saw_nested and saw_dot
-  end, 20)
-  assert_true(files_loaded, "quick_open asynchronously streams project files and hidden dotfiles alongside pinned Agents & Workflows")
-  qh.toggle_ignored()
-  local ignored_loaded = vim.wait(4000, function()
-    for _, it in ipairs(qh.state.all_items or {}) do
-      if it.kind == "file" and it.rel == "ignored_local.lua" then return true end
-    end
-    return false
-  end, 20)
-  assert_true(ignored_loaded, "toggle_ignored (<M-i>) reveals gitignored files like machine.lua / AGENTS.md")
-  qh.set_query("sub/demo_quick")
-  assert_true(#qh.state.filtered >= 1 and qh.state.filtered[1].label == "demo_quick.lua", "path-order query (`dir/fname`) matches nested file")
-  qh.set_query("demo nested")
-  assert_true(#qh.state.filtered >= 1 and qh.state.filtered[1].label == "demo_quick.lua", "space-separated multi-token query matches file")
-  local pv_text = table.concat(vim.api.nvim_buf_get_lines(qh.bufs.preview, 0, -1, false), "\n")
-  assert_true(pv_text:find("picker_test_marker", 1, true) ~= nil, "live preview renders matched file contents")
-  qh.close()
-  assert_eq(qh.is_active(), false, "picker closes all floating windows cleanly")
-  vim.o.columns, vim.o.lines = orig_q_cols, orig_q_lines
+  -- Quick Open delegates to snacks.picker with multi-source (pinned Agents/Workflows + files)
+  local orig_snacks_q = package.loaded["snacks"]
+  local seen_quick_opts = nil
+  package.loaded["snacks"] = {
+    picker = setmetatable({}, {
+      __call = function(_, popts)
+        seen_quick_opts = popts
+        return popts
+      end,
+    }),
+  }
+  picker_mod.quick_open(tmp_proj)
+  package.loaded["snacks"] = orig_snacks_q
+  assert_true(seen_quick_opts ~= nil and seen_quick_opts.title == "Quick Open", "quick_open delegates to snacks.picker")
+  assert_true(type(seen_quick_opts.multi) == "table" and #seen_quick_opts.multi == 2, "quick_open combines pinned source + files source")
+  assert_eq(seen_quick_opts.multi[2].source, "files", "quick_open second source is snacks files picker")
+  assert_eq(seen_quick_opts.multi[2].hidden, true, "quick_open includes hidden dotfiles")
 
   -- Visual selection handoff works from both active Visual mode and Normal mode (last visual marks) with profile targeting
   local vis_buf = vim.api.nvim_create_buf(true, false)
@@ -279,7 +255,7 @@ local ok_test, test_err = pcall(function()
   ab.status = orig_status2
   pcall(vim.cmd, "tabclose!")
 
-  -- 7. Default MAIN prefers agy when runnable, syncs agent-buffer default_profile & Agent Dock order, and supports dedicated wiki role
+  -- 7. Default MAIN stays neutral (follows agent-buffer default / claude fallback, never hardcoded personal CLI)
   local roles_mod = require("avim.agent.roles")
   local agent_dock = require("avim.ui.agent_dock")
   local workflow_dock = require("avim.ui.workflow_dock")
@@ -300,20 +276,20 @@ local ok_test, test_err = pcall(function()
 
   roles_mod._reset_for_test()
   local snap_def = roles_mod.sync_runtime({ persist = false })
-  assert_eq(snap_def.main, "agy", "default MAIN auto-resolves to agy when runnable")
-  assert_eq(synced_default, "agy", "sync_runtime syncs agent-buffer default_profile to MAIN (agy)")
+  assert_eq(snap_def.main, "claude", "default MAIN resolves neutrally to claude when no explicit default is configured")
+  assert_eq(synced_default, "claude", "sync_runtime syncs agent-buffer default_profile to MAIN (claude)")
 
-  roles_mod.apply_preset_change("role", "wiki", "claude")
+  roles_mod.apply_preset_change("role", "wiki", "codex")
   local snap_wiki = roles_mod.snapshot()
-  assert_eq(snap_wiki.roles.main, "agy", "setting wiki role preserves main=agy")
-  assert_eq(snap_wiki.roles.wiki, "claude", "wiki role persisted independently")
+  assert_eq(snap_wiki.roles.main, "claude", "setting wiki role preserves main=claude")
+  assert_eq(snap_wiki.roles.wiki, "codex", "wiki role persisted independently")
 
   local wf_entries = workflow_dock.entries()
   assert_eq(#wf_entries, 5, "workflow_dock lists SDD Preset, SDD Fast, Audit Preset, Audit Fast, and Wiki")
   assert_eq(wf_entries[1].id, "sdd_preset", "workflow_dock item 1 is SDD Preset")
   assert_eq(wf_entries[1].workflow, "sdd", "workflow_dock item 1 workflow is sdd")
   assert_eq(wf_entries[1].mode, "preset", "workflow_dock item 1 mode is preset")
-  assert_eq(wf_entries[1].cli, "agy", "workflow_dock SDD Preset shows main=agy")
+  assert_eq(wf_entries[1].cli, "claude", "workflow_dock SDD Preset shows main=claude")
   assert_eq(wf_entries[2].id, "sdd_fast", "workflow_dock item 2 is SDD Fast")
   assert_eq(wf_entries[2].mode, "simple", "workflow_dock item 2 mode is simple")
   assert_eq(wf_entries[3].id, "audit_preset", "workflow_dock item 3 is Audit Preset")
@@ -322,7 +298,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(wf_entries[4].mode, "simple", "workflow_dock item 4 mode is simple")
   assert_eq(wf_entries[5].id, "wiki", "workflow_dock item 5 is Wiki")
   assert_eq(wf_entries[5].mode, "simple", "workflow_dock Wiki shows simple mode")
-  assert_eq(wf_entries[5].cli, "claude", "workflow_dock Wiki reflects dedicated wiki agent")
+  assert_eq(wf_entries[5].cli, "codex", "workflow_dock Wiki reflects dedicated wiki agent")
 
   vim.cmd("tabnew")
   local orig_cols, orig_lines = vim.o.columns, vim.o.lines
@@ -361,7 +337,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(entries_with_user[6].builtin, false, "user workflow marked builtin=false")
   workflow_dock.refresh_all()
   local wd_text_u = table.concat(vim.api.nvim_buf_get_lines(wd_buf, 0, -1, false), "\n")
-  assert_true(wd_text_u:find("User Workflows", 1, true) ~= nil and wd_text_u:find("Release Check", 1, true) ~= nil, "workflow_dock renders User Workflows section")
+  assert_true(wd_text_u:find("CUSTOM", 1, true) ~= nil and wd_text_u:find("Release Check", 1, true) ~= nil, "workflow_dock renders CUSTOM section for User Workflows")
   local qitems_u = picker_mod.quick_items(tmp_proj)
   local saw_user_wf = false
   for _, qi in ipairs(qitems_u) do

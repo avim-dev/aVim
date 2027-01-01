@@ -14,12 +14,7 @@ local workflow_dock = require("avim.ui.workflow_dock")
 
 local M = {}
 
-local SPACER_FT = "avim-spacer"
-
-local function is_sidebar_ft(ft)
-  return ft == "snacks_picker_list" or ft == "snacks_picker_input" or ft == "snacks_layout_box"
-    or ft == "NvimTree" or ft == "neo-tree" or ft == agent_dock.FILETYPE or ft == workflow_dock.FILETYPE or ft == SPACER_FT
-end
+local is_sidebar_ft = board.is_sidebar_ft
 
 local function close_tree_in_tab(tab)
   local ok_exp, explorer = pcall(require, "avim.explorer")
@@ -101,9 +96,9 @@ function M.dismiss_cockpit(opts)
   if keep_win and vim.api.nvim_win_is_valid(keep_win) then
     pcall(vim.api.nvim_set_current_win, keep_win)
   end
-  local cf = package.loaded["loong.card_frame"]
-  if type(cf) == "table" and type(cf.update) == "function" then
-    vim.schedule(cf.update)
+  local loong = package.loaded["loong"]
+  if type(loong) == "table" and type(loong.refresh_chrome) == "function" then
+    vim.schedule(loong.refresh_chrome)
   end
 end
 
@@ -182,28 +177,7 @@ local function logo_segments(raw_line, row_idx)
   return segs
 end
 
-local function truncate_display(text, max_w)
-  local s = tostring(text or "")
-  if vim.fn.strdisplaywidth(s) <= max_w then
-    return s
-  end
-  if max_w <= 1 then
-    return "…"
-  end
-  local out = ""
-  local w = 0
-  local n = vim.fn.strchars(s)
-  for i = 0, n - 1 do
-    local ch = vim.fn.strcharpart(s, i, 1)
-    local cw = vim.fn.strdisplaywidth(ch)
-    if w + cw + 1 > max_w then
-      break
-    end
-    out = out .. ch
-    w = w + cw
-  end
-  return out .. "…"
-end
+local truncate_display = board.truncate_display
 
 ---Pad a list of `{ text, hl }` segments to an exact display width so two-column rows align to the cell.
 ---@param segs table[]
@@ -534,8 +508,10 @@ local function render_dashboard(buf, win, ns, state_ctx)
   board.render(buf, ns, lines, spans_by_row)
   state_ctx.row_to_item = row_to_item
 
-  -- Park the terminal cursor unobtrusively at the bottom-left empty margin so no white block mars the selection frame
-  pcall(vim.api.nvim_win_set_cursor, win, { #lines, 0 })
+  -- Keep single-screen Dashboard anchored at topline=1 and park cursor unobtrusively on bottom-left margin
+  pcall(vim.api.nvim_win_call, win, function()
+    vim.fn.winrestview({ topline = 1, lnum = #lines, col = 0 })
+  end)
 end
 
 ---@param opts? table
@@ -584,7 +560,10 @@ function M.open(opts)
         if ft == "avim-dashboard" or ft == "avim-review-files" or ft == "agent-powers-status" or is_sidebar_ft(ft) then
           return
         end
-        if vim.bo[cur].buftype == "terminal" or agent.is_agent_buf(cur) then
+        if agent.is_agent_buf(cur) then
+          return
+        end
+        if vim.bo[cur].buftype == "terminal" then
           set_local_wo(win, "number", false)
           set_local_wo(win, "relativenumber", false)
           set_local_wo(win, "signcolumn", "no")
@@ -634,6 +613,25 @@ function M.open(opts)
     end,
     desc = "Re-center minimalist aVim Dashboard on terminal resize",
   })
+  vim.api.nvim_create_autocmd("WinScrolled", {
+    group = resize_group,
+    callback = function()
+      if not vim.api.nvim_buf_is_valid(buf) then
+        return
+      end
+      for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+        if vim.api.nvim_win_is_valid(w) and vim.api.nvim_buf_line_count(buf) <= vim.api.nvim_win_get_height(w) then
+          pcall(vim.api.nvim_win_call, w, function()
+            local view = vim.fn.winsaveview()
+            if view and view.topline and view.topline > 1 then
+              vim.fn.winrestview({ topline = 1 })
+            end
+          end)
+        end
+      end
+    end,
+    desc = "Keep single-screen aVim Dashboard viewport anchored at topline=1",
+  })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = resize_group,
     buffer = buf,
@@ -676,8 +674,17 @@ function M.open(opts)
   -- Smart item-jumping navigation moving the live rounded selection box cleanly
   vim.keymap.set("n", "j", function() move_selection(1) end, bopts)
   vim.keymap.set("n", "<Down>", function() move_selection(1) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelDown>", function() move_selection(1) end, bopts)
   vim.keymap.set("n", "k", function() move_selection(-1) end, bopts)
   vim.keymap.set("n", "<Up>", function() move_selection(-1) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelUp>", function() move_selection(-1) end, bopts)
+  -- Lock viewport on the single-screen Dashboard canvas (prevent scrolling into blank void)
+  for _, scroll_key in ipairs({
+    "<C-d>", "<C-u>", "<C-f>", "<C-b>", "<C-e>", "<C-y>",
+    "<PageDown>", "<PageUp>", "zz", "zt", "zb", "H", "M", "L",
+  }) do
+    vim.keymap.set("n", scroll_key, function() end, bopts)
+  end
   vim.keymap.set("n", "gg", function()
     state_ctx.selected_idx = 1
     rerender()
@@ -764,10 +771,16 @@ local function is_stray_dir_buf(buf)
   return bname ~= "" and vim.fn.isdirectory(bname) == 1
 end
 
+local function is_utility_term(buf)
+  return buf ~= nil
+    and vim.api.nvim_buf_is_valid(buf)
+    and (vim.b[buf].avim_bottom_term == true or vim.b[buf].snacks_terminal ~= nil)
+end
+
 local function has_any_real_buffer(ignore_buf)
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if b ~= ignore_buf and vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted
-      and not vim.b[b].avim_bottom_term and not is_stray_dir_buf(b)
+      and not is_utility_term(b) and not is_stray_dir_buf(b)
     then
       local bt = vim.bo[b].buftype
       local bname = vim.api.nvim_buf_get_name(b)
@@ -803,6 +816,8 @@ function M.open_if_empty(opts)
   end
 
   local tab = vim.api.nvim_get_current_tabpage()
+  close_tree_in_tab(tab)
+
   local wins = {}
   local dash_win = nil
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
@@ -816,6 +831,7 @@ function M.open_if_empty(opts)
   end
 
   if dash_win and #wins == 1 then
+    vim.t[tab].avim_mode = nil
     return false
   end
 
@@ -842,6 +858,7 @@ function M.open_if_empty(opts)
     stray_bufs[#stray_bufs + 1] = hb
   end
 
+  vim.t[tab].avim_mode = nil
   vim.api.nvim_set_current_win(host_win)
   M.open()
   for _, sb in ipairs(stray_bufs) do
@@ -849,29 +866,25 @@ function M.open_if_empty(opts)
       pcall(vim.api.nvim_buf_delete, sb, { force = true })
     end
   end
-  local cf = package.loaded["loong.card_frame"]
-  if type(cf) == "table" and type(cf.update) == "function" then
-    vim.schedule(cf.update)
+  local loong = package.loaded["loong"]
+  if type(loong) == "table" and type(loong.refresh_chrome) == "function" then
+    vim.schedule(loong.refresh_chrome)
   end
   return true
 end
 
 function M.setup()
-  agent_dock.setup()
-  workflow_dock.setup()
   local modes = require("avim.ui.modes")
-  modes.setup()
-  require("avim.ui.settings").setup()
 
   vim.api.nvim_create_user_command("AVimDashboard", function()
     modes.exit_layout()
   end, { desc = "Exit active layout and open the aVim Dashboard" })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>h", "<cmd>AVimDashboard<cr>", {
+  actions.map("n", "<leader>qh", "<cmd>AVimDashboard<cr>", {
     group = "Editor & System",
     module = "dashboard",
-    desc = "Dashboard",
+    desc = "Home",
     label = "Exit active layout and return to Dashboard",
     cmd = "AVimDashboard",
   })
@@ -922,18 +935,27 @@ function M.setup()
   vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
     group = group,
     callback = function(ev)
-      if #vim.api.nvim_list_uis() == 0 then
+      if #vim.api.nvim_list_uis() == 0 or modes.is_transitioning() then
         return
       end
       local b = ev.buf
       if b and vim.api.nvim_buf_is_valid(b) then
         local ft = vim.bo[b].filetype
-        if vim.b[b].avim_bottom_term or ft == "avim-dashboard" or is_sidebar_ft(ft) or (vim.bo[b].buftype ~= "" and vim.bo[b].buftype ~= "terminal") then
+        local bt = vim.bo[b].buftype
+        if is_utility_term(b) or ft == "avim-dashboard" or is_sidebar_ft(ft) or (bt ~= "" and bt ~= "terminal") then
           return
+        end
+        if bt == "" and vim.api.nvim_buf_get_name(b) == "" and not vim.bo[b].modified then
+          local lines = vim.api.nvim_buf_get_lines(b, 0, 2, false)
+          if #lines <= 1 and (lines[1] == nil or lines[1] == "") then
+            return
+          end
         end
       end
       vim.schedule(function()
-        M.open_if_empty({ ignore_buf = b })
+        if not modes.is_transitioning() then
+          M.open_if_empty({ ignore_buf = b })
+        end
       end)
     end,
     desc = "Return to aVim Dashboard automatically when the last real buffer is deleted",
@@ -942,7 +964,7 @@ function M.setup()
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
     callback = function(ev)
-      if #vim.api.nvim_list_uis() == 0 then
+      if #vim.api.nvim_list_uis() == 0 or modes.is_transitioning() then
         return
       end
       local closed_win = tonumber(ev.match)
@@ -952,12 +974,14 @@ function M.setup()
         end
         local b = vim.api.nvim_win_get_buf(closed_win)
         local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
-        if (vim.api.nvim_buf_is_valid(b) and vim.b[b].avim_bottom_term) or ft == "avim-dashboard" or is_sidebar_ft(ft) then
+        if is_utility_term(b) or ft == "avim-dashboard" or is_sidebar_ft(ft) then
           return
         end
       end
       vim.schedule(function()
-        M.open_if_empty()
+        if not modes.is_transitioning() then
+          M.open_if_empty()
+        end
       end)
     end,
     desc = "Return to aVim Dashboard automatically when closing the last editing window leaves only sidebars",

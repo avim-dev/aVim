@@ -1,12 +1,13 @@
--- macOS / iOS System Settings-style 2-pane floating Settings Center for aVim (:AVimSettings / <leader>S / Dashboard `s`).
+-- Compact 2-pane floating Settings Center for aVim (:AVimSettings / <leader>S / Dashboard `s`).
 -- Architecture:
---   Left Pane  (NormalSB)    : Category Navigation Rail (Appearance, Editor & UI, Agents & Workflows,
---                              Plugins, Updates & Health, Customization) — moving j/k live-switches the right pane.
---   Right Pane (NormalFloat) : Interactive Controls — iOS-style switches (`──● On` / `○── Off`),
---                              inline segmented pills (`[ A │ B │ C ]`), live Plugin & Update views, and actions.
---   Controls                 : `<Space>` or `<CR>` activates/toggles everywhere; `h`/`l` cycles segments or switches panes;
---                              mouse click works on both panes; `q` / `<Esc>` closes cleanly.
+--   Left Pane  (NormalFloat) : 4-category Navigation Rail (Appearance, Editor, Agents, System)
+--                              — moving j/k live-switches the right pane.
+--   Right Pane (NormalFloat) : Interactive Controls — switches (`──● On` / `○── Off`),
+--                              inline segments (`‹ Value ›`), and system actions.
+--   Controls                 : `<Space>` or `<CR>` activates/toggles; `h`/`l` cycles segments or switches panes;
+--                              `1-4` jumps categories; `Tab` swaps panes; `q` / `<Esc>` closes cleanly.
 
+local board = require("avim.ui.board")
 local icons = require("avim.ui.icons")
 local platform = require("avim.core.platform")
 
@@ -14,25 +15,29 @@ local M = {}
 
 local CATEGORIES = {
   { id = "appearance", num = "1", icon = "󰏘", icon_uni = "◈", label = "Appearance" },
-  { id = "editor",     num = "2", icon = "󰌌", icon_uni = "⌨", label = "Editor & UI" },
+  { id = "editor",     num = "2", icon = "󰌌", icon_uni = "⌨", label = "Editor" },
   { id = "agents",     num = "3", icon = "󰚩", icon_uni = "◆", label = "Agents" },
-  { id = "plugins",    num = "4", icon = "󰏖", icon_uni = "▣", label = "Plugins" },
-  { id = "updates",    num = "5", icon = "󰚰", icon_uni = "↻", label = "Updates" },
-  { id = "customize",  num = "6", icon = "󰒓", icon_uni = "⚙", label = "Customize" },
+  { id = "system",     num = "4", icon = "󰒓", icon_uni = "⚙", label = "System" },
 }
 
 local TAB_ALIASES = {
   overview = "appearance",
   loong = "appearance",
+  theme = "appearance",
   ui = "editor",
   agent = "agents",
   workflows = "agents",
-  plugin = "plugins",
-  lazy = "plugins",
-  system = "updates",
-  health = "updates",
-  update = "updates",
-  user = "customize",
+  workflow = "agents",
+  roles = "agents",
+  presets = "agents",
+  plugin = "system",
+  plugins = "system",
+  lazy = "system",
+  updates = "system",
+  update = "system",
+  health = "system",
+  customize = "system",
+  user = "system",
 }
 
 local active_session = nil
@@ -42,16 +47,29 @@ local function cat_icon(cat)
 end
 
 local function loong_cfg()
-  local ok, cfg = pcall(require, "loong.config")
-  if ok and type(cfg) == "table" and type(cfg.get) == "function" then
-    return cfg.get()
+  local ok, loong = pcall(require, "loong")
+  if ok and type(loong) == "table" and type(loong.opts) == "function" then
+    return loong.opts()
   end
   return nil
 end
 
-local function loong_cmd(subcmd)
+local function loong_cmd(subcmd, pref_key, pref_val)
   if vim.fn.exists(":Loong") == 2 then
     pcall(vim.cmd, "Loong " .. subcmd)
+    if type(pref_key) == "string" and pref_key ~= "" then
+      local val = pref_val
+      if val == nil then
+        local lc = loong_cfg()
+        val = lc and lc[pref_key] or nil
+      end
+      if val ~= nil then
+        local ok_t, theme = pcall(require, "avim.ui.theme")
+        if ok_t and type(theme) == "table" and type(theme.save_loong_pref) == "function" then
+          pcall(theme.save_loong_pref, pref_key, val)
+        end
+      end
+    end
     return true
   end
   vim.notify("aVim: loong.nvim is not active", vim.log.levels.WARN)
@@ -97,34 +115,17 @@ local function nvim_version_str()
 end
 
 local function loong_themes_list()
-  local ok, th = pcall(require, "loong.themes")
-  if ok and type(th) == "table" and type(th.ORDER) == "table" and #th.ORDER > 0 then
-    return th.ORDER
+  local ok, loong = pcall(require, "loong")
+  if ok and type(loong) == "table" and type(loong.themes) == "function" then
+    local list = loong.themes()
+    if type(list) == "table" and #list > 0 then
+      return list
+    end
   end
   return { "封狼居胥", "只此青綠", "昭昭日月" }
 end
 
-local function truncate_display(text, max_w)
-  local s = tostring(text or "")
-  if vim.fn.strdisplaywidth(s) <= max_w then
-    return s
-  end
-  if max_w <= 1 then
-    return "…"
-  end
-  local out, w = "", 0
-  local n = vim.fn.strchars(s)
-  for i = 0, n - 1 do
-    local ch = vim.fn.strcharpart(s, i, 1)
-    local cw = vim.fn.strdisplaywidth(ch)
-    if w + cw + 1 > max_w then
-      break
-    end
-    out = out .. ch
-    w = w + cw
-  end
-  return out .. "…"
-end
+local truncate_display = board.truncate_display
 
 local function apply_editor_win_opt(name, value)
   vim.go[name] = value
@@ -133,44 +134,12 @@ local function apply_editor_win_opt(name, value)
       if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
         local b = vim.api.nvim_win_get_buf(w)
         local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
-        if vim.bo[b].buftype == "" and ft ~= "avim-dashboard" and ft ~= "NvimTree"
-          and ft ~= "snacks_picker_list" and ft ~= "snacks_picker_input" and ft ~= "snacks_layout_box"
-          and ft ~= "avim-agent-dock" and ft ~= "avim-workflow-dock" and ft ~= "avim-review-files"
-        then
+        if vim.bo[b].buftype == "" and ft ~= "avim-dashboard" and ft ~= "avim-review-files" and not board.is_sidebar_ft(ft) then
           pcall(vim.api.nvim_set_option_value, name, value, { scope = "local", win = w })
         end
       end
     end
   end
-end
-
-local function collect_lazy_plugins()
-  local cfg = package.loaded["lazy.core.config"]
-  if type(cfg) ~= "table" or type(cfg.plugins) ~= "table" then
-    return nil
-  end
-  local list = {}
-  local loaded_cnt = 0
-  for name, p in pairs(cfg.plugins) do
-    local is_loaded = type(p._) == "table" and p._.loaded ~= nil
-    if is_loaded then
-      loaded_cnt = loaded_cnt + 1
-    end
-    local is_local = type(p.dir) == "string" and p._.is_local == true
-    list[#list + 1] = {
-      name = name,
-      loaded = is_loaded,
-      is_local = is_local,
-      branch = type(p.branch) == "string" and p.branch or nil,
-    }
-  end
-  table.sort(list, function(a, b)
-    if a.loaded ~= b.loaded then
-      return a.loaded
-    end
-    return a.name:lower() < b.name:lower()
-  end)
-  return { items = list, total = #list, loaded = loaded_cnt, lazy = #list - loaded_cnt }
 end
 
 local function build_category_rows(cat_id, ctx)
@@ -185,7 +154,15 @@ local function build_category_rows(cat_id, ctx)
         kind = "action",
         label = "Colorscheme",
         value = vim.g.colors_name or "default",
-        run = function() close_and_run("AVimTheme") end,
+        run = function()
+          close_and_run(function()
+            require("avim.ui.theme").pick({
+              on_done = function()
+                M.open({ tab = "appearance" })
+              end,
+            })
+          end)
+        end,
       },
     }
 
@@ -200,7 +177,7 @@ local function build_category_rows(cat_id, ctx)
         value = tostring(lc.theme or "只此青綠"),
         options = theme_opts,
         on_change = function(v)
-          loong_cmd("theme " .. v)
+          loong_cmd("theme " .. v, "theme", v)
           rerender()
         end,
       }
@@ -214,7 +191,11 @@ local function build_category_rows(cat_id, ctx)
           { id = "paper", label = "宣紙" },
         },
         on_change = function(v)
-          loong_cmd("variant " .. v)
+          loong_cmd("variant " .. v, "variant", v)
+          local cs_name = v == "default" and "loong" or ("loong-" .. v)
+          if type(theme_mod.save_theme) == "function" then
+            theme_mod.save_theme(cs_name)
+          end
           rerender()
         end,
       }
@@ -227,7 +208,7 @@ local function build_category_rows(cat_id, ctx)
           { id = "cinnabar", label = "朱砂" },
         },
         on_change = function(v)
-          loong_cmd("accent " .. v)
+          loong_cmd("accent " .. v, "accent", v)
           rerender()
         end,
       }
@@ -241,7 +222,7 @@ local function build_category_rows(cat_id, ctx)
           { id = "components", label = "UI Only" },
         },
         on_change = function(v)
-          loong_cmd("mode " .. v)
+          loong_cmd("mode " .. v, "mode", v)
           rerender()
         end,
       }
@@ -259,21 +240,26 @@ local function build_category_rows(cat_id, ctx)
           { id = "none", label = "無" },
         },
         on_change = function(v)
-          loong_cmd("border " .. v)
+          loong_cmd("border " .. v, "border", v)
           rerender()
         end,
       }
       rows[#rows + 1] = {
         kind = "segment",
         label = "Frame Corner",
-        value = tostring(lc.frame_corner or "square"),
+        value = tostring(lc.frame_corner or "round"),
         options = {
-          { id = "square", label = "方角" },
           { id = "round", label = "圓角" },
+          { id = "square", label = "方角" },
           { id = "meander", label = "回紋" },
         },
         on_change = function(v)
-          loong_cmd("frame_corner " .. v)
+          local wb_map = { square = "single", round = "rounded", meander = "double" }
+          loong_cmd("frame_corner " .. v, "frame_corner", v)
+          if wb_map[v] then
+            loong_cmd("winborder " .. wb_map[v], "winborder", wb_map[v])
+          end
+          board.sync_float_borders()
           rerender()
         end,
       }
@@ -287,7 +273,7 @@ local function build_category_rows(cat_id, ctx)
           { id = "off", label = "關閉" },
         },
         on_change = function(v)
-          loong_cmd("pane_frame_mode " .. v)
+          loong_cmd("pane_frame_mode " .. v, "pane_frame_mode", v)
           rerender()
         end,
       }
@@ -302,7 +288,7 @@ local function build_category_rows(cat_id, ctx)
           { id = "none", label = "無" },
         },
         on_change = function(v)
-          loong_cmd("flag " .. v)
+          loong_cmd("flag " .. v, "flag", v)
           rerender()
         end,
       }
@@ -313,7 +299,7 @@ local function build_category_rows(cat_id, ctx)
         label = "Transparent Background",
         value = lc.transparent == true,
         toggle = function()
-          loong_cmd("transparent")
+          loong_cmd("transparent", "transparent")
           rerender()
         end,
       }
@@ -322,7 +308,7 @@ local function build_category_rows(cat_id, ctx)
         label = "Dim Inactive Panes",
         value = lc.dim_inactive ~= false,
         toggle = function()
-          loong_cmd("dim_inactive")
+          loong_cmd("dim_inactive", "dim_inactive")
           rerender()
         end,
       }
@@ -331,7 +317,7 @@ local function build_category_rows(cat_id, ctx)
         label = "Sidebar Card Frame",
         value = lc.card_frame ~= false,
         toggle = function()
-          loong_cmd("card_frame")
+          loong_cmd("card_frame", "card_frame")
           rerender()
         end,
       }
@@ -340,7 +326,7 @@ local function build_category_rows(cat_id, ctx)
         label = "Mode Seal (印章)",
         value = lc.seal ~= false,
         toggle = function()
-          loong_cmd("seal")
+          loong_cmd("seal", "seal")
           rerender()
         end,
       }
@@ -349,7 +335,7 @@ local function build_category_rows(cat_id, ctx)
         label = "Chinese Hour Clock (時辰)",
         value = lc.clock ~= false,
         toggle = function()
-          loong_cmd("clock")
+          loong_cmd("clock", "clock")
           rerender()
         end,
       }
@@ -358,7 +344,7 @@ local function build_category_rows(cat_id, ctx)
         label = "Italic Comments",
         value = lc.italic_comments ~= false,
         toggle = function()
-          loong_cmd("italic_comments")
+          loong_cmd("italic_comments", "italic_comments")
           rerender()
         end,
       }
@@ -367,7 +353,7 @@ local function build_category_rows(cat_id, ctx)
         label = "Bold Keywords",
         value = lc.bold_keywords == true,
         toggle = function()
-          loong_cmd("bold_keywords")
+          loong_cmd("bold_keywords", "bold_keywords")
           rerender()
         end,
       }
@@ -377,11 +363,18 @@ local function build_category_rows(cat_id, ctx)
         label = "Reset Loong Defaults",
         value = "reset",
         run = function()
-          local ok_c, lcfg = pcall(require, "loong.config")
-          if ok_c and type(lcfg.reset) == "function" then
-            lcfg.reset()
-            pcall(vim.cmd.colorscheme, "loong")
-            vim.notify("loong: defaults restored", vim.log.levels.INFO)
+          local ok_t, theme = pcall(require, "avim.ui.theme")
+          if ok_t and type(theme) == "table" and type(theme.clear_loong_prefs) == "function" then
+            pcall(theme.clear_loong_prefs)
+          end
+          local ok_l, loong = pcall(require, "loong")
+          if ok_l and type(loong) == "table" and type(loong.reset) == "function" then
+            local ok_sp, lspec = pcall(require, "avim.plugins.loong")
+            local defaults = (ok_sp and type(lspec) == "table" and type(lspec.opts) == "function")
+                and lspec.opts(lspec, {})
+              or nil
+            loong.reset(defaults)
+            vim.notify("aVim: Loong theme defaults restored", vim.log.levels.INFO)
           end
           rerender()
         end,
@@ -466,9 +459,12 @@ local function build_category_rows(cat_id, ctx)
       {
         kind = "switch",
         label = "Top Buffer Cards (bufferline)",
-        value = vim.o.showtabline == 2,
+        value = vim.g.avim_tabline_override ~= nil and (vim.g.avim_tabline_override == true) or (vim.o.showtabline == 2),
         toggle = function()
-          vim.o.showtabline = vim.o.showtabline == 2 and 0 or 2
+          local cur_on = vim.g.avim_tabline_override ~= nil and (vim.g.avim_tabline_override == true) or (vim.o.showtabline == 2)
+          local next_on = not cur_on
+          vim.g.avim_tabline_override = next_on
+          vim.o.showtabline = next_on and 2 or 0
           rerender()
         end,
       },
@@ -510,42 +506,14 @@ local function build_category_rows(cat_id, ctx)
       }
     end
 
-    local ok_gs, gs_cfg = pcall(require, "gitsigns.config")
-    if ok_gs and type(gs_cfg) == "table" and type(gs_cfg.config) == "table" then
-      rows[#rows + 1] = {
-        kind = "switch",
-        label = "Inline Git Blame (gitsigns)",
-        value = gs_cfg.config.current_line_blame == true,
-        toggle = function()
-          local ok_g, gs = pcall(require, "gitsigns")
-          if ok_g and type(gs.toggle_current_line_blame) == "function" then
-            gs.toggle_current_line_blame()
-          end
-          rerender()
-        end,
-      }
-    end
-
-    rows[#rows + 1] = { blank = true }
-    rows[#rows + 1] = { section = "Quick Utilities" }
-    rows[#rows + 1] = {
-      kind = "action",
-      label = "Open Persistent Scratchpad",
-      value = "<leader>.",
-      run = function() close_and_run("AVimScratch") end,
-    }
-    rows[#rows + 1] = {
-      kind = "action",
-      label = "Open Floating LazyGit",
-      value = "<leader>gg",
-      run = function() close_and_run("LazyGit") end,
-    }
     return rows
   end
 
   if cat_id == "agents" then
     local agent = require("avim.agent")
+    local custom_agents = require("avim.agent.custom")
     local roles = require("avim.agent.roles")
+    agent.sync_detected_catalog()
     local snap = roles.snapshot()
     local runnable = agent.runnable_profiles()
     local cli_names = #runnable > 0 and table.concat(runnable, ", ") or "none detected"
@@ -553,18 +521,44 @@ local function build_category_rows(cat_id, ctx)
     local rows = {
       { section = "Installed CLIs" },
       { info = true, label = "Detected", value = ("%d ready  ·  %s"):format(#runnable, cli_names) },
-      { blank = true },
-      { section = "Workflow Defaults" },
+      {
+        kind = "action",
+        label = "Rescan Installed CLIs (PATH)",
+        value = "rescan",
+        run = function()
+          local found = agent.rescan()
+          vim.notify(("aVim: detected %d CLI Agent(s) on PATH"):format(#found), vim.log.levels.INFO)
+          rerender()
+        end,
+      },
+      {
+        kind = "action",
+        label = "Add Custom CLI Agent",
+        value = "+ import",
+        run = function()
+          close_and_run(function()
+            custom_agents.prompt_add(function()
+              vim.schedule(function()
+                M.open({ tab = "agents" })
+              end)
+            end)
+          end)
+        end,
+      },
     }
 
     if #runnable > 0 then
       local cli_opts = {}
+      local role_opts = { { id = "", label = "Auto" } }
       for _, name in ipairs(runnable) do
         cli_opts[#cli_opts + 1] = { id = name, label = name }
+        role_opts[#role_opts + 1] = { id = name, label = name }
       end
+      rows[#rows + 1] = { blank = true }
+      rows[#rows + 1] = { section = "Team Roles" }
       rows[#rows + 1] = {
         kind = "segment",
-        label = "Main Agent",
+        label = "Main (Plan & lead)",
         value = tostring(snap.main or runnable[1]),
         options = cli_opts,
         on_change = function(v)
@@ -572,19 +566,49 @@ local function build_category_rows(cat_id, ctx)
           rerender()
         end,
       }
+      for _, rdef in ipairs({
+        { key = "worker", label = "Worker (Execute & code)" },
+        { key = "helper", label = "Helper (Search & assist)" },
+        { key = "auditor", label = "Auditor (Review & guard)" },
+        { key = "wiki", label = "Wiki (Vault & sync)" },
+      }) do
+        local cur_val = type(snap.roles[rdef.key]) == "string" and snap.roles[rdef.key] or ""
+        rows[#rows + 1] = {
+          kind = "segment",
+          label = rdef.label,
+          value = cur_val,
+          options = role_opts,
+          on_change = function(v)
+            roles.set_role(rdef.key, v ~= "" and v or nil)
+            rerender()
+          end,
+        }
+      end
     end
 
+    rows[#rows + 1] = { blank = true }
+    rows[#rows + 1] = { section = "Workflow Defaults" }
+
+    local wf_opts = {
+      { id = "sdd", label = "SDD" },
+      { id = "audit", label = "Audit" },
+      { id = "wiki", label = "Wiki" },
+    }
+    local ok_ap_wf, ap_wf = pcall(require, "agent-powers")
+    if ok_ap_wf and type(ap_wf) == "table" and type(ap_wf.workflows) == "function" then
+      for _, wf in ipairs(ap_wf.workflows()) do
+        if wf.builtin == false then
+          wf_opts[#wf_opts + 1] = { id = wf.name, label = wf.label or wf.name }
+        end
+      end
+    end
     rows[#rows + 1] = {
       kind = "segment",
       label = "Default Workflow",
       value = tostring(snap.default_workflow or "sdd"),
-      options = {
-        { id = "sdd", label = "SDD" },
-        { id = "audit", label = "Audit" },
-        { id = "wiki", label = "Wiki" },
-      },
+      options = wf_opts,
       on_change = function(v)
-        roles.apply_preset_change("workflow", "default_workflow", v)
+        roles.set_default_workflow(v)
         rerender()
       end,
     }
@@ -597,7 +621,7 @@ local function build_category_rows(cat_id, ctx)
         { id = "simple", label = "Simple (Solo)" },
       },
       on_change = function(v)
-        roles.apply_preset_change("mode", "mode", v)
+        roles.set_mode(v)
         rerender()
       end,
     }
@@ -614,7 +638,7 @@ local function build_category_rows(cat_id, ctx)
           { id = "project", label = "Project" },
         },
         on_change = function(v)
-          ap.configure({ audit_storage = v })
+          roles.set_audit_storage(v)
           rerender()
         end,
       }
@@ -624,162 +648,62 @@ local function build_category_rows(cat_id, ctx)
     rows[#rows + 1] = { section = "Configuration & Skills" }
     rows[#rows + 1] = {
       kind = "action",
-      label = "Workflow Role & Mode Presets",
-      value = "<leader>pp",
-      run = function()
-        close_and_run(function() require("avim.workflow").presets() end)
-      end,
-    }
-    rows[#rows + 1] = {
-      kind = "action",
-      label = "Edit CLI Agent Config Files",
+      label = "Edit CLI Agent Configs",
       value = ":AVimAgentConfig",
       run = function() close_and_run("AVimAgentConfig") end,
     }
     if vim.fn.exists(":AgentPowersLinkSkills") == 2 then
       rows[#rows + 1] = {
         kind = "action",
-        label = "Live-Link Global Skills (All CLIs)",
+        label = "Link Global Skills (All CLIs)",
         value = ":AgentPowersLinkSkills",
         run = function() close_and_run("AgentPowersLinkSkills") end,
-      }
-      rows[#rows + 1] = {
-        kind = "action",
-        label = "Copy-Sync Global Skills",
-        value = ":AgentPowersSyncSkills",
-        run = function() close_and_run("AgentPowersSyncSkills") end,
       }
     end
     return rows
   end
 
-  if cat_id == "plugins" then
-    local pinfo = collect_lazy_plugins()
-    local rows = {
-      { section = "Plugin Manager (lazy.nvim)" },
-    }
-    if pinfo then
-      rows[#rows + 1] = {
-        info = true,
-        label = "Summary",
-        value = ("%d total  ·  %d loaded  ·  %d lazy"):format(pinfo.total, pinfo.loaded, pinfo.lazy),
-      }
-    else
-      rows[#rows + 1] = { info = true, label = "Status", value = "lazy.nvim not loaded (offline fallback)" }
-    end
+  -- System tab (Plugins, Updates, Health & Personal Customization)
+  local lazy_ready = package.loaded["lazy"] ~= nil
+  local git_ok = platform.resolve_executable("git") ~= nil
+  local lg_ok = platform.resolve_executable("lazygit") ~= nil
+  local appname = vim.env.NVIM_APPNAME or "nvim"
+  local udir = platform.user_dir()
 
-    rows[#rows + 1] = { blank = true }
-    rows[#rows + 1] = { section = "Quick Actions" }
-    local function lazy_action(subcmd)
-      return function()
+  return {
+    { section = "Environment" },
+    { info = true, label = "aVim / Neovim", value = ("aVim %s  ·  Neovim %s"):format(avim_version(), nvim_version_str()) },
+    { info = true, label = "App / Tools", value = ("%s  ·  git %s  ·  lazygit %s"):format(appname, git_ok and "✓" or "✕", lg_ok and "✓" or "✕") },
+    { blank = true },
+    { section = "Plugins & Maintenance" },
+    {
+      kind = "action",
+      label = "Plugin Manager",
+      value = lazy_ready and "<leader>L / :Lazy" or "offline fallback",
+      run = function()
         close_and_run(function()
           if package.loaded["lazy"] then
-            vim.cmd(subcmd)
+            vim.cmd("Lazy")
           else
             vim.notify("aVim: lazy.nvim is not loaded", vim.log.levels.WARN)
           end
         end)
-      end
-    end
-    rows[#rows + 1] = { kind = "action", label = "Sync All Plugins (Install + Clean + Update)", value = ":Lazy sync", run = lazy_action("Lazy sync") }
-    rows[#rows + 1] = { kind = "action", label = "Update Plugins", value = ":Lazy update", run = lazy_action("Lazy update") }
-    rows[#rows + 1] = { kind = "action", label = "Install Missing Plugins", value = ":Lazy install", run = lazy_action("Lazy install") }
-    rows[#rows + 1] = { kind = "action", label = "Clean Unused Plugins", value = ":Lazy clean", run = lazy_action("Lazy clean") }
-    rows[#rows + 1] = { kind = "action", label = "Open Full :Lazy Console", value = ":Lazy", run = lazy_action("Lazy") }
-
-    if pinfo and #pinfo.items > 0 then
-      rows[#rows + 1] = { blank = true }
-      rows[#rows + 1] = { section = "Installed Plugins (" .. tostring(#pinfo.items) .. ")" }
-      for _, p in ipairs(pinfo.items) do
-        local tag = p.loaded and "● loaded" or "○ lazy"
-        if p.is_local then
-          tag = tag .. " · local"
-        end
-        rows[#rows + 1] = {
-          kind = "action",
-          label = p.name,
-          value = tag,
-          value_hl = p.loaded and "AVimSettingsValueAccent" or "AVimMuted",
-          run = function()
-            if not p.loaded and package.loaded["lazy"] then
-              pcall(require("lazy").load, { plugins = { p.name } })
-              vim.notify("aVim: loaded plugin " .. p.name, vim.log.levels.INFO)
-              rerender()
-            else
-              close_and_run("Lazy")
-            end
-          end,
-        }
-      end
-    end
-    return rows
-  end
-
-  if cat_id == "updates" then
-    local git_ok = platform.resolve_executable("git") ~= nil
-    local lg_ok = platform.resolve_executable("lazygit") ~= nil
-    local appname = vim.env.NVIM_APPNAME or "nvim"
-    local rows = {
-      { section = "Environment" },
-      { info = true, label = "aVim / Neovim", value = ("aVim %s  ·  Neovim %s"):format(avim_version(), nvim_version_str()) },
-      { info = true, label = "App Isolation", value = "NVIM_APPNAME=" .. appname },
-      { info = true, label = "Tools", value = ("git: %s  ·  lazygit: %s"):format(git_ok and "ready" or "missing", lg_ok and "ready" or "missing") },
-      { info = true, label = "Config Dir", value = platform.config_root() },
-      { info = true, label = "Repo State", value = ctx.repo_status or "checking..." },
-      { blank = true },
-      { section = "Software Update" },
-      {
-        kind = "action",
-        label = "Update aVim & Sync All Plugins",
-        value = ":AVimUpdate",
-        run = function() close_and_run("AVimUpdate") end,
-      },
-      {
-        kind = "action",
-        label = "Update aVim Repo Only (Skip Plugins)",
-        value = ":AVimUpdate!",
-        run = function() close_and_run("AVimUpdate!") end,
-      },
-      { blank = true },
-      { section = "System Health Checks" },
-      {
-        kind = "action",
-        label = "Run aVim Health Check",
-        value = ":checkhealth avim",
-        run = function() close_and_run("checkhealth avim") end,
-      },
-      {
-        kind = "action",
-        label = "Run Loong Theme Health Check",
-        value = ":checkhealth loong",
-        run = function() close_and_run("checkhealth loong") end,
-      },
-    }
-    if package.loaded["agent-powers"] then
-      rows[#rows + 1] = {
-        kind = "action",
-        label = "Run agent-powers Health Check",
-        value = ":checkhealth agent-powers",
-        run = function() close_and_run("checkhealth agent-powers") end,
-      }
-    end
-    return rows
-  end
-
-  -- Customization tab
-  local udir = platform.user_dir()
-  local has_cfg = vim.fn.filereadable(udir .. "/config.lua") == 1
-  local has_init = vim.fn.filereadable(udir .. "/init.lua") == 1
-  local u_plugins = vim.fn.glob(udir .. "/plugins/*.lua", false, true)
-  local u_wfs = vim.fn.glob(udir .. "/workflows/*/workflow.json", false, true)
-
-  return {
-    { section = "Personal Layer (lua/user/)" },
-    { info = true, label = "Directory", value = udir },
-    { info = true, label = "Files", value = ("config.lua: %s  ·  init.lua: %s"):format(has_cfg and "yes" or "none", has_init and "yes" or "none") },
-    { info = true, label = "Extensions", value = ("%d plugin spec(s)  ·  %d user workflow(s)"):format(#u_plugins, #u_wfs) },
+      end,
+    },
+    {
+      kind = "action",
+      label = "Update aVim & Sync Plugins",
+      value = ":AVimUpdate",
+      run = function() close_and_run("AVimUpdate") end,
+    },
+    {
+      kind = "action",
+      label = "Run Health Check",
+      value = ":checkhealth avim",
+      run = function() close_and_run("checkhealth avim") end,
+    },
     { blank = true },
-    { section = "AI & Manual Customization" },
+    { section = "Personal Layer (lua/user/)" },
     {
       kind = "action",
       label = "Customize aVim with AI Agent",
@@ -788,8 +712,8 @@ local function build_category_rows(cat_id, ctx)
     },
     {
       kind = "action",
-      label = "Edit Declarative Config (lua/user/config.lua)",
-      value = "config.lua",
+      label = "Edit Declarative Config",
+      value = "lua/user/config.lua",
       run = function()
         close_and_run(function()
           vim.fn.mkdir(udir, "p")
@@ -799,27 +723,21 @@ local function build_category_rows(cat_id, ctx)
     },
     {
       kind = "action",
-      label = "Edit Imperative Entry (lua/user/init.lua)",
-      value = ":AVimCustomizeEdit",
+      label = "Edit Imperative Entry",
+      value = "lua/user/init.lua",
       run = function() close_and_run("AVimCustomizeEdit") end,
     },
     {
       kind = "action",
-      label = "Verify lua/user/ Syntax & Startup",
+      label = "Verify lua/user/ Startup",
       value = ":AVimCustomizeVerify",
       run = function() close_and_run("AVimCustomizeVerify") end,
     },
     {
       kind = "action",
-      label = "Rollback Previous lua/user/ Backup",
+      label = "Rollback Previous Backup",
       value = ":AVimCustomizeRollback",
       run = function() close_and_run("AVimCustomizeRollback") end,
-    },
-    {
-      kind = "action",
-      label = "Browse aVim Config Files",
-      value = ":AVimConfigFiles",
-      run = function() close_and_run("AVimConfigFiles") end,
     },
   }
 end
@@ -835,12 +753,14 @@ function M.close()
   if s.augroup then
     pcall(vim.api.nvim_del_augroup_by_id, s.augroup)
   end
+  local cur_win = vim.api.nvim_get_current_win()
+  local was_inside = (cur_win == s.wins.right or cur_win == s.wins.left or cur_win == s.wins.footer)
   for _, w in ipairs({ s.wins.right, s.wins.left, s.wins.footer }) do
     if w and vim.api.nvim_win_is_valid(w) then
       pcall(vim.api.nvim_win_close, w, true)
     end
   end
-  if s.prev_win and vim.api.nvim_win_is_valid(s.prev_win) then
+  if was_inside and s.prev_win and vim.api.nvim_win_is_valid(s.prev_win) then
     pcall(vim.api.nvim_set_current_win, s.prev_win)
   end
 end
@@ -874,16 +794,19 @@ function M.open(opts)
     end
   end
 
-  local cols = math.max(76, vim.o.columns)
-  local rows = math.max(22, vim.o.lines)
-  local total_w = math.min(104, math.max(74, cols - 10))
-  local panel_h = math.min(30, math.max(20, rows - 8))
-  local left_w = 24
+  local cols = vim.o.columns
+  local rows = vim.o.lines
   local gap = 1
-  local right_w = math.max(46, total_w - left_w - gap - 4) -- subtract borders (2 each)
+  local max_span = math.max(36, cols - 4)
+  local left_w = math.min(22, math.max(14, math.floor(max_span * 0.28)))
+  local target_span = math.min(98, math.max(48, cols - 10))
+  local clamped_span = math.min(max_span, target_span)
+  local right_w = math.max(20, clamped_span - left_w - gap - 4) -- subtract borders (2 each)
   local full_span = (left_w + 2) + gap + (right_w + 2)
-  local origin_col = math.max(1, math.floor((cols - full_span) / 2))
-  local origin_row = math.max(1, math.floor((rows - (panel_h + 3)) / 2))
+  local max_panel_h = math.max(10, rows - 6)
+  local panel_h = math.min(34, math.max(math.min(20, max_panel_h), max_panel_h))
+  local origin_col = math.max(0, math.floor((cols - full_span) / 2))
+  local origin_row = math.max(0, math.floor((rows - (panel_h + 3)) / 2))
 
   local left_buf = board.create_scratch("avim-settings-nav")
   local right_buf = board.create_scratch("avim-settings")
@@ -892,6 +815,8 @@ function M.open(opts)
   local ns_right = vim.api.nvim_create_namespace("avim_settings_right")
   local ns_foot = vim.api.nvim_create_namespace("avim_settings_foot")
 
+  local card_border = board.float_border()
+
   local left_win = vim.api.nvim_open_win(left_buf, false, {
     relative = "editor",
     row = origin_row,
@@ -899,7 +824,7 @@ function M.open(opts)
     width = left_w,
     height = panel_h,
     style = "minimal",
-    border = "solid",
+    border = card_border,
     title = " Settings ",
     title_pos = "center",
     zindex = 75,
@@ -914,13 +839,14 @@ function M.open(opts)
     width = right_w,
     height = panel_h,
     style = "minimal",
-    border = "solid",
+    border = card_border,
     title = " " .. CATEGORIES[cat_idx].label .. " ",
     title_pos = "left",
     zindex = 76,
   })
   vim.wo[right_win].cursorline = true
   vim.wo[right_win].wrap = false
+  vim.wo[right_win].scrolloff = 3
 
   local footer_win = vim.api.nvim_open_win(footer_buf, false, {
     relative = "editor",
@@ -947,7 +873,6 @@ function M.open(opts)
     left_row_to_cat = {},
     right_row_entries = {},
     right_nav_rows = {},
-    repo_status = "checking...",
     closing = false,
   }
   active_session = session
@@ -972,12 +897,15 @@ function M.open(opts)
     end
     local l_border = session.focus == "left" and "AVimFloatBorderActive" or "AVimFloatBorder"
     local r_border = session.focus == "right" and "AVimFloatBorderActive" or "AVimFloatBorder"
+    local cur_border = board.float_border()
     if vim.api.nvim_win_is_valid(left_win) then
       local l_title = session.focus == "left" and "AVimFloatTitle" or "AVimFloatFooter"
-      vim.wo[left_win].winhighlight = ("Normal:AVimDockNormal,NormalFloat:AVimDockNormal,FloatBorder:AVimDockNormal,FloatTitle:%s"):format(l_title)
+      pcall(vim.api.nvim_win_set_config, left_win, { border = cur_border })
+      vim.wo[left_win].winhighlight = ("Normal:NormalFloat,NormalFloat:NormalFloat,FloatBorder:%s,FloatTitle:%s"):format(l_border, l_title)
     end
     if vim.api.nvim_win_is_valid(right_win) then
       local r_title = session.focus == "right" and "AVimFloatTitle" or "AVimFloatFooter"
+      pcall(vim.api.nvim_win_set_config, right_win, { border = cur_border })
       vim.wo[right_win].winhighlight = ("Normal:NormalFloat,FloatBorder:%s,FloatTitle:%s,CursorLine:AVimSelectBg"):format(r_border, r_title)
     end
   end
@@ -1061,12 +989,17 @@ function M.open(opts)
     local entries = build_category_rows(cat.id, {
       close_and_run = close_and_run,
       rerender = function() render_all() end,
-      repo_status = session.repo_status,
     })
+
+    local function push_blank_once()
+      if lines[#lines] ~= "" then
+        lines[#lines + 1] = ""
+      end
+    end
 
     for _, entry in ipairs(entries) do
       if entry.blank then
-        lines[#lines + 1] = ""
+        push_blank_once()
       elseif entry.section then
         local title_txt = entry.section
         local rule_len = math.max(4, inner_w - vim.fn.strdisplaywidth(title_txt) - 2)
@@ -1076,6 +1009,7 @@ function M.open(opts)
           { "  " },
           { string.rep("─", rule_len), "AVimSubtle" },
         })
+        lines[#lines + 1] = ""
       elseif entry.info then
         local k_w = 14
         local v_w = math.max(12, inner_w - k_w - 2)
@@ -1108,8 +1042,7 @@ function M.open(opts)
             break
           end
         end
-        local pill_txt = " " .. active_label .. " "
-        local seg_w = 2 + vim.fn.strdisplaywidth(pill_txt) + 2 -- "‹ " + pill + " ›"
+        local seg_w = 2 + vim.fn.strdisplaywidth(active_label) + 2 -- "‹ " + label + " ›"
         local lbl_budget = math.max(14, inner_w - seg_w - 2)
         local lbl_txt = truncate_display(entry.label, lbl_budget)
         local gap = math.max(2, inner_w - vim.fn.strdisplaywidth(lbl_txt) - seg_w)
@@ -1118,7 +1051,7 @@ function M.open(opts)
           { lbl_txt, "AVimLabel" },
           { string.rep(" ", gap) },
           { "‹ ", "AVimMuted" },
-          { pill_txt, "AVimSettingsTabActive" },
+          { active_label, "AVimSettingsTabActive" },
           { " ›", "AVimMuted" },
         })
         row_entries[r] = entry
@@ -1143,7 +1076,7 @@ function M.open(opts)
       end
     end
 
-    lines[#lines + 1] = ""
+    push_blank_once()
     session.right_row_entries = row_entries
     session.right_nav_rows = nav_rows
     board.render(right_buf, ns_right, lines, spans_by_row)
@@ -1163,7 +1096,7 @@ function M.open(opts)
           { "  " },
           { "j/k", "AVimKey" }, { " category   ", "AVimMuted" },
           { "␣ / ↵ / l", "AVimKey" }, { " enter pane   ", "AVimMuted" },
-          { "1-6", "AVimKey" }, { " jump   ", "AVimMuted" },
+          { "1-4", "AVimKey" }, { " jump   ", "AVimMuted" },
           { "q / ⎋", "AVimKey" }, { " close", "AVimMuted" },
         }
       or {
@@ -1237,20 +1170,6 @@ function M.open(opts)
 
   render_all()
 
-  -- Populate async git repo clean/dirty status for Updates category without blocking open
-  local ok_upd, updater = pcall(require, "avim.core.updater")
-  if ok_upd and type(updater.check_update_safety_async) == "function" then
-    updater.check_update_safety_async(nil, function(safe, reason)
-      if session.closing then
-        return
-      end
-      session.repo_status = safe and "clean (ready to update)" or tostring(reason)
-      if CATEGORIES[session.cat_idx].id == "updates" then
-        render_right()
-      end
-    end)
-  end
-
   -- Shared bindings for both panes (`nowait = true` so `<Space>` activates immediately without which-key delay)
   local function bind_common(buf)
     local bopts = { buffer = buf, silent = true, nowait = true }
@@ -1273,16 +1192,21 @@ function M.open(opts)
   bind_common(left_buf)
   bind_common(right_buf)
 
-  -- Left Rail bindings: j/k live-switches categories, Space/Enter/l enters the right pane
+  -- Left Rail bindings: j/k live-switches categories, Space/Enter/l/<C-l> enters the right pane;
+  -- trap <C-h/j/k/l> so global window-navigation mappings never escape the modal to the background.
   local lopts = { buffer = left_buf, silent = true, nowait = true }
   vim.keymap.set("n", "j", function() select_category(session.cat_idx + 1, false) end, lopts)
   vim.keymap.set("n", "<Down>", function() select_category(session.cat_idx + 1, false) end, lopts)
+  vim.keymap.set("n", "<C-j>", function() select_category(session.cat_idx + 1, false) end, lopts)
   vim.keymap.set("n", "k", function() select_category(session.cat_idx - 1, false) end, lopts)
   vim.keymap.set("n", "<Up>", function() select_category(session.cat_idx - 1, false) end, lopts)
+  vim.keymap.set("n", "<C-k>", function() select_category(session.cat_idx - 1, false) end, lopts)
   vim.keymap.set("n", "<Space>", function() focus_pane("right") end, lopts)
   vim.keymap.set("n", "<CR>", function() focus_pane("right") end, lopts)
   vim.keymap.set("n", "l", function() focus_pane("right") end, lopts)
   vim.keymap.set("n", "<Right>", function() focus_pane("right") end, lopts)
+  vim.keymap.set("n", "<C-l>", function() focus_pane("right") end, lopts)
+  vim.keymap.set("n", "<C-h>", function() end, lopts)
   vim.keymap.set("n", "<LeftMouse>", function()
     local mp = vim.fn.getmousepos()
     if mp and mp.winid == left_win and session.left_row_to_cat[mp.line] then
@@ -1296,12 +1220,17 @@ function M.open(opts)
     end
   end, lopts)
 
-  -- Right Pane bindings: Space/Enter toggles or triggers, h/l cycles segments (or h returns to left rail)
+  -- Right Pane bindings: Space/Enter toggles or triggers, h/l cycles segments (or h/<C-h> returns to left rail);
+  -- trap <C-h/j/k/l> so global window-navigation mappings stay cleanly inside the modal.
   local ropts = { buffer = right_buf, silent = true, nowait = true }
   vim.keymap.set("n", "j", function() move_right(1) end, ropts)
   vim.keymap.set("n", "<Down>", function() move_right(1) end, ropts)
+  vim.keymap.set("n", "<C-j>", function() move_right(1) end, ropts)
   vim.keymap.set("n", "k", function() move_right(-1) end, ropts)
   vim.keymap.set("n", "<Up>", function() move_right(-1) end, ropts)
+  vim.keymap.set("n", "<C-k>", function() move_right(-1) end, ropts)
+  vim.keymap.set("n", "<C-h>", function() focus_pane("left") end, ropts)
+  vim.keymap.set("n", "<C-l>", function() end, ropts)
   vim.keymap.set("n", "<Space>", function() activate_right(1) end, ropts)
   vim.keymap.set("n", "<CR>", function() activate_right(1) end, ropts)
   vim.keymap.set("n", "l", function()
@@ -1372,6 +1301,8 @@ function M.open(opts)
       if cur == left_win or cur == right_win then
         update_pane_chrome()
         render_footer()
+      else
+        vim.schedule(M.close)
       end
     end,
   })
@@ -1398,9 +1329,9 @@ function M.setup()
   end, {
     nargs = "?",
     complete = function()
-      return { "appearance", "editor", "agents", "plugins", "updates", "customize" }
+      return { "appearance", "editor", "agents", "system" }
     end,
-    desc = "Open the macOS-style 2-pane aVim Settings Center",
+    desc = "Open the compact 2-pane aVim Settings Center",
   })
 
   local actions = require("avim.core.actions")
@@ -1410,17 +1341,16 @@ function M.setup()
     label = "Open unified Settings Center (:AVimSettings)",
     cmd = "AVimSettings",
   })
-  actions.register({
+  actions.map("n", "<leader>L", function()
+    if package.loaded["lazy"] then
+      vim.cmd("Lazy")
+    else
+      vim.notify("aVim: lazy.nvim is not loaded", vim.log.levels.WARN)
+    end
+  end, {
     group = "Settings",
-    key = ":Lazy",
+    desc = "Lazy plugins",
     label = "Open plugin manager (:Lazy)",
-    cmd = function()
-      if package.loaded["lazy"] then
-        vim.cmd("Lazy")
-      else
-        vim.notify("aVim: lazy.nvim is not loaded", vim.log.levels.WARN)
-      end
-    end,
   })
 end
 

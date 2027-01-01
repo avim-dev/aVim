@@ -42,47 +42,75 @@ local HIDDEN_FTS = {
   snacks_picker_list = true,
   snacks_picker_input = true,
   snacks_layout_box = true,
-  NvimTree = true,
   ["neo-tree"] = true,
   netrw = true,
   directory = true,
 }
+
+local function is_tabline_file_buf(bufnr)
+  if not vim.api.nvim_buf_is_valid(bufnr) or not vim.bo[bufnr].buflisted then
+    return false
+  end
+  -- Keep the top file-buffer strip strictly for editable files; Agent & bottom terminals
+  -- own their dedicated left dock and per-pane Winbar instead of duplicating into BufferLine.
+  if vim.bo[bufnr].buftype ~= "" or vim.b[bufnr].avim_bottom_term or vim.b[bufnr].avim_scratch then
+    return false
+  end
+  local ag_mod = package.loaded["avim.agent"]
+  if type(ag_mod) == "table" and type(ag_mod.is_agent_buf) == "function" and ag_mod.is_agent_buf(bufnr) then
+    return false
+  end
+  local ft = vim.bo[bufnr].filetype
+  if HIDDEN_FTS[ft] then
+    return false
+  end
+  local name = vim.api.nvim_buf_get_name(bufnr)
+  if name == "" and not vim.bo[bufnr].modified then
+    return false
+  end
+  if name ~= "" and vim.fn.isdirectory(name) == 1 then
+    return false
+  end
+  return true
+end
+
+local function should_show_tabline()
+  if is_clean_dashboard() then
+    return false
+  end
+  if vim.g.avim_tabline_override == true then
+    return true
+  elseif vim.g.avim_tabline_override == false then
+    return false
+  end
+  if #vim.api.nvim_list_tabpages() > 1 then
+    return true
+  end
+  local tab_mode = vim.t[vim.api.nvim_get_current_tabpage()].avim_mode
+  if tab_mode == "workflow" or tab_mode == "agent" then
+    return false
+  end
+  local file_count = 0
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if is_tabline_file_buf(b) then
+      file_count = file_count + 1
+      if file_count >= 2 then
+        return true
+      end
+    end
+  end
+  return false
+end
 
 local function build_default_opts()
   local icons = require("avim.ui.icons")
   local close_buf = function(bufnr)
     require("avim.core.keymaps").close_buffer({ bufnr = bufnr })
   end
-  local function read_hl_bg(group)
-    local h = vim.api.nvim_get_hl(0, { name = group, link = false })
-    if type(h) == "table" and type(h.bg) == "number" then
-      return ("#%06x"):format(h.bg)
-    end
-    return nil
-  end
   local explorer_title = icons.get("explorer") .. "  EXPLORER"
   local vert_fc = vim.opt.fillchars:get().vert
   local offset_sep = (type(vert_fc) == "string" and vert_fc ~= "") and vert_fc or "║"
   return {
-    -- Keep bufferline's internal parent backgrounds synced with the active theme's BufferLine*
-    -- groups so dynamically generated filetype icon highlights (mini.icons / devicons) inherit the
-    -- exact filled tab background with zero black-box cutouts.
-    highlights = function()
-      local out = {}
-      local bg_inactive = read_hl_bg("BufferLineBackground")
-      local bg_visible = read_hl_bg("BufferLineBufferVisible")
-      local bg_selected = read_hl_bg("BufferLineBufferSelected")
-      if bg_inactive then
-        out.background = { bg = bg_inactive }
-      end
-      if bg_visible then
-        out.buffer_visible = { bg = bg_visible }
-      end
-      if bg_selected then
-        out.buffer_selected = { bg = bg_selected }
-      end
-      return out
-    end,
     options = {
       mode = "buffers",
       themable = true,
@@ -108,25 +136,9 @@ local function build_default_opts()
       show_tab_indicators = true,
       show_duplicate_prefix = true,
       separator_style = icons.use_nerd() and "slant" or { "", "" },
-      always_show_bufferline = true,
+      always_show_bufferline = false,
       auto_toggle_bufferline = false,
-      custom_filter = function(bufnr)
-        if not vim.api.nvim_buf_is_valid(bufnr) then
-          return false
-        end
-        if vim.b[bufnr].avim_bottom_term or vim.b[bufnr].avim_scratch then
-          return false
-        end
-        local ft = vim.bo[bufnr].filetype
-        if HIDDEN_FTS[ft] then
-          return false
-        end
-        local name = vim.api.nvim_buf_get_name(bufnr)
-        if name ~= "" and vim.fn.isdirectory(name) == 1 then
-          return false
-        end
-        return true
-      end,
+      custom_filter = is_tabline_file_buf,
       offsets = {
         {
           filetype = "snacks_layout_box",
@@ -144,13 +156,6 @@ local function build_default_opts()
         },
         {
           filetype = "snacks_picker_input",
-          text = explorer_title,
-          text_align = "center",
-          highlight = "BufferLineOffsetTitle",
-          separator = offset_sep,
-        },
-        {
-          filetype = "NvimTree",
           text = explorer_title,
           text_align = "center",
           highlight = "BufferLineOffsetTitle",
@@ -203,18 +208,28 @@ return {
       bl.setup(merged)
 
       local function sync_visibility()
-        local want = is_clean_dashboard() and 0 or 2
+        local want = should_show_tabline() and 2 or 0
         if vim.o.showtabline ~= want then
           vim.o.showtabline = want
+          local wb = package.loaded["avim.ui.winbar"]
+          if type(wb) == "table" and type(wb.sync_all) == "function" then
+            wb.sync_all()
+          end
         end
       end
       sync_visibility()
 
       local group = vim.api.nvim_create_augroup("avim_bufferline_visibility", { clear = true })
-      vim.api.nvim_create_autocmd({ "BufEnter", "WinEnter", "WinClosed", "TabEnter", "VimEnter" }, {
+      vim.api.nvim_create_autocmd({ "BufEnter", "BufAdd", "BufDelete", "BufWipeout", "WinEnter", "WinClosed", "TabEnter", "VimEnter" }, {
         group = group,
         callback = sync_visibility,
-        desc = "Hide bufferline on clean minimalist Dashboard and show in workspaces",
+        desc = "Show bufferline only when 2+ real files or multiple tabs are open (never on Dashboard/Agent/Workflow)",
+      })
+      vim.api.nvim_create_autocmd("User", {
+        group = group,
+        pattern = "AVimModeChanged",
+        callback = sync_visibility,
+        desc = "Sync bufferline visibility immediately on aVim layout mode switch",
       })
     end,
   },

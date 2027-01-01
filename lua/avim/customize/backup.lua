@@ -7,14 +7,12 @@ local M = {}
 
 local USER_CONFIG_TEMPLATE = {
   "-- Declarative aVim configuration (loaded BEFORE aVim initializes).",
-  "-- Return a table with options / modules / extras / workflows / agent_powers / core_plugin_opts overrides.",
+  "-- Return a table with options / modules / extras / agent_powers / core_plugin_opts overrides.",
   "return {",
   "  -- options = { mouse = true, clipboard = true },",
   "  -- modules = { review = true, picker = true, gitsigns = true },",
-  "  -- extras = { test = false, debug = false, ['which-key'] = false },",
-  "  -- workflows = {},",
+  "  -- extras = { test = false, debug = false, ['which-key'] = true },",
   "  -- agent_powers = { default_workflow = 'sdd' },",
-  "  -- plugin_creator = { plugin_opts = {} },",
   "  -- core_plugin_opts = {},",
   "}",
 }
@@ -75,16 +73,18 @@ function M.scan_all_files(dir)
       if not name then
         break
       end
-      local abs = abs_dir .. "/" .. name
-      local rel = rel_prefix == "" and name or (rel_prefix .. "/" .. name)
-      if typ == nil then
-        local st = uv.fs_stat(abs)
-        typ = st and st.type or nil
-      end
-      if typ == "directory" then
-        walk(abs, rel)
-      elseif typ == "file" then
-        out[#out + 1] = rel
+      if name ~= ".git" then
+        local abs = abs_dir .. "/" .. name
+        local rel = rel_prefix == "" and name or (rel_prefix .. "/" .. name)
+        if typ == nil then
+          local st = uv.fs_stat(abs)
+          typ = st and st.type or nil
+        end
+        if typ == "directory" then
+          walk(abs, rel)
+        elseif typ == "file" then
+          out[#out + 1] = rel
+        end
       end
     end
   end

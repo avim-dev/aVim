@@ -11,7 +11,7 @@ You are helping the user configure, diagnose, or extend their **aVim** (Neovim 0
 
 Resolve the user's aVim installation root in this exact order (never guess):
 1. Environment variable `$AVIM_ROOT` (automatically exported inside aVim Agent sessions).
-2. Standard install paths: `~/.config/aVim` (macOS/Linux) or `%USERPROFILE%\aVim` (Windows), confirming `<dir>/init.lua` and `<dir>/scripts/verify-user.lua` exist.
+2. Standard install paths: `~/.config/avim` (macOS/Linux) or `%LOCALAPPDATA%\avim` (Windows), confirming `<dir>/init.lua` and `<dir>/scripts/verify-user.lua` exist.
 3. If neither exists, ask the user once for their aVim directory path.
 
 ## 2. Inspect Live Context (Zero Guesswork)
