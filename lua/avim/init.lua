@@ -133,7 +133,6 @@ function M.setup(opts)
     ["agent-powers"] = ap_opts,
     ["agent-buffer"] = get_core_plugin_opts("agent-buffer"),
     ["loong"] = get_core_plugin_opts("loong"),
-    ["im-switch"] = get_core_plugin_opts("im-switch"),
     ["mini.icons"] = get_core_plugin_opts("mini.icons"),
     ["snacks"] = get_core_plugin_opts("snacks"),
     ["gitsigns"] = get_core_plugin_opts("gitsigns"),
@@ -157,7 +156,7 @@ function M.setup(opts)
     end
   end
 
-  local known_modules = { gitsigns = true, im_switch = true, tabline = true, cmdline = true }
+  local known_modules = { gitsigns = true, tabline = true, cmdline = true }
   for _, spec in ipairs(MODULE_SPECS) do
     known_modules[spec.name] = true
   end
@@ -176,7 +175,7 @@ function M.setup(opts)
   end
 
   local disabled_plugins = {}
-  for _, pname in ipairs({ "dialogs", "explorer", "picker", "scratch", "gitsigns", "im_switch", "theme", "tabline", "cmdline", "markdown", "review" }) do
+  for _, pname in ipairs({ "dialogs", "explorer", "picker", "scratch", "gitsigns", "theme", "tabline", "cmdline", "markdown", "review" }) do
     local pcfg = user_modules[pname]
     if pcfg == false or (type(pcfg) == "table" and pcfg.enabled == false) then
       disabled_plugins[pname] = true
@@ -184,7 +183,6 @@ function M.setup(opts)
   end
   vim.g.avim_disabled_plugins = disabled_plugins
   enabled_modules["gitsigns"] = not disabled_plugins.gitsigns
-  enabled_modules["im_switch"] = not disabled_plugins.im_switch
   enabled_modules["tabline"] = not disabled_plugins.tabline
   enabled_modules["cmdline"] = not disabled_plugins.cmdline
 

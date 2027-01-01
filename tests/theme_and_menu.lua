@@ -497,24 +497,9 @@ local ok_test, test_err = pcall(function()
     end
   end
 
-  -- lazy-lock.json is tracked (not ignored) and valid JSON pinning bundled plugins
+  -- lazy-lock.json is ignored by git so local user plugins and :Lazy sync never dirty the repo
   local gitignore = table.concat(vim.fn.readfile(avim_root .. "/.gitignore"), "\n")
-  assert_true(gitignore:find("lazy-lock.json", 1, true) == nil, ".gitignore does not ignore lazy-lock.json")
-  local lock_raw = table.concat(vim.fn.readfile(avim_root .. "/lazy-lock.json"), "\n")
-  local ok_lock, lock_tbl = pcall(vim.json.decode, lock_raw)
-  assert_true(ok_lock and type(lock_tbl) == "table", "lazy-lock.json is valid JSON")
-  assert_true(
-    lock_tbl["lazy.nvim"]
-      and lock_tbl["snacks.nvim"]
-      and lock_tbl["bufferline.nvim"]
-      and lock_tbl["noice.nvim"]
-      and lock_tbl["nui.nvim"]
-      and lock_tbl["render-markdown.nvim"]
-      and lock_tbl["mini.icons"]
-      and lock_tbl["gitsigns.nvim"]
-      and lock_tbl["which-key.nvim"],
-    "lazy-lock.json pins all 9 bundled remote plugins"
-  )
+  assert_true(gitignore:find("lazy-lock.json", 1, true) ~= nil, ".gitignore ignores local lazy-lock.json")
 
   -- Reverse README <leader> keymap check: every literal <leader>... shortcut cited in README.md
   -- and README.zh-CN.md must correspond to an actually registered Action Registry entry or keymap

@@ -191,7 +191,6 @@ end
 function M.fallback_load_local_plugins(extras)
   local local_plugins = {
     { dir_name = "loong.nvim", spec = "avim.plugins.loong", disable_key = "theme" },
-    { dir_name = "im-switch.nvim", spec = "avim.plugins.im-switch", disable_key = "im_switch" },
     { dir_name = "agent-buffer.nvim", spec = "avim.plugins.agent-buffer" },
     { dir_name = "agent-powers.nvim", spec = "avim.plugins.agent-powers" },
   }

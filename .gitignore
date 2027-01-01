@@ -1,5 +1,6 @@
-# Local user overrides (never committed)
+# Local user overrides & local lazy lockfile (never committed)
 lua/user/
+lazy-lock.json
 
 # OS / editor noise
 .DS_Store
