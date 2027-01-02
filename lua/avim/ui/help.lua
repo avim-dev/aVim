@@ -96,8 +96,8 @@ local function open_with_snacks_picker(initial_query)
       local act = it.action
       return {
         { "[" .. act.group .. "]  ", "AVimSection" },
-        { board.pad_display(act.key, 18) .. "  ", "AVimKey" },
-        { act.label, "AVimLabel" },
+        { board.pad_display(board.format_key(act.key), 18) .. "  ", "AVimKey" },
+        { board.format_key(act.label), "AVimLabel" },
       }
     end,
     confirm = function(picker, chosen)
@@ -109,6 +109,9 @@ local function open_with_snacks_picker(initial_query)
       vim.schedule(function()
         if type(cmd) == "function" then
           cmd()
+        elseif type(cmd) == "string" and cmd:match("^<.+>") then
+          local keys = vim.api.nvim_replace_termcodes(cmd, true, false, true)
+          vim.api.nvim_feedkeys(keys, "n", false)
         elseif type(cmd) == "string" then
           vim.cmd(cmd)
         end
@@ -139,12 +142,12 @@ function M.open(opts)
   local function render(win_id)
     local filtered = M.filter_actions(active_query)
     local filter_banner = active_query ~= ""
-        and (" aVim Menu  ·  Filter: %s  (%d match%s — / refine, c clear, Esc reset)"):format(
+        and (" aVim Menu  ·  Filter: %s  (%d match%s — / refine, c clear, ⎋ reset)"):format(
           active_query,
           #filtered,
           #filtered == 1 and "" or "es"
         )
-      or " aVim Menu  (/ filter · j/k or click · <Enter> run · q/Esc close)"
+      or " aVim Menu  (/ filter · j/k or click · ↵ run · q/⎋ close)"
 
     local lines = {
       filter_banner,
@@ -159,7 +162,7 @@ function M.open(opts)
 
     if #filtered == 0 then
       lines[#lines + 1] = ""
-      lines[#lines + 1] = ("    No actions matching '%s' (press c or <BS> to clear filter)"):format(active_query)
+      lines[#lines + 1] = ("    No actions matching '%s' (press c or ← to clear filter)"):format(active_query)
       spans_by_row[#lines] = { { hl = "AVimBadgeGate", start_col = 0, end_col = -1 } }
     else
       for _, item in ipairs(filtered) do
@@ -170,9 +173,9 @@ function M.open(opts)
         end
         local row_line, row_spans = board.build_row({
           { "    " },
-          { item.key, "AVimKey", 18 },
+          { board.format_key(item.key), "AVimKey", 18 },
           { "  " },
-          { item.label, "AVimLabel" },
+          { board.format_key(item.label), "AVimLabel" },
         })
         lines[#lines + 1] = row_line
         spans_by_row[#lines] = row_spans
@@ -193,6 +196,7 @@ function M.open(opts)
     return #lines
   end
 
+  local prev_win = vim.api.nvim_get_current_win()
   local initial_lines = render(nil)
   local win = board.open_centered_float(buf, {
     title = " aVim Menu ",
@@ -206,7 +210,10 @@ function M.open(opts)
 
   local function close()
     if vim.api.nvim_win_is_valid(win) then
-      vim.api.nvim_win_close(win, true)
+      pcall(vim.api.nvim_win_close, win, true)
+    end
+    if prev_win and vim.api.nvim_win_is_valid(prev_win) then
+      pcall(vim.api.nvim_set_current_win, prev_win)
     end
   end
 
@@ -219,6 +226,9 @@ function M.open(opts)
     close()
     if type(item.cmd) == "function" then
       item.cmd()
+    elseif type(item.cmd) == "string" and item.cmd:match("^<.+>") then
+      local keys = vim.api.nvim_replace_termcodes(item.cmd, true, false, true)
+      vim.api.nvim_feedkeys(keys, "n", false)
     elseif type(item.cmd) == "string" then
       vim.cmd(item.cmd)
     end
@@ -250,14 +260,15 @@ function M.open(opts)
   end
 
   local bopts = { buffer = buf, silent = true, nowait = true }
-  vim.keymap.set("n", "q", close, bopts)
-  vim.keymap.set("n", "<Esc>", function()
-    if active_query ~= "" then
-      clear_filter()
-    else
-      close()
-    end
-  end, bopts)
+  board.bind_modal_keys(buf, close, {
+    esc_fn = function()
+      if active_query ~= "" then
+        clear_filter()
+      else
+        close()
+      end
+    end,
+  })
   vim.keymap.set("n", "/", prompt_filter, bopts)
   vim.keymap.set("n", "<C-f>", prompt_filter, bopts)
   vim.keymap.set("n", "c", clear_filter, bopts)

@@ -115,55 +115,85 @@ local ok_all, err_all = pcall(function()
     error("startup error(s) detected:\n" .. table.concat(captured_errors, "\n"))
   end
 
-  -- Check whether core runtime plugins were actually initialized (not merely present on rtp)
-  local ab_cfg_ok, ab_cfg = pcall(require, "agent-buffer.config")
-  local ab_ready = type(package.loaded["agent-buffer"]) == "table" and ab_cfg_ok and type(ab_cfg) == "table" and ab_cfg.setup_done == true
+  -- Check whether core runtime plugins were actually initialized (strictly via public APIs)
+  local ab_mod = package.loaded["agent-buffer"]
+  local ab_ready = type(ab_mod) == "table"
+    and type(ab_mod.runnable_profiles) == "function"
+    and type(ab_mod.profiles) == "function"
+    and #ab_mod.profiles() > 0
   local ap_mod = package.loaded["agent-powers"]
-  local ap_cfg_ok, ap_cfg = pcall(require, "agent-powers.config")
-  local ap_ready = type(ap_mod) == "table" and type(ap_mod.workflows) == "function" and ap_cfg_ok and type(ap_cfg) == "table"
+  local ap_ready = type(ap_mod) == "table"
+    and type(ap_mod.workflows) == "function"
+    and type(ap_mod.configure) == "function"
   if not ab_ready or not ap_ready then
     check_status.core_plugins = "SKIPPED"
-    skipped_reasons[#skipped_reasons + 1] = "core plugins not installed yet (run aVim once to bootstrap via lazy.nvim)"
+    skipped_reasons[#skipped_reasons + 1] = "core plugins not installed yet (launch aVim and press <leader>L or run :Lazy sync to install plugins)"
   end
 
   -- 4. Validate declarative plugin opts & custom workflows from lua/user/config.lua arrived in core plugins
   local plugin_opts = type(vim.g.avim_plugin_opts) == "table" and vim.g.avim_plugin_opts or {}
   local ap_user_opts = type(plugin_opts["agent-powers"]) == "table" and plugin_opts["agent-powers"] or {}
   local ab_user_opts = type(plugin_opts["agent-buffer"]) == "table" and plugin_opts["agent-buffer"] or {}
-  if ab_ready and type(ab_cfg.options) == "table" then
-    if ab_user_opts.default_profile ~= nil and ab_cfg.options.default_profile ~= ab_user_opts.default_profile then
+  if ab_ready then
+    local ab_runnable, ab_default = ab_mod.runnable_profiles()
+    local ap_main = type(ap_user_opts.roles) == "table" and ap_user_opts.roles.main or nil
+    local want_def = ab_user_opts.default_profile
+    if want_def ~= nil and (ap_main == nil or ap_main == want_def) and vim.tbl_contains(ab_runnable or {}, want_def) and ab_default ~= want_def then
       check_status.core_plugins = "FAIL"
       error(("core_plugin_opts['agent-buffer'].default_profile did not land (expected %s, got %s)"):format(
-        tostring(ab_user_opts.default_profile),
-        tostring(ab_cfg.options.default_profile)
+        tostring(want_def),
+        tostring(ab_default)
       ))
     end
   end
-  if ap_ready and type(ap_cfg.get_workflow) == "function" then
+  if ap_ready then
+    local ap_opts = ap_mod.configure()
     if type(ap_user_opts.default_workflow) == "string" and ap_user_opts.default_workflow ~= "" then
-      if type(ap_cfg.options) == "table" and ap_cfg.options.default_workflow ~= ap_user_opts.default_workflow then
+      if type(ap_opts) == "table" and ap_opts.default_workflow ~= ap_user_opts.default_workflow then
         check_status.workflows = "FAIL"
         error(("agent_powers.default_workflow did not land (expected %s, got %s)"):format(
           tostring(ap_user_opts.default_workflow),
-          tostring(ap_cfg.options.default_workflow)
+          tostring(ap_opts.default_workflow)
         ))
       end
-      local wf, werr = ap_cfg.get_workflow(ap_user_opts.default_workflow)
-      if not wf then
+      local wf_found = false
+      local wf_names = {}
+      for _, wf in ipairs(ap_mod.workflows()) do
+        wf_names[#wf_names + 1] = wf.name
+        if wf.name == ap_user_opts.default_workflow then
+          wf_found = true
+          break
+        end
+      end
+      if not wf_found then
         check_status.workflows = "FAIL"
-        error("invalid default_workflow in lua/user/config.lua: " .. tostring(werr))
+        error(("invalid default_workflow in lua/user/config.lua: unknown workflow '%s' (available: %s)"):format(
+          tostring(ap_user_opts.default_workflow),
+          table.concat(wf_names, ", ")
+        ))
       end
     end
     if ap_user_opts.mode ~= nil and ap_user_opts.mode ~= "preset" and ap_user_opts.mode ~= "simple" then
       check_status.workflows = "FAIL"
       error("invalid agent_powers.mode in lua/user/config.lua (expected 'preset' or 'simple'): " .. tostring(ap_user_opts.mode))
     end
-    if ap_user_opts.profile ~= nil and type(ap_cfg.PROFILES) == "table" and not ap_cfg.PROFILES[ap_user_opts.profile] then
+    local ap_profiles = type(ap_mod.profiles) == "function" and ap_mod.profiles() or nil
+    if ap_user_opts.profile ~= nil and type(ap_profiles) == "table" and not ap_profiles[ap_user_opts.profile] then
       check_status.workflows = "FAIL"
       error("invalid agent_powers.profile in lua/user/config.lua: " .. tostring(ap_user_opts.profile))
     end
-    if type(ap_cfg.validate_user_workflows) == "function" then
-      local wf_report = ap_cfg.validate_user_workflows(udir .. "/workflows")
+    if ap_user_opts.audit_storage ~= nil and ap_user_opts.audit_storage ~= "state" and ap_user_opts.audit_storage ~= "project" then
+      check_status.workflows = "FAIL"
+      error("invalid agent_powers.audit_storage in lua/user/config.lua (expected 'state' or 'project'): " .. tostring(ap_user_opts.audit_storage))
+    end
+    if type(ap_user_opts.watch) == "table" and ap_user_opts.watch.policy ~= nil
+      and ap_user_opts.watch.policy ~= "auto" and ap_user_opts.watch.policy ~= "allow_all"
+    then
+      check_status.workflows = "FAIL"
+      error("invalid agent_powers.watch.policy in lua/user/config.lua (expected 'auto' or 'allow_all'): " .. tostring(ap_user_opts.watch.policy))
+    end
+    if type(ap_mod.validate_user_workflows) == "function" then
+      local wf_report = ap_mod.validate_user_workflows(udir .. "/workflows")
       if type(wf_report) == "table" and type(wf_report.errors) == "table" and #wf_report.errors > 0 then
         check_status.workflows = "FAIL"
         error("invalid user workflow(s) under lua/user/workflows/:\n" .. table.concat(wf_report.errors, "\n"))

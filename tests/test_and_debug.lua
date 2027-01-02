@@ -68,18 +68,21 @@ local ok_test, test_err = pcall(function()
   end
   assert_true(saw_q_group, "which-key registers <leader>q Quit group")
 
-  -- 1b. Two-key <leader>q* Quit group (no top-level <leader>h) and LazyVim-aligned picker/hunk shortcuts
+  -- 1b. Two-key <leader>q* Quit group (no top-level <leader>h), Agent-first <leader><space>, and clean <leader>f*/<leader>s* shortcuts
   assert_eq(vim.fn.maparg("<leader>h", "n"), "", "top-level <leader>h removed in favor of <leader>qh")
   assert_eq(vim.fn.maparg("<leader>q", "n"), "", "bare <leader>q not bound directly (two-key chord prevents accidental quit)")
   assert_eq(vim.fn.maparg("<leader>fc", "n"), "", "<leader>fc not mapped (config search stays command-only)")
+  assert_eq(vim.fn.maparg("<leader>/", "n"), "", "top-level <leader>/ removed in favor of <leader>sg")
+  assert_eq(vim.fn.maparg("<leader>,", "n"), "", "top-level <leader>, removed in favor of <leader>fb")
   local extra_expected = {
     ["<leader>qq"] = "Quit",
     ["<leader>qh"] = "Home",
     ["<leader>qr"] = "Restore session",
     ["<leader>ql"] = "Last session",
     ["<leader>qd"] = "Don't save session",
-    ["<leader>/"] = "Grep",
-    ["<leader>,"] = "Buffers",
+    ["<leader><space>"] = "Running Agents",
+    ["<leader>sg"] = "Grep",
+    ["<leader>fb"] = "Buffers",
     ["<leader>ss"] = "Symbols",
     ["<leader>sR"] = "Resume",
   }
@@ -94,7 +97,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(vim.fn.exists(":AVimSessionLast"), 2, ":AVimSessionLast command registered")
   assert_eq(vim.fn.exists(":AVimSessionStop"), 2, ":AVimSessionStop command registered")
 
-  -- 1c. Buffer picker (<leader>, / <leader>fb) excludes Agent & terminal buffers while keeping real files
+  -- 1c. Buffer picker (<leader>fb) excludes Agent & terminal buffers while keeping real files
   local picker_mod = require("avim.picker")
   local real_f = tmp_proj .. "/picked_file.lua"
   vim.fn.writefile({ "return 1" }, real_f)

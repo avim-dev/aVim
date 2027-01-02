@@ -76,8 +76,9 @@ function M.scan()
   local profiles, default_prof = agent_buffer_profiles()
   local snap = roles.snapshot()
   local effective_main = (type(snap) == "table" and snap.main) or default_prof
+  local live_items = agent.running()
   local running_map = {} -- profile -> { count = N, latest_buf = bufnr }
-  for _, item in ipairs(agent.running()) do
+  for _, item in ipairs(live_items) do
     local p = item.profile
     if type(p) == "string" and p ~= "" then
       local cur = running_map[p]
@@ -120,7 +121,7 @@ function M.scan()
 
     local run_info = running_map[item.id]
     if resolved_bin or run_info then
-      installed[#installed + 1] = {
+      local entry = {
         id = item.id,
         name = item.name,
         vendor = item.vendor,
@@ -137,6 +138,7 @@ function M.scan()
         is_default = (item.id == effective_main),
         order = idx,
       }
+      installed[#installed + 1] = entry
     end
   end
 
@@ -155,14 +157,14 @@ function M.scan()
     local resolved_bin = type(bin) == "string" and resolve_cmd(bin, prof and prof.cwd) or nil
     local run_info = running_map[name]
     if resolved_bin or run_info then
-      installed[#installed + 1] = {
+      local entry = {
         id = name,
         name = (custom_map[name] and custom_map[name].name) or name,
         vendor = "Custom",
         logo = icons.get("agent"),
         hl = "AVimAgentCustom",
         configured = true,
-        installed = true,
+        installed = resolved_bin ~= nil,
         custom = custom_map[name] ~= nil,
         resolved_path = resolved_bin,
         spawn_cmd = bin,
@@ -172,6 +174,7 @@ function M.scan()
         is_default = (name == effective_main),
         order = #M.CATALOG + i,
       }
+      installed[#installed + 1] = entry
     end
   end
 
@@ -294,19 +297,22 @@ function M.launch(entry, opts)
   local cwd = project.workspace_root() or project.root()
   local mode = opts.mode or "inplace"
 
-  -- Explicit split/tab modes keep the Agent Dock intact and open the Agent from the center content pane
+  -- Explicit split modes keep the Agent Dock intact and open the Agent via mode-scoped isolation
   if mode ~= "inplace" then
     local dock_win = opts.win or M.find_win()
-    if mode ~= "tab" then
-      local content_win = dock_actions.find_content_win(dock_win)
-      if content_win and vim.api.nvim_win_is_valid(content_win) then
-        vim.api.nvim_set_current_win(content_win)
-      end
+    local content_win = dock_actions.find_content_win(dock_win)
+    if content_win and vim.api.nvim_win_is_valid(content_win) then
+      vim.api.nvim_set_current_win(content_win)
     end
-    local smods = mode == "vsplit" and { vertical = true }
-      or (mode == "hsplit" and { horizontal = true } or { tab = 0 })
-    local bufnr = opts.force_new and ab.new(entry.id, { smods = smods, cwd = cwd })
-      or ab.open(entry.id, { smods = smods, cwd = cwd })
+    local tm = vim.t[vim.api.nvim_get_current_tabpage()].avim_mode
+    local target_mode = (tm == "agent" or tm == "workflow") and tm or "code"
+    local smods = mode == "hsplit" and { horizontal = true } or { vertical = true }
+    local bufnr = agent.open_for_mode(entry.id, {
+      mode = target_mode,
+      smods = smods,
+      cwd = cwd,
+      force_new = opts.force_new == true,
+    })
     if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
       agent.mark_focused(bufnr)
       if #vim.api.nvim_list_uis() > 0 then
@@ -322,30 +328,97 @@ function M.launch(entry, opts)
     dock_win = M.find_win()
   end
 
+  local dock_side = nil
+  if dock_win and vim.api.nvim_win_is_valid(dock_win) then
+    local st = dock_states[vim.api.nvim_win_get_buf(dock_win)]
+    dock_side = st and st.side or nil
+  end
+
+  -- From a transient right-side dock, Smart Jump to an existing running instance instead of duplicating the split
+  if dock_side ~= "left" and entry.running and not opts.force_new and type(entry.running_bufnr) == "number" and vim.api.nvim_buf_is_valid(entry.running_bufnr) then
+    return agent.jump_to(entry.running_bufnr, {
+      dock_win = dock_win,
+      dock_side = dock_side,
+      mode = "inplace",
+    })
+  end
+
   if dock_win and vim.api.nvim_win_is_valid(dock_win) then
     local dock_buf = vim.api.nvim_win_get_buf(dock_win)
     local st = dock_states[dock_buf]
-    -- When pinned on the left (Agent Mode), keep the Agent List intact and mount/switch the Agent on the right pane
+    -- When pinned on the left (Agent Mode), keep the Agent List intact and fold multiple opened Agents
+    -- into a PaneGroup pill strip on the right content pane instead of silently overwriting the previous Agent.
     if st and st.side == "left" then
+      local pg = require("avim.ui.pane_group")
       local content_win = dock_actions.find_content_win(dock_win)
+      local prev_agent_buf = nil
+      local pre_pg = nil
       local open_smods
       if content_win and vim.api.nvim_win_is_valid(content_win) then
+        local cur_b = vim.api.nvim_win_get_buf(content_win)
+        if vim.api.nvim_buf_is_valid(cur_b) and agent.is_agent_buf(cur_b) then
+          prev_agent_buf = cur_b
+        end
+        pre_pg = pg.for_win(content_win)
+        if pre_pg then
+          -- Guard against mid-launch %!winbar evaluation detaching the PaneGroup before the new buffer is registered
+          pre_pg._restoring = true
+        end
         vim.api.nvim_set_current_win(content_win)
         open_smods = {}
       else
         vim.api.nvim_set_current_win(dock_win)
         open_smods = { vertical = true }
       end
-      local bufnr = opts.force_new and ab.new(entry.id, { smods = open_smods, cwd = cwd })
-        or ab.open(entry.id, { smods = open_smods, cwd = cwd })
+      local bufnr = agent.open_for_mode(entry.id, {
+        mode = "agent",
+        smods = open_smods,
+        cwd = cwd,
+        force_new = opts.force_new == true,
+      })
       if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
+        local target_win = vim.api.nvim_get_current_win()
+        local existing_pg = pg.for_win(target_win)
+        local function chat_label(b)
+          local meta = agent.status(b)
+          return (meta and meta.profile) or entry.id
+        end
+        if existing_pg or (prev_agent_buf and prev_agent_buf ~= bufnr and vim.api.nvim_buf_is_valid(prev_agent_buf)) then
+          local grp = pg.attach_agent_group(target_win, bufnr, {
+            root = cwd,
+            label = chat_label(bufnr),
+            prepend_buf = (not existing_pg) and prev_agent_buf or nil,
+            prepend_label = (not existing_pg and prev_agent_buf) and chat_label(prev_agent_buf) or nil,
+            title = "Chat",
+            auto_adopt = false,
+          })
+          if grp then
+            grp._restoring = nil
+          end
+          vim.api.nvim_win_set_buf(target_win, bufnr)
+          pcall(vim.cmd, "redrawstatus")
+        elseif pre_pg then
+          pre_pg._restoring = nil
+        end
         agent.mark_focused(bufnr)
         if #vim.api.nvim_list_uis() > 0 then
           pcall(vim.cmd, "startinsert")
         end
         return true
       end
+      if pre_pg then
+        pre_pg._restoring = nil
+      end
       return false
+    end
+
+    -- Never morph a transient right-side dock inside a Workflow tab; switch cleanly to Agent Mode instead
+    if vim.t[vim.api.nvim_get_current_tabpage()].avim_mode == "workflow" then
+      if #vim.api.nvim_tabpage_list_wins(0) > 1 then
+        pcall(vim.api.nvim_win_close, dock_win, true)
+      end
+      require("avim.ui.modes").open_agent({ profile = entry.id, root = cwd })
+      return true
     end
 
     local dash = package.loaded["avim.ui.dashboard"]
@@ -355,7 +428,6 @@ function M.launch(entry, opts)
       end
       if type(dash.dismiss_cockpit) == "function" then
         dash.dismiss_cockpit({
-          only = { "tree", "workflow_dock", "spacers" },
           keep_win = dock_win,
           close_dashboard = true,
         })
@@ -363,7 +435,7 @@ function M.launch(entry, opts)
     end
     vim.api.nvim_set_current_win(dock_win)
     M.prepare_win_for_agent(dock_win)
-    local bufnr = opts.force_new and ab.new(entry.id, { smods = {}, cwd = cwd })
+    local bufnr = (opts.force_new and type(ab.new) == "function") and ab.new(entry.id, { smods = {}, cwd = cwd })
       or ab.open(entry.id, { smods = {}, cwd = cwd })
     if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
       agent.mark_focused(bufnr)
@@ -378,7 +450,7 @@ function M.launch(entry, opts)
     return false
   end
 
-  local bufnr = opts.force_new and ab.new(entry.id, { smods = { vertical = true }, cwd = cwd })
+  local bufnr = (opts.force_new and type(ab.new) == "function") and ab.new(entry.id, { smods = { vertical = true }, cwd = cwd })
     or ab.open(entry.id, { smods = { vertical = true }, cwd = cwd })
   if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
     agent.mark_focused(bufnr)
@@ -394,6 +466,7 @@ local function matches_filter(entry, query)
   local q = query:lower()
   return (entry.name or ""):lower():find(q, 1, true) ~= nil
     or (entry.id or ""):lower():find(q, 1, true) ~= nil
+    or (entry.profile or ""):lower():find(q, 1, true) ~= nil
     or (entry.vendor or ""):lower():find(q, 1, true) ~= nil
 end
 
@@ -401,7 +474,8 @@ end
 ---@param buf integer
 ---@param win integer
 ---@param state table
-local function render_dock(buf, win, state)
+---@param opts? { reuse_scan?: boolean }
+local function render_dock(buf, win, state, opts)
   if not (vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_win_is_valid(win)) then
     return
   end
@@ -410,7 +484,7 @@ local function render_dock(buf, win, state)
   -- Reserve 2-cell left/right margins so the 4-sided sidebar box border never clips content
   local inner_w = math.max(18, win_w - 4)
   local pad = "  "
-  local scan = M.scan()
+  local scan = (opts and opts.reuse_scan and type(state.scan) == "table") and state.scan or M.scan()
   state.scan = scan
 
   local filter = type(state.filter) == "string" and vim.trim(state.filter) or ""
@@ -421,6 +495,7 @@ local function render_dock(buf, win, state)
       installed_list[#installed_list + 1] = e
     end
   end
+  state.visible_installed = installed_list
 
   local body_lines = {}
   local body_spans = {}
@@ -450,7 +525,7 @@ local function render_dock(buf, win, state)
 
   -- Active filter pill (when filtering)
   if filter ~= "" then
-    local f_txt = truncate_display("Filter: " .. filter .. " (<Esc> clear)", inner_w)
+    local f_txt = truncate_display("Filter: " .. filter .. " (⎋ clear)", inner_w)
     push({ { pad }, { f_txt, "AVimBadgeGate" } })
     push_blank()
   end
@@ -590,7 +665,6 @@ local function render_dock(buf, win, state)
     }
   end
 
-  vim.b[buf].loong_card_top_offset = nil
   board.render(buf, state.ns, lines, spans_by_row)
   state.row_entries = row_entries
   state.nav_items = nav_items
@@ -616,6 +690,9 @@ end
 
 ---Refresh every open Agent Dock buffer (e.g. after Agent start/exit or resize).
 function M.refresh_all()
+  if type(vim.v.exiting) == "number" then
+    return
+  end
   for buf, state in pairs(dock_states) do
     if not vim.api.nvim_buf_is_valid(buf) then
       dock_states[buf] = nil
@@ -638,6 +715,7 @@ function M.close()
   if #vim.api.nvim_tabpage_list_wins(0) > 1 then
     pcall(vim.api.nvim_win_close, win, true)
   else
+    pcall(vim.api.nvim_set_option_value, "winfixbuf", false, { scope = "local", win = win })
     vim.cmd("enew")
   end
   return true
@@ -684,6 +762,9 @@ function M.open(opts)
   lwo("cursorline", true)
   lwo("wrap", false)
   lwo("winfixwidth", true)
+  if side == "left" then
+    lwo("winfixbuf", true)
+  end
   lwo("winhighlight", "Normal:AVimDockNormal,NormalNC:AVimDockNormalNC,EndOfBuffer:AVimDockEndOfBuffer")
 
   local ns = vim.api.nvim_create_namespace("avim_agent_dock_" .. buf)
@@ -706,10 +787,10 @@ function M.open(opts)
     return state.row_entries[lnum], cur_win, lnum
   end
 
-  local function rerender()
+  local function rerender(ropts)
     local wins = vim.fn.win_findbuf(buf)
     if type(wins) == "table" and wins[1] and vim.api.nvim_win_is_valid(wins[1]) then
-      render_dock(buf, wins[1], state)
+      render_dock(buf, wins[1], state, ropts)
     end
   end
 
@@ -791,7 +872,6 @@ function M.open(opts)
   vim.keymap.set("n", "n", function() trigger_current(true, "inplace") end, dopt("New instance"))
   vim.keymap.set("n", "v", function() trigger_current(false, "vsplit") end, dopt("Open in vsplit"))
   vim.keymap.set("n", "s", function() trigger_current(false, "hsplit") end, dopt("Open in split"))
-  vim.keymap.set("n", "t", function() trigger_current(false, "tab") end, dopt("Open in new tab"))
 
   -- Manage & inspect highlighted Agent
   vim.keymap.set("n", "K", function()
@@ -848,7 +928,7 @@ function M.open(opts)
     vim.ui.input({ prompt = "Filter CLI Agents (empty clears): ", default = state.filter or "" }, function(input)
       if input ~= nil then
         state.filter = vim.trim(input)
-        rerender()
+        rerender({ reuse_scan = true })
       end
     end)
   end
@@ -857,7 +937,7 @@ function M.open(opts)
   vim.keymap.set("n", "<Esc>", function()
     if state.filter ~= "" then
       state.filter = ""
-      rerender()
+      rerender({ reuse_scan = true })
     else
       pcall(vim.cmd, "nohlsearch")
     end
@@ -895,7 +975,7 @@ function M.open(opts)
 
   for i = 1, 9 do
     vim.keymap.set("n", tostring(i), function()
-      local inst = state.scan and state.scan.installed or {}
+      local inst = state.visible_installed or (state.scan and state.scan.installed) or {}
       if inst[i] then
         M.launch(inst[i], { win = vim.api.nvim_get_current_win(), mode = "inplace" })
       end
@@ -922,7 +1002,7 @@ function M.open(opts)
       end
       local wins = vim.fn.win_findbuf(buf)
       if type(wins) == "table" and wins[1] and vim.api.nvim_win_is_valid(wins[1]) then
-        render_dock(buf, wins[1], state)
+        render_dock(buf, wins[1], state, { reuse_scan = true })
       end
     end,
   })
@@ -967,12 +1047,11 @@ function M.setup()
 
   vim.api.nvim_create_user_command("AVimAgentDock", function()
     M.toggle()
-  end, { desc = "Toggle the right-docked CLI Agent Launcher panel" })
+  end, { desc = "Toggle the CLI Agent Launcher sidebar" })
 
   local actions = require("avim.core.actions")
   actions.map("n", "<leader>al", "<cmd>AVimAgentDock<cr>", {
     group = "Agent",
-    module = "agent",
     desc = "Agent list",
     label = "Toggle Agent list (:AVimAgentDock)",
     cmd = "AVimAgentDock",
@@ -981,16 +1060,24 @@ function M.setup()
   local group = vim.api.nvim_create_augroup("avim_agent_dock_sync", { clear = true })
   vim.api.nvim_create_autocmd("User", {
     group = group,
-    pattern = { "AgentBufferOpen", "AgentBufferExit", "AgentBufferClosed" },
+    pattern = {
+      "AgentBufferOpen",
+      "AgentBufferExit",
+      "AgentBufferClosed",
+    },
     callback = function()
-      vim.schedule(M.refresh_all)
+      if type(vim.v.exiting) ~= "number" and next(dock_states) ~= nil then
+        vim.schedule(M.refresh_all)
+      end
     end,
     desc = "Refresh open aVim Agent Dock status badges when Agent jobs change",
   })
   vim.api.nvim_create_autocmd("DirChanged", {
     group = group,
     callback = function()
-      vim.schedule(M.refresh_all)
+      if type(vim.v.exiting) ~= "number" and next(dock_states) ~= nil then
+        vim.schedule(M.refresh_all)
+      end
     end,
     desc = "Refresh open aVim Agent Dock on directory change",
   })

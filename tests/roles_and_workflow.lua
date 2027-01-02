@@ -39,7 +39,6 @@ local ok_test, test_err = pcall(function()
 
   local ab = require("agent-buffer")
   local ap = require("agent-powers")
-  local ap_rt = require("agent-powers.runtime")
   local ag = require("avim.agent")
   local roles = require("avim.agent.roles")
   local wf = require("avim.workflow")
@@ -48,14 +47,10 @@ local ok_test, test_err = pcall(function()
   local pg = require("avim.ui.pane_group")
   local dialogs = require("avim.ui.dialogs")
 
-  local orig_runnable = ag.runnable_profiles
-  local orig_ap_avail = ap_rt.available_profiles
+  local orig_ab_runnable = ab.runnable_profiles
   local fake_runnable = { "claude", "codex" }
   local fake_default = "claude"
-  ag.runnable_profiles = function()
-    return fake_runnable, fake_default
-  end
-  ap_rt.available_profiles = function()
+  ab.runnable_profiles = function()
     return fake_runnable, fake_default
   end
 
@@ -103,10 +98,10 @@ local ok_test, test_err = pcall(function()
   assert_eq(ap.configure().roles.auditor, nil, "clearing auditor role resets agent-powers roles.auditor to nil")
   assert_eq(ab.get_env().AVIM_ROLE_AUDITOR, nil, "clearing auditor removes AVIM_ROLE_AUDITOR from agent-buffer env")
 
-  -- 2. Cascading 3-key <leader>w{s,a,k,w}* Workflow submenus + <leader>p* Pane operations + <leader>l* layout submenu
+  -- 2. Cascading 3-key <leader>w{s,a,w}* Workflow submenus + <leader>aw Watch + <leader>p* Pane operations + <leader>l* layout submenu
   for _, lhs in ipairs({
     "<leader>wst", "<leader>wss", "<leader>wat", "<leader>was",
-    "<leader>wka", "<leader>wky", "<leader>wks", "<leader>wwc", "<leader>wwi",
+    "<leader>wwc", "<leader>wwi", "<leader>aw",
     "<leader>wl", "<leader>pd", "<leader>po", "<leader>p=", "<leader>pm",
     "<leader>la", "<leader>lc", "<leader>lw", "<leader>L", "<leader>da",
   }) do
@@ -115,6 +110,7 @@ local ok_test, test_err = pcall(function()
   end
   for _, removed in ipairs({
     "<leader>ps", "<leader>pS", "<leader>pa", "<leader>pA", "<leader>pk", "<leader>pw", "<leader>pW", "<leader>pl",
+    "<leader>wka", "<leader>wky", "<leader>wg",
     "<leader>wd", "<leader>wo", "<leader>w=", "<leader>wm",
     "<leader>pp", "<leader>qc", "<leader>bn", "<leader>w-", "<leader>w|",
     "<leader>uC", "<leader>un", "<leader>uw", "<leader>ud", "<leader>um", "<leader>ulr", "<leader>ulwm",
@@ -122,7 +118,7 @@ local ok_test, test_err = pcall(function()
     local rm = vim.fn.maparg(removed, "n", false, true)
     assert_true(rm == nil or (rm.rhs == nil and rm.callback == nil), "redundant keymap removed: " .. removed)
   end
-  -- workflow.presets() routes cleanly to Settings Center -> Agents tab with all 5 team roles
+  -- workflow.presets() routes cleanly to Settings Center -> Agents tab with all 5 team roles + Dialog Watch
   local settings_mod = require("avim.ui.settings")
   wf.presets()
   local sp_win = vim.api.nvim_get_current_win()
@@ -135,24 +131,20 @@ local ok_test, test_err = pcall(function()
     "Helper (Search & assist)",
     "Auditor (Review & guard)",
     "Wiki (Vault & sync)",
-    "Doer (Work)",
-    "Watcher (On-duty)",
-    "Approval Policy",
+    "Watcher CLI",
+    "Default Policy",
   }) do
     assert_true(sp_txt:find(role_lbl, 1, true) ~= nil, "Settings Agents tab includes " .. role_lbl)
   end
   settings_mod.close()
-  -- roles.set_latchkey syncs doer/watcher/policy into roles.json, agent-buffer env, and agent-powers
-  roles.set_latchkey("doer", "codex")
-  roles.set_latchkey("watcher", "claude")
-  roles.set_latchkey("policy", "conservative")
-  assert_eq(ap.configure().latchkey.doer, "codex", "roles.set_latchkey syncs doer into agent-powers")
-  assert_eq(ap.configure().latchkey.watcher, "claude", "roles.set_latchkey syncs watcher into agent-powers")
-  assert_eq(ap.configure().latchkey.policy, "conservative", "roles.set_latchkey syncs policy into agent-powers")
-  assert_eq(ab.get_env().AVIM_LATCHKEY_POLICY, "conservative", "roles.set_latchkey exports AVIM_LATCHKEY_POLICY")
-  roles.set_latchkey("doer", nil)
-  roles.set_latchkey("watcher", nil)
-  roles.set_latchkey("policy", "auto")
+  -- roles.set_watch syncs watcher/policy into roles.json and agent-powers without leaking global AVIM_WATCH_POLICY
+  roles.set_watch("watcher", "claude")
+  roles.set_watch("policy", "allow_all")
+  assert_eq(ap.configure().watch.watcher, "claude", "roles.set_watch syncs watcher into agent-powers")
+  assert_eq(ap.configure().watch.policy, "allow_all", "roles.set_watch syncs policy into agent-powers")
+  assert_eq(ab.get_env().AVIM_WATCH_POLICY, nil, "roles.set_watch does not pollute foreground agent env with global AVIM_WATCH_POLICY")
+  roles.set_watch("watcher", nil)
+  roles.set_watch("policy", "auto")
   -- roles.set_role & roles.set_default_workflow sync immediately into both roles.json and agent-powers.configure()
   roles.set_role("worker", "codex")
   assert_eq(ap.configure().roles.worker, "codex", "roles.set_role syncs worker into agent-powers immediately")
@@ -326,35 +318,8 @@ local ok_test, test_err = pcall(function()
     pcall(vim.cmd, "tabclose!")
   end
 
-  -- 6b. Latchkey Workspace & 6c. Workflow layout Live Docs cleanup on switch
+  -- 6b. Workflow layout Live Docs cleanup on switch & audit_storage persistence
   do
-    spawned = {}
-    local lk_buf, lk_ag_grp, lk_docs_grp = wf.latchkey({ root = tmp_proj, policy = "allow_all" })
-    assert_true(lk_buf ~= nil and lk_ag_grp ~= nil and lk_docs_grp ~= nil, "Latchkey workspace opens Doer Agent Group and Handoff Log preview")
-    assert_eq(spawned[1].profile, "claude", "Latchkey opens Doer (main) CLI in foreground")
-    assert_eq(spawned[1].opts.prompt, "/latchkey [allow_all] ", "Latchkey prefills '/latchkey [allow_all] ' without auto-submit")
-    assert_eq(spawned[1].opts.submit, false, "Latchkey NEVER auto-submits")
-    local prev_cwd_lk = vim.fn.getcwd()
-    vim.cmd.cd(tmp_proj)
-    ag.refresh_workflow_summary()
-    local lk_wf_summary = ag.workflow_summary()
-    vim.cmd.cd(prev_cwd_lk)
-    assert_eq(lk_wf_summary, "latchkey [allow_all]", "Statusline workflow summary includes Latchkey policy badge")
-    local lk_docs_wb = pg.render_winbar(lk_docs_grp.win)
-    assert_true(type(lk_docs_wb) == "string" and lk_docs_wb:find("Handoff Log", 1, true) ~= nil, "Latchkey Docs Group renders Handoff Log Winbar pill")
-    assert_true(lk_docs_wb:find("spec.md", 1, true) == nil, "Latchkey Docs Group does not pull SDD spec.md into its right pane")
-
-    -- Pre-warmed background Watcher is folded immediately into Latchkey Agent Pane Group on frame 1
-    assert_eq(#spawned, 2, "Latchkey spawns Doer and pre-warms background Watcher")
-    assert_eq(spawned[2].opts.visible, false, "Latchkey pre-warmed Watcher stays hidden in background")
-    assert_eq(spawned[2].opts.prompt, nil, "Latchkey pre-warmed Watcher waits for Turn-1 Enter before consuming tokens")
-    assert_eq(#lk_ag_grp.members, 2, "Latchkey Agent Pane Group immediately includes pre-warmed Watcher")
-    local lk_ag_wb = pg.render_winbar(lk_ag_grp.win)
-    assert_true(type(lk_ag_wb) == "string" and lk_ag_wb:find("Watcher · ", 1, true) ~= nil, "Latchkey Winbar labels pre-warmed Watcher cleanly")
-    if #vim.api.nvim_list_tabpages() > 1 then
-      pcall(vim.cmd, "tabclose!")
-    end
-
     vim.cmd("tabnew")
     local switch_tab = vim.api.nvim_get_current_tabpage()
     local switch_dock = require("avim.ui.workflow_dock")
@@ -576,7 +541,7 @@ local ok_test, test_err = pcall(function()
   local eh_win, eh_buf = exp_mod.show_help()
   assert_true(vim.api.nvim_win_is_valid(eh_win) and vim.api.nvim_buf_is_valid(eh_buf), "Explorer `?` help popup opens")
   local eh_txt = table.concat(vim.api.nvim_buf_get_lines(eh_buf, 0, -1, false), "\n")
-  assert_true(eh_txt:find("h / <BS>", 1, true) ~= nil and eh_txt:find("l / <CR>", 1, true) ~= nil, "Explorer help documents h/l folder navigation")
+  assert_true(eh_txt:find("h / ←", 1, true) ~= nil and eh_txt:find("l / ↵", 1, true) ~= nil, "Explorer help documents h/l folder navigation")
   pcall(vim.api.nvim_win_close, eh_win, true)
 
   -- 12. Mode layout lifecycle (Dashboard -> Agent Mode -> Workflow Mode -> exit_layout -> single-window Dashboard)
@@ -717,26 +682,50 @@ local ok_test, test_err = pcall(function()
   assert_eq(code_order[2], "file", "Coding layout loads edit buffer into right pane after File Tree")
   modes_mod.exit_layout()
 
-  -- Agent layout opens left Agent Dock BEFORE calling ab.open(..., { defer_insert = true })
+  -- Bare <leader>la and <leader>lw NEVER auto-spawn a surprise CLI process when none is running
+  local bare_spawned = 0
+  local orig_ab_open_bare = ab.open
+  local orig_ab_new_bare = ab.new
+  local orig_ap_launch_bare = ap.launch
+  ab.open = function() bare_spawned = bare_spawned + 1; return nil end
+  ab.new = function() bare_spawned = bare_spawned + 1; return nil end
+  ap.launch = function() bare_spawned = bare_spawned + 1; return nil end
+  spawned = {}
+  modes_mod.open_agent({ root = order_dir })
+  assert_eq(bare_spawned, 0, "bare open_agent does not auto-spawn a CLI process when none is running")
+  assert_eq(vim.bo[vim.api.nvim_get_current_buf()].filetype, dock.FILETYPE, "bare open_agent focuses left CLI Agents sidebar")
+  modes_mod.open_workflow({ root = order_dir })
+  assert_eq(bare_spawned, 0, "bare open_workflow does not auto-spawn Wiki/SDD when none is running")
+  assert_eq(vim.bo[vim.api.nvim_get_current_buf()].filetype, require("avim.ui.workflow_dock").FILETYPE, "bare open_workflow focuses left Workflows sidebar")
+  modes_mod.exit_layout()
+  ab.open = orig_ab_open_bare
+  ab.new = orig_ab_new_bare
+  ap.launch = orig_ap_launch_bare
+
+  -- Agent layout with explicit profile opens left Agent Dock BEFORE calling ab.open/ab.new(..., { defer_insert = true })
   local agent_order = {}
   local seen_agent_defer = nil
   local orig_ad_open = dock.open
   local orig_ab_open4 = ab.open
+  local orig_ab_new4 = ab.new
   dock.open = function(o)
     agent_order[#agent_order + 1] = "dock"
     return orig_ad_open(o)
   end
-  ab.open = function(_, o)
+  local function mock_agent_launch(_, o)
     agent_order[#agent_order + 1] = "agent"
     seen_agent_defer = o and o.defer_insert
     local b = vim.api.nvim_create_buf(true, false)
     vim.api.nvim_set_current_buf(b)
     return b
   end
-  modes_mod.open_agent({ root = order_dir })
+  ab.open = mock_agent_launch
+  ab.new = mock_agent_launch
+  modes_mod.open_agent({ root = order_dir, profile = "claude" })
   local order_ag_buf = vim.api.nvim_get_current_buf()
   dock.open = orig_ad_open
   ab.open = orig_ab_open4
+  ab.new = orig_ab_new4
   assert_eq(agent_order[1], "dock", "Agent layout pins left Agent Dock before spawning Agent")
   assert_eq(agent_order[2], "agent", "Agent layout opens Agent buffer after left Agent Dock")
   assert_eq(seen_agent_defer, true, "Agent layout passes defer_insert=true to ab.open during atomic build")
@@ -916,65 +905,67 @@ local ok_test, test_err = pcall(function()
 
   -- Opening sidebar Explorer unfocused preserves focus="list" with enter=false so <C-h> lands in the tree list,
   -- and on_show redirects root WinEnter away from input back to list in Normal mode
-  local orig_snacks_exp = package.loaded["snacks"]
-  local seen_sidebar_open = nil
-  package.loaded["snacks"] = {
-    explorer = {
-      open = function(o)
-        seen_sidebar_open = o
-      end,
-    },
-    picker = {
-      get = function()
-        return {}
-      end,
-    },
-  }
-  assert_eq(exp_mod.open_sidebar({ root = tmp_proj, focus = false }), true, "open_sidebar succeeds with mocked snacks")
-  assert_eq(seen_sidebar_open.focus, "list", "open_sidebar keeps focus='list' instead of focus=false")
-  assert_eq(seen_sidebar_open.enter, false, "open_sidebar uses enter=false to avoid stealing focus on initial open")
-  seen_sidebar_open = nil
-  assert_eq(exp_mod.open_sidebar({ root = tmp_proj, focus = true }), true, "open_sidebar(focus=true) succeeds")
-  assert_eq(seen_sidebar_open.focus, "list", "open_sidebar(focus=true) keeps focus='list'")
-  assert_eq(seen_sidebar_open.enter, true, "open_sidebar(focus=true) passes enter=true")
-  package.loaded["snacks"] = orig_snacks_exp
-
-  vim.cmd("vsplit")
-  local mock_input_win = vim.api.nvim_get_current_win()
-  vim.cmd("vsplit")
-  local mock_list_win = vim.api.nvim_get_current_win()
-  local root_winenter_cb = nil
-  local focused_target = nil
-  local mock_picker = {
-    closed = false,
-    layout = {
-      root = {
-        win = pg_win,
-        opts = {},
-        on = function(_, ev, cb)
-          if ev == "WinEnter" then
-            root_winenter_cb = cb
-          end
+  do
+    local orig_snacks_exp = package.loaded["snacks"]
+    local seen_sidebar_open = nil
+    package.loaded["snacks"] = {
+      explorer = {
+        open = function(o)
+          seen_sidebar_open = o
         end,
       },
-    },
-    input = { win = { win = mock_input_win } },
-    list = { win = { win = mock_list_win } },
-    focus = function(_, target)
-      focused_target = target
-      if target == "list" then
-        vim.api.nvim_set_current_win(mock_list_win)
-      end
-    end,
-  }
-  exp_src.on_show(mock_picker)
-  assert_eq(type(root_winenter_cb), "function", "on_show registers layout.root WinEnter guard")
-  vim.api.nvim_set_current_win(mock_input_win)
-  root_winenter_cb()
-  assert_eq(focused_target, "list", "layout.root WinEnter redirects search input focus to tree list")
-  assert_eq(vim.api.nvim_get_current_win(), mock_list_win, "current window moved to explorer tree list")
-  pcall(vim.api.nvim_win_close, mock_list_win, true)
-  pcall(vim.api.nvim_win_close, mock_input_win, true)
+      picker = {
+        get = function()
+          return {}
+        end,
+      },
+    }
+    assert_eq(exp_mod.open_sidebar({ root = tmp_proj, focus = false }), true, "open_sidebar succeeds with mocked snacks")
+    assert_eq(seen_sidebar_open.focus, "list", "open_sidebar keeps focus='list' instead of focus=false")
+    assert_eq(seen_sidebar_open.enter, false, "open_sidebar uses enter=false to avoid stealing focus on initial open")
+    seen_sidebar_open = nil
+    assert_eq(exp_mod.open_sidebar({ root = tmp_proj, focus = true }), true, "open_sidebar(focus=true) succeeds")
+    assert_eq(seen_sidebar_open.focus, "list", "open_sidebar(focus=true) keeps focus='list'")
+    assert_eq(seen_sidebar_open.enter, true, "open_sidebar(focus=true) passes enter=true")
+    package.loaded["snacks"] = orig_snacks_exp
+
+    vim.cmd("vsplit")
+    local mock_input_win = vim.api.nvim_get_current_win()
+    vim.cmd("vsplit")
+    local mock_list_win = vim.api.nvim_get_current_win()
+    local root_winenter_cb = nil
+    local focused_target = nil
+    local mock_picker = {
+      closed = false,
+      layout = {
+        root = {
+          win = pg_win,
+          opts = {},
+          on = function(_, ev, cb)
+            if ev == "WinEnter" then
+              root_winenter_cb = cb
+            end
+          end,
+        },
+      },
+      input = { win = { win = mock_input_win } },
+      list = { win = { win = mock_list_win } },
+      focus = function(_, target)
+        focused_target = target
+        if target == "list" then
+          vim.api.nvim_set_current_win(mock_list_win)
+        end
+      end,
+    }
+    exp_src.on_show(mock_picker)
+    assert_eq(type(root_winenter_cb), "function", "on_show registers layout.root WinEnter guard")
+    vim.api.nvim_set_current_win(mock_input_win)
+    root_winenter_cb()
+    assert_eq(focused_target, "list", "layout.root WinEnter redirects search input focus to tree list")
+    assert_eq(vim.api.nvim_get_current_win(), mock_list_win, "current window moved to explorer tree list")
+    pcall(vim.api.nvim_win_close, mock_list_win, true)
+    pcall(vim.api.nvim_win_close, mock_input_win, true)
+  end
   vim.api.nvim_set_current_win(pg_win)
   local exp_box_buf = vim.api.nvim_create_buf(false, true)
   vim.bo[exp_box_buf].filetype = "snacks_layout_box"
@@ -1006,27 +997,29 @@ local ok_test, test_err = pcall(function()
   pcall(vim.api.nvim_buf_delete, wb_ag_buf, { force = true })
 
   -- Workflow mode preserves declarative User Workflow ids instead of forcing back to sdd
-  local tmp_uwf_mode = vim.fn.tempname()
-  vim.fn.mkdir(tmp_uwf_mode .. "/release-gate", "p")
-  vim.fn.writefile({
-    '{"label":"Release Gate","role":"main","fresh":false,"supports_mode":false,"layout":"agent"}',
-  }, tmp_uwf_mode .. "/release-gate/workflow.json")
-  vim.fn.writefile({ "---", "name: release-gate", "description: gate", "---", "# Gate" }, tmp_uwf_mode .. "/release-gate/SKILL.md")
-  local prev_uwf_dir = ap.configure().user_workflows_dir
-  ap.configure({ user_workflows_dir = tmp_uwf_mode })
-  local launched_wf_name = nil
-  local orig_wf_open_u = wf.open_workflow
-  wf.open_workflow = function(name, o)
-    launched_wf_name = name
-    return orig_wf_open_u(name, o)
+  do
+    local tmp_uwf_mode = vim.fn.tempname()
+    vim.fn.mkdir(tmp_uwf_mode .. "/release-gate", "p")
+    vim.fn.writefile({
+      '{"label":"Release Gate","role":"main","fresh":false,"supports_mode":false,"layout":"agent"}',
+    }, tmp_uwf_mode .. "/release-gate/workflow.json")
+    vim.fn.writefile({ "---", "name: release-gate", "description: gate", "---", "# Gate" }, tmp_uwf_mode .. "/release-gate/SKILL.md")
+    local prev_uwf_dir = ap.configure().user_workflows_dir
+    ap.configure({ user_workflows_dir = tmp_uwf_mode })
+    local launched_wf_name = nil
+    local orig_wf_open_u = wf.open_workflow
+    wf.open_workflow = function(name, o)
+      launched_wf_name = name
+      return orig_wf_open_u(name, o)
+    end
+    spawned = {}
+    modes_mod.open_workflow({ root = tmp_proj, workflow = "release-gate" })
+    wf.open_workflow = orig_wf_open_u
+    modes_mod.exit_layout()
+    ap.configure({ user_workflows_dir = prev_uwf_dir or vim.NIL })
+    vim.fn.delete(tmp_uwf_mode, "rf")
+    assert_eq(launched_wf_name, "release-gate", "modes.open_workflow preserves declarative User Workflow instead of resetting to sdd")
   end
-  spawned = {}
-  modes_mod.open_workflow({ root = tmp_proj, workflow = "release-gate" })
-  wf.open_workflow = orig_wf_open_u
-  modes_mod.exit_layout()
-  ap.configure({ user_workflows_dir = prev_uwf_dir or vim.NIL })
-  vim.fn.delete(tmp_uwf_mode, "rf")
-  assert_eq(launched_wf_name, "release-gate", "modes.open_workflow preserves declarative User Workflow instead of resetting to sdd")
 
   -- 15. Agent List omits Discover, renders Actions, Settings Agents exposes Rescan + Add Custom CLI,
   --     and hot PATH rescan + custom CLI persistence work without restarting Neovim
@@ -1038,7 +1031,7 @@ local ok_test, test_err = pcall(function()
   local path_sep = is_win_ag and ";" or ":"
   local orig_path_env = vim.env.PATH or ""
   vim.env.PATH = tmp_bin .. path_sep .. orig_path_env
-  ag.runnable_profiles = orig_runnable
+  ab.runnable_profiles = orig_ab_runnable
 
   local ok_ag_test, ag_test_err = pcall(function()
     -- Prime PATH cache before the new binary exists on disk
@@ -1105,6 +1098,232 @@ local ok_test, test_err = pcall(function()
     assert_eq(ab.profile("avim_hot_cli"), nil, "removed custom CLI unregistered from runtime profiles")
   end)
 
+  -- 14. 1-to-1 Dialog Watch isolation (invisible in foreground lists & PaneGroup, subtle pill icon)
+  ;(function()
+    ab.runnable_profiles = function()
+      return fake_runnable, fake_default
+    end
+    local orig_ab_kill = ab.kill
+    local orig_proj_ws = require("avim.core.project").workspace_root
+    require("avim.core.project").workspace_root = function() return tmp_proj end
+    local watch_kills = {}
+    ab.kill = function(kopts)
+      if kopts and kopts.bufnr then
+        watch_kills[#watch_kills + 1] = kopts.bufnr
+        for i = #spawned, 1, -1 do
+          if spawned[i].bufnr == kopts.bufnr then
+            table.remove(spawned, i)
+          end
+        end
+      end
+      return true
+    end
+
+    local watch_target = vim.api.nvim_create_buf(true, true)
+    vim.api.nvim_set_current_buf(watch_target)
+    spawned[#spawned + 1] = { profile = "claude", opts = { cwd = tmp_proj }, bufnr = watch_target }
+    local watch_grp = pg.attach_agent_group(vim.api.nvim_get_current_win(), watch_target, {
+      root = tmp_proj,
+      label = "Main · claude",
+      title = "SDD · Team",
+    })
+    local ok_w, err_w, w_entry = ap.watch(watch_target, { policy = "auto" })
+    assert_eq(ok_w, true, "ap.watch arms 1-to-1 Watch on running Agent: " .. tostring(err_w))
+    assert_true(w_entry and type(w_entry.bufnr) == "number", "ap.watch returns Watcher record")
+    assert_eq(ag.watched_count(), 1, "ag.watched_count reflects active 1-to-1 Watch")
+
+    -- Background Watcher is completely invisible to foreground lists and target routing
+    local fg_list = ag.running()
+    for _, item in ipairs(fg_list) do
+      assert_true(item.bufnr ~= w_entry.bufnr and not ag.is_watcher(item.bufnr), "ag.running() excludes background Watcher")
+    end
+    local routed_buf = nil
+    ag.with_target(function(b) routed_buf = b end, { root = tmp_proj })
+    assert_eq(routed_buf, watch_target, "ag.with_target routes to foreground Agent, never background Watcher")
+
+    -- PaneGroup ignores hidden Watcher AgentBufferOpen (never adopts it as a pill), and shows subtle watch icon on watched pill
+    vim.api.nvim_exec_autocmds("User", {
+      pattern = "AgentBufferOpen",
+      data = { bufnr = w_entry.bufnr, profile = w_entry.watcher, cwd = tmp_proj },
+    })
+    vim.wait(40, function() return false end, 10)
+    assert_eq(#watch_grp.members, 1, "PaneGroup never folds background Watcher into foreground pills")
+    local watch_icon = require("avim.ui.icons").get("watch")
+    local pill_wb = pg.render_winbar(watch_grp.win)
+    assert_true(type(pill_wb) == "string" and pill_wb:find(watch_icon, 1, true) ~= nil, "PaneGroup pill renders subtle watch icon for watched Agent")
+
+    assert_eq(ap.unwatch(watch_target), true, "ap.unwatch stops active Watcher")
+    assert_eq(ag.watched_count(), 0, "ag.watched_count returns to 0 after unwatch")
+    assert_true(vim.tbl_contains(watch_kills, w_entry.bufnr), "unwatch kills background Watcher process")
+    local pill_wb_off = pg.render_winbar(watch_grp.win)
+    assert_true(type(pill_wb_off) == "string" and pill_wb_off:find(watch_icon, 1, true) == nil, "PaneGroup pill hides watch icon once unwatched")
+
+    -- ag.toggle_watch resolves focused Agent, prompts policy via dialogs.confirm, and toggles off cleanly
+    local orig_confirm = dialogs.confirm
+    local confirm_called = false
+    dialogs.confirm = function(copts, on_choice)
+      confirm_called = true
+      on_choice(copts.choices[2])
+    end
+    vim.api.nvim_set_current_buf(watch_target)
+    ag.toggle_watch()
+    dialogs.confirm = orig_confirm
+    assert_eq(confirm_called, true, "ag.toggle_watch prompts policy via dialogs.confirm")
+    local tw_st = ag.watch_status(watch_target)
+    assert_true(type(tw_st) == "table" and tw_st.policy == "allow_all", "ag.toggle_watch arms Watcher with chosen policy")
+    ag.toggle_watch(watch_target)
+    assert_eq(ag.watch_status(watch_target), nil, "ag.toggle_watch stops active Watcher on second call")
+
+    -- :AgentPowersWatch auto command bridges cleanly to target Agent and unwatches on repeat
+    vim.cmd("AgentPowersWatch auto")
+    local cmd_st = ag.watch_status(watch_target)
+    assert_true(type(cmd_st) == "table" and cmd_st.policy == "auto", ":AgentPowersWatch auto arms Watch on current Agent")
+    vim.cmd("AgentPowersWatch")
+    assert_eq(ag.watch_status(watch_target), nil, ":AgentPowersWatch toggles Watch off cleanly")
+
+    pg.detach(vim.api.nvim_get_current_win())
+    pcall(vim.api.nvim_buf_delete, watch_target, { force = true })
+    for i = #spawned, 1, -1 do
+      if spawned[i].bufnr == watch_target then
+        table.remove(spawned, i)
+      end
+    end
+    require("avim.core.project").workspace_root = orig_proj_ws
+    ab.kill = orig_ab_kill
+  end)()
+
+  -- 15. Per-workflow mode override, PaneGroup for_win(0), and <M-a> hide->show in Workflow & Agent modes
+  ;(function()
+    -- Per-workflow mode override (workflow_modes) wins over global snap.mode
+    roles.set_mode("preset")
+    roles.set_workflow_mode("audit", "simple")
+    local orig_ap_launch_wm = ap.launch
+    local seen_audit_mode = nil
+    ap.launch = function(wname, lopts)
+      if wname == "audit" then
+        seen_audit_mode = lopts and lopts.mode or nil
+      end
+      return orig_ap_launch_wm(wname, lopts)
+    end
+    wf.audit({ root = tmp_proj })
+    ap.launch = orig_ap_launch_wm
+    assert_eq(seen_audit_mode, "simple", "avim.workflow honors per-workflow workflow_modes override")
+    pcall(vim.cmd, "tabclose!")
+
+    -- pane_group.for_win(0) resolves current window's PaneGroup
+    vim.cmd("tabnew")
+    local fw_win = vim.api.nvim_get_current_win()
+    local fw_buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_win_set_buf(fw_win, fw_buf)
+    local fw_grp = pg.attach_agent_group(fw_win, fw_buf, { root = tmp_proj, label = "Main · claude", title = "Test" })
+    assert_eq(pg.for_win(0), fw_grp, "pane_group.for_win(0) resolves current window instead of treating 0 as literal win id")
+    pg.detach(fw_win)
+    pcall(vim.cmd, "tabclose!")
+    pcall(vim.api.nvim_buf_delete, fw_buf, { force = true })
+
+    -- <M-a> toggle_agent stays non-destructive in Workflow & Agent modes (preserving multi-pane / PaneGroup layouts)
+    local layout_mod = require("avim.agent.layout")
+    layout_mod.reset()
+    vim.cmd("tabnew")
+    vim.t[0].avim_mode = "workflow"
+    local wf_doc_buf = vim.api.nvim_create_buf(true, false)
+    vim.api.nvim_buf_set_name(wf_doc_buf, tmp_proj .. "/spec_toggle.md")
+    vim.api.nvim_set_current_buf(wf_doc_buf)
+    vim.cmd("vsplit")
+    local wf_ag_win = vim.api.nvim_get_current_win()
+    local wf_ag_buf = vim.api.nvim_create_buf(true, true)
+    local wf_hlp_buf = vim.api.nvim_create_buf(false, true)
+    vim.b[wf_ag_buf].avim_workflow = "sdd"
+    vim.b[wf_ag_buf].avim_origin_mode = "workflow"
+    vim.api.nvim_set_current_buf(wf_ag_buf)
+    spawned[#spawned + 1] = { profile = "claude", opts = { cwd = tmp_proj }, bufnr = wf_ag_buf }
+    spawned[#spawned + 1] = { profile = "codex", opts = { cwd = tmp_proj }, bufnr = wf_hlp_buf }
+    local wf_pg = pg.attach_agent_group(wf_ag_win, wf_ag_buf, {
+      root = tmp_proj,
+      label = "Main · claude",
+      title = "SDD",
+      companion_bufs = { wf_hlp_buf },
+    })
+    local before_cnt = #spawned
+    assert_eq(layout_mod.toggle_agent(ag), "split", "toggle_agent is a non-destructive no-op in Workflow Mode")
+    assert_eq(#vim.api.nvim_tabpage_list_wins(0), 2, "Workflow Mode keeps both windows intact")
+    assert_eq(pg.for_win(wf_ag_win), wf_pg, "Workflow Mode preserves PaneGroup on toggle_agent")
+    assert_eq(#spawned, before_cnt, "toggle_agent in Workflow Mode spawns no new process")
+
+    -- Clean exit (code 0) of active member in multi-member PaneGroup switches grp.win before close_on_exit runs
+    vim.api.nvim_exec_autocmds("User", {
+      pattern = "AgentBufferExit",
+      data = { bufnr = wf_ag_buf, profile = "claude", exit_code = 0 },
+    })
+    assert_eq(vim.api.nvim_win_get_buf(wf_ag_win), wf_hlp_buf, "AgentBufferExit(0) switches PaneGroup window to surviving member before close_on_exit")
+    assert_eq(pg.for_win(wf_ag_win), wf_pg, "PaneGroup survives active member clean exit")
+    vim.api.nvim_buf_delete(wf_ag_buf, { force = true })
+    vim.api.nvim_exec_autocmds("User", {
+      pattern = "AgentBufferClosed",
+      data = { bufnr = wf_ag_buf, profile = "claude", exit_code = 0 },
+    })
+    assert_eq(#wf_pg.members, 1, "exited member removed cleanly after AgentBufferClosed")
+    assert_eq(wf_pg.members[1].buf, wf_hlp_buf, "surviving member stays active in PaneGroup")
+    pcall(vim.cmd, "tabclose!")
+
+    vim.cmd("tabnew")
+    vim.t[0].avim_mode = "agent"
+    local am_ag_buf = vim.api.nvim_create_buf(true, true)
+    local am_ag_buf2 = vim.api.nvim_create_buf(true, true)
+    vim.b[am_ag_buf].avim_origin_mode = "agent"
+    vim.b[am_ag_buf2].avim_origin_mode = "agent"
+    vim.api.nvim_set_current_buf(am_ag_buf)
+    local am_win = vim.api.nvim_get_current_win()
+    spawned[#spawned + 1] = { profile = "claude", opts = { cwd = tmp_proj }, bufnr = am_ag_buf }
+    spawned[#spawned + 1] = { profile = "codex", opts = { cwd = tmp_proj }, bufnr = am_ag_buf2 }
+    assert_eq(layout_mod.toggle_agent(ag), "split", "toggle_agent is a non-destructive no-op in Agent Mode")
+    assert_eq(vim.api.nvim_get_current_buf(), am_ag_buf, "Agent Mode keeps active Agent buffer untouched")
+
+    -- Explicit vertical split (<leader>av*) must spawn a new Agent instead of re-mounting a buffer folded in a PaneGroup
+    local am_pg = pg.attach_agent_group(am_win, am_ag_buf2, {
+      root = tmp_proj,
+      label = "codex",
+      prepend_buf = am_ag_buf,
+      prepend_label = "claude",
+      title = "Chat",
+      auto_adopt = false,
+    })
+    pg.select(am_pg.id, 2)
+    assert_eq(vim.api.nvim_win_get_buf(am_win), am_ag_buf2, "codex is active while claude is folded in Chat PaneGroup")
+    local orig_ab_new = ab.new
+    local new_called_with = nil
+    local split_new_buf = nil
+    ab.new = function(prof, o)
+      new_called_with = prof
+      vim.cmd("vsplit")
+      split_new_buf = vim.api.nvim_create_buf(true, true)
+      vim.api.nvim_set_current_buf(split_new_buf)
+      spawned[#spawned + 1] = { profile = prof, opts = { cwd = (o and o.cwd) or tmp_proj }, bufnr = split_new_buf }
+      return split_new_buf
+    end
+    local split_res = ag.open_for_mode("claude", { mode = "agent", smods = { vertical = true }, cwd = tmp_proj })
+    ab.new = orig_ab_new
+    assert_eq(new_called_with, "claude", "open_for_mode with vertical split spawns a new instance when matching buffer is folded in PaneGroup")
+    assert_true(split_res == split_new_buf and split_res ~= am_ag_buf, "vertical split does not duplicate the PaneGroup-folded Agent buffer")
+    assert_eq(vim.b[split_res].avim_origin_mode, "agent", "newly split Agent in Agent Mode is tagged as chat/agent origin")
+    pg.detach(am_win)
+    pcall(vim.cmd, "tabclose!")
+    for i = #spawned, 1, -1 do
+      if spawned[i].bufnr == wf_ag_buf or spawned[i].bufnr == wf_hlp_buf
+        or spawned[i].bufnr == am_ag_buf or spawned[i].bufnr == am_ag_buf2 or spawned[i].bufnr == split_new_buf
+      then
+        table.remove(spawned, i)
+      end
+    end
+    pcall(vim.api.nvim_buf_delete, wf_doc_buf, { force = true })
+    pcall(vim.api.nvim_buf_delete, wf_hlp_buf, { force = true })
+    pcall(vim.api.nvim_buf_delete, am_ag_buf, { force = true })
+    pcall(vim.api.nvim_buf_delete, am_ag_buf2, { force = true })
+    if split_new_buf then
+      pcall(vim.api.nvim_buf_delete, split_new_buf, { force = true })
+    end
+  end)()
+
   vim.env.PATH = orig_path_env
   plat.invalidate_path_cache()
   if type(ab.refresh_path) == "function" then
@@ -1118,8 +1337,7 @@ local ok_test, test_err = pcall(function()
   pg._reset_for_test()
   ab.list = orig_list
   ab.spawn, ab.send, ab.status, ab.is_agent_buffer = orig_spawn, orig_send, orig_status, orig_is_ab
-  ag.runnable_profiles = orig_runnable
-  ap_rt.available_profiles = orig_ap_avail
+  ab.runnable_profiles = orig_ab_runnable
   for _, s in ipairs(spawned) do pcall(vim.api.nvim_buf_delete, s.bufnr, { force = true }) end
 end)
 

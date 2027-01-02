@@ -114,15 +114,15 @@ local function wire_lazy_ui()
       if not vim.api.nvim_buf_is_valid(buf) then
         return
       end
-      local bopts = { buffer = buf, silent = true, nowait = true }
-      vim.keymap.set("n", "<Esc>", function()
+      local function close_lazy()
         local w = vim.api.nvim_get_current_win()
         if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative ~= "" then
           pcall(vim.api.nvim_win_close, w, true)
         end
-      end, vim.tbl_extend("force", bopts, { desc = "Close Lazy plugin manager" }))
-      for _, k in ipairs({ "<C-h>", "<C-j>", "<C-k>", "<C-l>" }) do
-        vim.keymap.set("n", k, function() end, bopts)
+      end
+      local ok_b0, board0 = pcall(require, "avim.ui.board")
+      if ok_b0 and type(board0.bind_modal_keys) == "function" then
+        board0.bind_modal_keys(buf, close_lazy)
       end
 
       vim.schedule(function()
@@ -144,7 +144,7 @@ local function wire_lazy_ui()
           border = border,
           title = " Plugin Manager ",
           title_pos = "center",
-          footer = " q / <Esc> close · ? help ",
+          footer = " q / ⎋ close · ? help ",
           footer_pos = "center",
         })
         pcall(

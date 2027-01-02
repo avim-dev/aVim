@@ -34,7 +34,7 @@ local ok_test, test_err = pcall(function()
   -- 1. agent-powers.nvim loaded alongside agent-buffer.nvim
   local ap_ok, ap = pcall(require, "agent-powers")
   assert_true(ap_ok and type(ap.launch) == "function", "agent-powers.nvim loaded")
-  assert_eq(#ap.workflows(), 4, "agent-powers exposes built-in sdd, audit, latchkey, wiki workflows")
+  assert_eq(#ap.workflows(), 3, "agent-powers exposes built-in sdd, audit, wiki workflows")
 
   -- Switch to isolated project
   local ws = require("avim.workspace")
@@ -85,7 +85,7 @@ local ok_test, test_err = pcall(function()
   local km = require("avim.core.keymaps")
   for _, lhs in ipairs({
     "<leader>a<space>", "<M-a>", "<leader>la", "<leader>lc", "<leader>lw", "<leader>e", "<leader>fe",
-    "]a", "[a", "<leader>av<space>", "<leader>as<space>", "<leader>at<space>",
+    "]a", "[a", "<leader>av<space>", "<leader>as<space>",
     "<leader>af<space>", "<leader>am<space>", "<leader>amc",
   }) do
     assert_eq(km.has_keymap("n", lhs), true, "workspace/multi-agent keymap registered: " .. lhs)
@@ -93,43 +93,16 @@ local ok_test, test_err = pcall(function()
   for _, lhs in ipairs({ "<leader>am<space>", "<leader>amc", "<leader>amx" }) do
     assert_eq(km.has_keymap("x", lhs), true, "visual send keymap registered: " .. lhs)
   end
-  for _, removed_lhs in ipairs({ "<leader>aa", "<leader>A", "<leader>c", "<leader>W", "<leader>aff", "<leader>amm", "<leader>amf", "<leader>aml", "<leader>amv", "<leader>amd", "<leader>ue" }) do
+  for _, removed_lhs in ipairs({ "<leader>aa", "<leader>A", "<leader>c", "<leader>W", "<leader>aff", "<leader>amm", "<leader>amf", "<leader>aml", "<leader>amv", "<leader>amd", "<leader>ue", "<leader>/", "<leader>,", "<leader>ar", "<leader>at<space>", "<leader><tab><tab>" }) do
     assert_eq(km.has_keymap("n", removed_lhs), false, "removed keymap not bound: " .. removed_lhs)
   end
+  assert_eq(vim.fn.maparg("<leader><space>", "n", false, true).desc, "Running Agents", "<leader><space> maps to Running Agents (:AVimAgents)")
+  assert_eq(vim.fn.exists(":AVimAgents"), 2, ":AVimAgents user command registered")
+  assert_eq(vim.fn.exists(":AVimQuickOpen"), 0, ":AVimQuickOpen removed cleanly")
   assert_eq(vim.fn.maparg("<leader>al", "n", false, true).desc, "Agent list", "<leader>al desc is Agent list")
   assert_eq(vim.fn.maparg("<leader>la", "n", false, true).desc, "Agent", "<leader>la desc is Agent")
   assert_eq(vim.fn.maparg("<leader>lc", "n", false, true).desc, "Coding", "<leader>lc desc is Coding")
   assert_eq(vim.fn.maparg("<leader>lw", "n", false, true).desc, "Workflow", "<leader>lw desc is Workflow")
-
-  -- Quick Open (<leader><space>) pins installed Agents and defined Workflows with icons & streams project files into 3-pane floating picker
-  local picker_mod = require("avim.picker")
-  local qitems = picker_mod.quick_items(tmp_proj)
-  local saw_wf_sdd_preset, saw_wf_sdd_fast = false, false
-  for _, qi in ipairs(qitems) do
-    assert_true(type(qi.icon) == "string" and qi.icon ~= "", "quick_items entry has icon glyph")
-    assert_true(qi.text:find("[Agent]", 1, true) == nil and qi.text:find("[Workflow]", 1, true) == nil, "quick_items uses icons instead of bracketed prefixes")
-    if qi.kind == "workflow" and qi.text:find("SDD Preset", 1, true) then saw_wf_sdd_preset = true end
-    if qi.kind == "workflow" and qi.text:find("SDD Fast", 1, true) then saw_wf_sdd_fast = true end
-  end
-  assert_true(saw_wf_sdd_preset and saw_wf_sdd_fast, "quick_items pins SDD Preset and SDD Fast workflows at top")
-
-  -- Quick Open delegates to snacks.picker with multi-source (pinned Agents/Workflows + files)
-  local orig_snacks_q = package.loaded["snacks"]
-  local seen_quick_opts = nil
-  package.loaded["snacks"] = {
-    picker = setmetatable({}, {
-      __call = function(_, popts)
-        seen_quick_opts = popts
-        return popts
-      end,
-    }),
-  }
-  picker_mod.quick_open(tmp_proj)
-  package.loaded["snacks"] = orig_snacks_q
-  assert_true(seen_quick_opts ~= nil and seen_quick_opts.title == "Quick Open", "quick_open delegates to snacks.picker")
-  assert_true(type(seen_quick_opts.multi) == "table" and #seen_quick_opts.multi == 2, "quick_open combines pinned source + files source")
-  assert_eq(seen_quick_opts.multi[2].source, "files", "quick_open second source is snacks files picker")
-  assert_eq(seen_quick_opts.multi[2].hidden, true, "quick_open includes hidden dotfiles")
 
   -- Visual selection handoff works from both active Visual mode and Normal mode (last visual marks) with profile targeting
   local vis_buf = vim.api.nvim_create_buf(true, false)
@@ -216,7 +189,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(vim.api.nvim_get_current_buf(), code_buf, "File-only shows Code buffer")
   assert_eq(vim.api.nvim_buf_is_valid(ag1), true, "hidden Agent buffer stays alive")
 
-  -- Multi-Agent cycling (]a / [a) & side-by-side Agent split (<leader>aS)
+  -- Multi-Agent cycling (]a / [a) & side-by-side Agent split (split_running)
   av_agent.toggle_agent()
   assert_eq(vim.api.nvim_get_current_buf(), ag1, "reopened ag1")
   assert_eq(av_agent.cycle_running(1), ag2, "]a cycles ag1 -> ag2")
@@ -227,7 +200,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(#vim.api.nvim_tabpage_list_wins(0), 3, "now showing Code + ag1 + ag2 side-by-side")
   assert_eq(vim.api.nvim_get_current_buf(), ag2, "new split focused on ag2")
 
-  -- Multi-Agent <leader>am (message_agent) prompts target selector when 2+ Agents are running
+  -- Multi-Agent message_agent prompts target selector when 2+ Agents are running
   local orig_input = vim.ui.input
   local orig_select = vim.ui.select
   local orig_send = ab.send
@@ -285,7 +258,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(snap_wiki.roles.wiki, "codex", "wiki role persisted independently")
 
   local wf_entries = workflow_dock.entries()
-  assert_eq(#wf_entries, 8, "workflow_dock lists SDD Preset/Fast, Audit Preset/Fast, Wiki, and Latchkey Auto/Allow/Safe")
+  assert_eq(#wf_entries, 5, "workflow_dock lists SDD Preset/Fast, Audit Preset/Fast, and Wiki")
   assert_eq(wf_entries[1].id, "sdd_preset", "workflow_dock item 1 is SDD Preset")
   assert_eq(wf_entries[1].workflow, "sdd", "workflow_dock item 1 workflow is sdd")
   assert_eq(wf_entries[1].mode, "preset", "workflow_dock item 1 mode is preset")
@@ -299,16 +272,6 @@ local ok_test, test_err = pcall(function()
   assert_eq(wf_entries[5].id, "wiki", "workflow_dock item 5 is Wiki")
   assert_eq(wf_entries[5].mode, "simple", "workflow_dock Wiki shows simple mode")
   assert_eq(wf_entries[5].cli, "codex", "workflow_dock Wiki reflects dedicated wiki agent")
-  assert_eq(wf_entries[6].id, "latchkey_auto", "workflow_dock item 6 is Latchkey Auto")
-  assert_eq(wf_entries[6].policy, "auto", "workflow_dock Latchkey Auto uses auto policy")
-  assert_eq(wf_entries[6].mode_badge, "pair", "workflow_dock Latchkey Auto uses orthogonal 'pair' topology badge")
-  assert_eq(wf_entries[6].cli, "claude", "workflow_dock Latchkey watcher falls back to helper/main")
-  assert_eq(wf_entries[7].id, "latchkey_allow", "workflow_dock item 7 is Latchkey Allow")
-  assert_eq(wf_entries[7].policy, "allow_all", "workflow_dock Latchkey Allow uses allow_all policy")
-  assert_eq(wf_entries[7].mode_badge, "pair", "workflow_dock Latchkey Allow uses orthogonal 'pair' topology badge")
-  assert_eq(wf_entries[8].id, "latchkey_safe", "workflow_dock item 8 is Latchkey Safe")
-  assert_eq(wf_entries[8].policy, "conservative", "workflow_dock Latchkey Safe uses conservative policy")
-  assert_eq(wf_entries[8].mode_badge, "pair", "workflow_dock Latchkey Safe uses orthogonal 'pair' topology badge")
 
   vim.cmd("tabnew")
   local orig_cols, orig_lines = vim.o.columns, vim.o.lines
@@ -341,13 +304,11 @@ local ok_test, test_err = pcall(function()
       and wd_text:find("Audit Preset", 1, true) ~= nil
       and wd_text:find("Audit Fast", 1, true) ~= nil
       and wd_text:find("Wiki", 1, true) ~= nil
-      and wd_text:find("Latchkey Auto", 1, true) ~= nil
-      and wd_text:find("Latchkey Allow", 1, true) ~= nil
-      and wd_text:find("Latchkey Safe", 1, true) ~= nil,
-    "workflow_dock renders SDD Preset/Fast, Audit Preset/Fast, Wiki, and Latchkey Auto/Allow/Safe"
+      and wd_text:find("Latchkey", 1, true) == nil,
+    "workflow_dock renders SDD Preset/Fast, Audit Preset/Fast, and Wiki without Latchkey"
   )
 
-  -- Declarative User Workflow appears dynamically in workflow_dock under User Workflows AND in quick_items
+  -- Declarative User Workflow appears dynamically in workflow_dock under User Workflows
   local tmp_uwf_dir = vim.fn.tempname()
   vim.fn.mkdir(tmp_uwf_dir .. "/release-check", "p")
   vim.fn.writefile({
@@ -357,18 +318,12 @@ local ok_test, test_err = pcall(function()
   local orig_uwf_dir = ap.configure().user_workflows_dir
   ap.configure({ user_workflows_dir = tmp_uwf_dir })
   local entries_with_user = workflow_dock.entries()
-  assert_eq(#entries_with_user, 9, "workflow_dock dynamically appends User Workflow entry")
-  assert_eq(entries_with_user[9].workflow, "release-check", "user workflow id resolved")
-  assert_eq(entries_with_user[9].builtin, false, "user workflow marked builtin=false")
+  assert_eq(#entries_with_user, 6, "workflow_dock dynamically appends User Workflow entry")
+  assert_eq(entries_with_user[6].workflow, "release-check", "user workflow id resolved")
+  assert_eq(entries_with_user[6].builtin, false, "user workflow marked builtin=false")
   workflow_dock.refresh_all()
   local wd_text_u = table.concat(vim.api.nvim_buf_get_lines(wd_buf, 0, -1, false), "\n")
   assert_true(wd_text_u:find("CUSTOM", 1, true) ~= nil and wd_text_u:find("Release Check", 1, true) ~= nil, "workflow_dock renders CUSTOM section for User Workflows")
-  local qitems_u = picker_mod.quick_items(tmp_proj)
-  local saw_user_wf = false
-  for _, qi in ipairs(qitems_u) do
-    if qi.kind == "workflow" and qi.text:find("Release Check", 1, true) then saw_user_wf = true end
-  end
-  assert_true(saw_user_wf, "quick_items automatically includes User Workflows at top")
   ap.configure({ user_workflows_dir = orig_uwf_dir or vim.NIL })
   vim.fn.delete(tmp_uwf_dir, "rf")
   modes_mod.exit_layout()

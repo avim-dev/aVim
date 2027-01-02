@@ -6,7 +6,7 @@ local M = {}
 local SPEC_TEMPLATE = {
   "# Spec",
   "",
-  "<!-- Save (:w) to open SDD Workspace (<leader>ps), co-author with Agent (:AVimSpecAgent), or return to Dashboard (<leader>qh). -->",
+  "<!-- Save (:w) to open SDD Workspace (<leader>wst), co-author with Agent (:AVimSpecAgent), or return to Dashboard (<leader>qh). -->",
   "",
   "## Goal",
   "",
@@ -61,7 +61,7 @@ local function wire_spec_save_loop(buf, root)
       if ok_wf and type(wf.sdd) == "function" then
         choices[#choices + 1] = {
           id = "start_sdd",
-          label = "Open SDD Workspace with this spec.md (<leader>ps)",
+          label = "Open SDD Workspace with this spec.md (<leader>wst)",
           run = function()
             local goal = extract_goal_from_buf(buf)
             wf.sdd({ root = target_root, args = goal ~= "" and goal or nil })
@@ -138,7 +138,7 @@ function M.open(opts)
   wire_spec_save_loop(buf, opts.root)
   if #vim.api.nvim_list_uis() > 0 then
     vim.notify(
-      "aVim spec: save (:w) to open SDD (<leader>ps) · :AVimSpecAgent co-author · <leader>qh Dashboard",
+      "aVim spec: save (:w) to open SDD (<leader>wst) · :AVimSpecAgent co-author · <leader>qh Dashboard",
       vim.log.levels.INFO
     )
   end
@@ -151,12 +151,7 @@ end
 function M.open_with_agent(opts)
   opts = opts or {}
   M.open({ root = opts.root })
-  local ok, ab = pcall(require, "agent-buffer")
-  if not ok then
-    vim.notify("aVim spec: agent-buffer.nvim is not loaded", vim.log.levels.ERROR)
-    return
-  end
-  ab.open_current_file({ profile = opts.profile })
+  require("avim.agent").send_current_file({ profile = opts.profile, submit = false })
 end
 
 function M.setup()

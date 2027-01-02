@@ -29,7 +29,7 @@
 不绑死某家厂商 SDK，不做套壳聊天 UI，不收额外订阅费。
 只要一个 Coding Agent 能在终端里跑，就能原封不动地跑在 aVim 的原生终端缓冲区里：
 
-- **装好即认本机已有 CLI**：aVim 自动检测 `PATH` 上的 `claude`、`codex`、`opencode`、`pi`、`copilot`、`agy`——按 `<leader><space>`（Quick Open）或 `<leader>a<space>` / `<leader>av{c,x,o,a,g,p}`，立刻把你正在用的 CLI 拉到代码旁边。
+- **装好即认本机已有 CLI**：aVim 自动检测 `PATH` 上的 `claude`、`codex`、`opencode`、`pi`、`copilot`、`agy`——按 `<leader>a<space>` / `<leader>av{c,x,o,a,g,p}` 立刻把你正在用的 CLI 拉到代码旁边，随时双击 `<leader><space>` 即可在所有运行中的 Agent 之间直达切换。
 - **2 行配置接入任何其他 CLI**（`lua/user/config.lua`）——不管是 Gemini CLI、Aider、Qwen 还是公司内部自研 CLI：
 
 ```lua
@@ -71,8 +71,8 @@ return {
 建立在开放 CLI 接入与多 Agent 协同之上，aVim 沉淀了几套经过真实工程打磨的协同工作流**作为开箱范例**，同时允许你通过 `/workflow` 沉淀自己的团队流程：
 
 - **SDD（`<leader>wst` / `<leader>wss`）** — *规范驱动的协同研发范例。* Main 维护实时真相文档（右侧同屏预览 `spec.md`、`AGENTS.md`、`README.md`），Worker 实现，Helper 调研，默认 `submit = false` 保留关键节点人工拍板。
-- **Fresh-Context Audit（`<leader>wat` / `<leader>was`）** — *协同交付中的独立盲审环节。* 用异构 CLI 以 `fresh = true` 零上下文隔离启动，报告写入仓库外状态目录（`audit_storage = "state"`），避免审阅者被开发过程对话带偏。
-- **Latchkey（`<leader>wka` / `<leader>wky` / `<leader>wks`）** — *留守接力与离席弹窗值班。* 独立配置干活 Agent（`Doer`）与值班 Agent（`Watcher`，默认回退 `main` + `helper`）以及三档放行策略（`auto` / `allow_all` / `conservative`），右侧实时展示仓库外隔离交接日志。
+- **Fresh-Context Audit（`<leader>wat` / `<leader>was`）** — *协同交付中的独立审计环节。* 用异构 CLI 以 `fresh = true` 零上下文隔离启动，报告写入仓库外状态目录（`audit_storage = "state"`）。**审计是一门随实践不断累积经验的手艺，靠一条所谓“铁律”就宣称精通审计是幼稚的**——内置 `/audit` 沉淀了一整套实战纪律：日常默认带明确目标与 diff Scope 的定向审计（全量盲审留给里程碑体检）、静态审计专攻核心逻辑/状态机/机械契约而把视觉与交互体感交给真人实测、修 Bug 只动坏处不乱做微优化，以及**双层熔断**（单模块反复上榜提请重构/砍掉 + 逐轮缩圈的 3 轮收敛上限）。
+- **一对一弹窗值守 Watch（`<leader>aw` / `<leader><space>` 内按 `w`）** — *定向给单个 Agent 挂后台弹窗值班员。* 随时对当前（或任意指定的）运行中 Agent 开关 `:AgentPowersWatch`（开启时弹窗由你明确拍板 `Auto` 单次 fail-closed 或 `Allow All`）；Watcher 随目标退出自动销毁、不污染前台列表，需要时在 `:AVimAgents` 按 `K` 查看 `[watch]` 决策记录。
 - **LLM Wiki（`<leader>wwc` / `<leader>wwi`）** — *Git 驱动的复利式项目知识库。* 从不可变 `raw/` 提炼交叉链接的 `wiki/` + `INDEX.md`，基于 `git diff` 增量同步（首次 `/wiki` 自动静默补齐脚手架）。
 
 ## 4. 自配置、自生长的 Vim（`/avim` + `/workflow`）
@@ -81,13 +81,15 @@ return {
 
 - **自然语言改编辑器（`/avim` / `:AVimCustomize`）**：不用翻配置文件，直接对 Agent 说 *"帮我装个 `smear-cursor.nvim`、关掉相对行号、调整某某快捷键"*，编辑器自己改好。
 - **核心/个人层硬隔离 + 自动快照 + 无头校验门禁**：`/avim` 严格只写 git 忽略的 `lua/user/`（`config.lua`、`init.lua`、`plugins/*.lua`），绝不污染核心 `lua/avim/`；每次改动前自动打快照（`:AVimCustomizeRollback` 一键回滚），改完自动跑无头启动校验（`:AVimCustomizeVerify`）兜底，改坏直接拦住。
-- **能力随团队习惯自生长（`/workflow`）**：不只改配置，还能让 Agent 把你常用的研发套路直接沉淀成声明式 **User Workflows**（`lua/user/workflows/<name>/workflow.json` + `SKILL.md`），写完立刻出现在 Workflow 侧栏、Quick Open 并自动软链到本机所有 CLI Agent。
+- **能力随团队习惯自生长（`/workflow`）**：不只改配置，还能让 Agent 把你常用的研发套路直接沉淀成声明式 **User Workflows**（`lua/user/workflows/<name>/workflow.json` + `SKILL.md`），写完立刻出现在 Workflow 侧栏并自动软链到本机所有 CLI Agent。
 
 ## 为什么是 aVim — 编辑器原生的多 Agent ADE，不做聊天套壳
 
 市面上不少自称“ADE”的工具，本质上是 **Agent Control Plane** 或**单厂商聊天套壳**：它们在某个 CLI 外面套了看板或卡片，但只要你需要顺着调用链排查、细审复杂 Diff 或亲手改几行代码，依然得切回真正的编辑器。
 
-**aVim 把真正的编辑器留在中心，让任意 CLI Agent 成为其中的原生一等公民。**
+**aVim 把真正的编辑器留在中心，更把 Agent 确立为第一公民。**
+
+不同于 LazyVim 等传统发行版以“找文件 / 搜关键字”驱动工作状态，**aVim 反转了交互主轴**：任意界面按下 `<leader><space>`（`:AVimAgents`）打开 **Running Agents** 浮窗，**通过切换不同的运行中 Agent 直接进入对应的动作、状态（工作中 / 弹窗等待 / 空闲）与专属 Layout**（Coding 代码分屏、Agent 会话、或 SDD / Audit / Wiki 工作流）；找文件（`<leader>ff`）、切缓冲（`<leader>fb`）、全局搜索（`<leader>sg`）各归其位，收拢在 `<leader>f` 与 `<leader>s` 下，不再与第一公民争抢顶层入口。
 
 | | **aVim** | **[Orca](https://github.com/stablyai/orca)** | **[Herdr](https://github.com/ogulcancelik/herdr)** | **[Codex](https://github.com/openai/codex) / 聊天套壳** | **[LazyVim](https://github.com/LazyVim/LazyVim)** |
 |---|---|---|---|---|---|
@@ -100,18 +102,18 @@ return {
 
 | 层次 | 组件 | 职责 |
 |---|---|---|
-| **Product Layer** | `aVim` | 居中三窗 Quick Open（`<leader><space>`）、Dashboard、统一设置中心（`<leader>S`）、顶部标签卡（`bufferline.nvim`）、悬浮命令行（`noice.nvim`）、持久速记本（`<leader>.`）、阅读优先 Markdown（`render-markdown.nvim`）、左右分栏 Diff Review 与 LazyGit（`<leader>gg`）、只读 LSP 与诊断/Quickfix 投喂、CLI Agent 配置编辑 |
+| **Product Layer** | `aVim` | 悬浮 **Running Agents** 指挥台（`<leader><space>` / `:AVimAgents`）、Dashboard、统一设置中心（`<leader>S`）、顶部标签卡（`bufferline.nvim`）、悬浮命令行（`noice.nvim`）、持久速记本（`<leader>.`）、阅读优先 Markdown（`render-markdown.nvim`）、左右分栏 Diff Review 与 LazyGit（`<leader>gg`）、只读 LSP 与诊断/Quickfix 投喂、CLI Agent 配置编辑 |
 | **Runtime Layer** | [agent-buffer.nvim](https://github.com/dusk1644/agent-buffer.nvim) | 零成本托管任意 CLI Agent 原生 Terminal Buffer（`claude`、`codex`、`opencode`、`pi`、`copilot`、`agy` 或自定义 CLI）、智能 `<Esc>`、滚轮透传、无 MCP 的 Agent ↔ Agent RPC |
-| **Workflow Layer** | [agent-powers.nvim](https://github.com/dusk1644/agent-powers.nvim) | 多 Agent 协同工程工作流（**`sdd`**、**`audit`**、**`wiki`** 及 `/workflow` 定义的声明式 **User Workflows**）、3 窗格角色预设编排（`preset` 协同 / `simple` 单人）、`fresh = true` 隔离盲审与跨 CLI 软链全局 Skills（`avim`、`sdd`、`audit`、`wiki`、`workflow`、`engineering-principles`、`buffer`） |
+| **Workflow Layer** | [agent-powers.nvim](https://github.com/dusk1644/agent-powers.nvim) | 多 Agent 协同工程工作流（**`sdd`**、**`audit`**、**`wiki`**、一对一弹窗 **Watch** `<leader>aw` 及 `/workflow` 定义的声明式 **User Workflows**）、3 窗格角色预设编排（`preset` 协同 / `simple` 单人）、`fresh = true` 隔离盲审与跨 CLI 软链全局 Skills（`avim`、`sdd`、`audit`、`wiki`、`workflow`、`engineering-principles`、`buffer`） |
 | **Theme Layer** | [loong.nvim](https://github.com/dusk1644/loong.nvim) | 签名配色主题与 UI 组件套件（aVim 默认选用 `只此青綠` 子主题，支持 `loong` / `loong-blade` / `loong-paper` 变体、回纹分屏边线与侧栏卡片边框） |
 | **Foundation Layer** | Neovim 0.13+ | 原生 Buffer/Window/Tab、filewatcher 驱动的 `autoread`、内置 Treesitter 与 LSP API |
 
 ## 核心特性
 
 - **零成本兼容任意 CLI Agent** — 原生终端缓冲区直接托管任意未阉割 CLI TUI，多 Agent 并行运行、按最近聚焦精准投递，依托 `agent-buffer.nvim` 无 MCP 原生 RPC 跨 Agent 通信
-- **原生多 Agent 协同与工程工作流（`agent-powers.nvim`）** — 跨 CLI 指派 `Main` / `Worker` / `Helper` / `Auditor` 角色，内置 `sdd` / `audit` / `wiki` 协同范例（默认 `submit = false` 预填人工确认与实时文档预览），并支持 `/workflow` 沉淀声明式 **User Workflows**
+- **原生多 Agent 协同与工程工作流（`agent-powers.nvim`）** — 跨 CLI 指派 `Main` / `Worker` / `Helper` / `Auditor` 角色，内置 `sdd` / `audit` / `wiki` 协同范例（默认 `submit = false` 人工确认与实时文档预览），支持一对一弹窗 **Watch**（`<leader>aw` 或 `:AVimAgents` 内 `w`），并可通过 `/workflow` 沉淀声明式 **User Workflows**
 - **零冲突共存（`NVIM_APPNAME=avim`）** — 配置、数据与状态目录完全独立（Windows 下为 `%LOCALAPPDATA%\avim` 与 `%LOCALAPPDATA%\avim-data`，Linux/macOS 下为 `~/.config/avim`、`~/.local/share/avim` 与 `~/.local/state/avim`），绝不碰原有 `nvim` 配置
-- **居中三窗 Quick Open、可拖拽缩放文件树、顶部标签卡与悬浮命令行** — `<leader><space>` 居中悬浮窗（`snacks.picker`）置顶已安装 Agent 与 Workflow + 模糊文件搜索，`<leader>fe` 一键开关侧边栏文件树（`snacks.explorer`，顶部常驻搜索框、`│ ├ └ ─` 树线、文件夹与文件分层背景、鼠标拖拽调宽窄、滚轮移动选中文件、异步不卡顿），顶部 `bufferline.nvim` 顺序展示打开的标签卡，`noice.nvim` 居中悬浮命令行弹窗，自动启用只读 LSP（`gd`/`gr`/`K`）与诊断投喂（`:AVimSendDiagnostics`）
+- **Agent 优先的全局切换、文件树、顶部标签卡与悬浮命令行** — 任意位置双击 `<leader><space>`（`:AVimAgents`）打开带呼吸灯与弹窗警示的实时 Agent 监控浮窗，`1`-`9` 一键直达对应 Agent 的原 Layout；文件/缓冲/全文搜索清晰归入 `<leader>f`（`ff`/`fe`/`fb`）与 `<leader>s`（`sg`/`sw`/`ss`）；`<leader>fe` 一键开关侧边栏文件树（`snacks.explorer`，顶部常驻搜索框、`│ ├ └ ─` 树线、鼠标拖拽调宽窄、滚轮移动选中文件），顶部 `bufferline.nvim` 展示标签卡，`noice.nvim` 居中悬浮命令行，自动启用只读 LSP（`gd`/`gr`/`K`）与诊断投喂（`:AVimSendDiagnostics`）
 - **持久速记本与内生阅读优先 Markdown** — Agent 执行任务时随时按 `<leader>.` / `<M-n>` 呼出持久速记本（`snacks.scratch`）；开箱即用 `render-markdown.nvim` 渲染标题色带、代码块、Callout、表格与复选框，并原生支持 `gO` 大纲与 `]]`/`[[` 跳标题
 - **原生左右分栏 Git Diff Review、LazyGit 与行内标记** — 三窗格 Diff Review 工作台（`<leader>gr`）支持文件/Hunk 暂存还原与评论投喂，`<leader>gg` / `<leader>gG` 一键呼出悬浮 **LazyGit**（`snacks.lazygit`），外加 `gitsigns.nvim` 行内标记与 Blame
 - **LSP 诊断、Quickfix 投喂与按需 Extras** — 只读 LSP 跳转（`gd`/`gr`/`K`），行级/文件级诊断与 Quickfix 列表一键发给运行中 Agent（`<leader>dd`/`dl`/`da`/`df`/`dq`），以及按需懒加载的 `neotest`（`extras.test`）和 `nvim-dap`（`extras.debug`）Extras
@@ -154,15 +156,15 @@ git clone https://github.com/avim-dev/aVim.git ~/.config/avim
 
 ## 核心键位与命令
 
-随时按 `<leader>?` 可模糊搜索并执行任意功能。下面 7 组快捷键覆盖 90% 的日常流程：
+随时按 `<leader>?` 可模糊搜索并执行任意功能。下面 8 组快捷键覆盖 90% 的日常流程：
 
 | 键位 | 高频场景 |
 |---|---|
-| `<leader><space>` / `<leader>/` / `<leader>,` | **快速打开**（`:AVimQuickOpen`，置顶 Agent 与 Workflow + 文件） · **全局搜索**（`:AVimGrep`） · **切换缓冲**（`:AVimBuffers`） |
-| `<leader>a<space>` / `<M-a>` | **右侧垂直分屏打开默认 Agent**（`<M-a>` 支持在 Terminal Mode 下快速收放） |
-| `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` / `<leader>am` | 三键组合 `<leader>a{v,s,t,f,m}{<space>,c,x,o,a,g,p}`（`<space>` 默认 / `c` claude / `x` codex / `o` opencode / `a` agy / `g` copilot / `p` pi）垂直分屏 / 水平分屏 / 新标签页 / 发送当前文件 / 发送 Visual 选中文字 |
+| `<leader><space>` | **Running Agents**（`:AVimAgents`，跨布局实时监控浮窗 · `1`-`9` 直达原布局 · `w` 一对一 Watch · `x` 停单实例 · `K` 看输出） |
+| `<leader>a<space>` / `<M-a>` / `<leader>aw` | **右侧垂直分屏打开默认 Agent**（`<M-a>` 支持在 Terminal Mode 下快速收放） · **Watch** 当前或唯一可见 Agent（`<leader>aw`） |
+| `<leader>av` / `<leader>as` / `<leader>af` / `<leader>am` | 三键组合 `<leader>a{v,s,f,m}{<space>,c,x,o,a,g,p}`（`<space>` 默认 / `c` claude / `x` codex / `o` opencode / `a` agy / `g` copilot / `p` pi）垂直分屏 / 水平分屏 / 发送当前文件 / 发送 Visual 选中文字 |
 | `<leader>l`（`c` / `a` / `w`）· `<leader>e` | **预设布局**：**Coding**（`<leader>lc`）、**Agent**（`<leader>la`）、**Workflow**（`<leader>lw`） · **开关当前布局左侧栏**（`<leader>e` / `:AVimSidebar`） |
-| `<leader>w`（`s`/`a`/`k`/`w` · `l`） | **协同工作流**：SDD Team/Solo（`wst`/`wss`）、Audit Team/Solo（`wat`/`was`）、Latchkey Auto/Allow/Safe（`wka`/`wky`/`wks`）、Wiki Chat/Init（`wwc`/`wwi`）、列表（`wl`） |
+| `<leader>w`（`s`/`a`/`w` · `l`） | **协同工作流**：SDD（`wst`/`wss`）、Audit（`wat`/`was`）、Wiki（`wwc`/`wwi`）、列表（`wl`） |
 | `<leader>f`（`f`/`e`/`r`/`b`）· `<leader>s`（`g`/`s`/`R`）· `<leader>gg` / `<leader>gr` · `<leader>d`（`d`/`l`/`a`/`f`/`q`） | 找文件（`ff`）/ 文件树（`fe`）/ 最近（`fr`）/ 缓冲（`fb`） · 全局搜（`sg`）/ 符号（`ss`）/ 恢复上次（`sR`） · LazyGit（`gg`）/ Diff Review（`gr`） · 诊断与 Quickfix 投喂 |
 | `<leader>.` / `<M-n>` | **速记本**（`:AVimScratch`，基于 `snacks.scratch` 的持久 Markdown 笔记） |
 | `<leader>?` / `<leader>q`（`q`/`h`/`r`/`l`/`d`）/ `<C-/>` · `<leader>S` / `<leader>L` | **Help**（`:AVimHelp`） / **退出**（`qq` 退出 · `qh` Home · `qr`/`ql`/`qd` 会话恢复） / 终端 · **设置中心**（`<leader>S`）与 **插件管理**（`<leader>L`） |
@@ -175,8 +177,9 @@ git clone https://github.com/avim-dev/aVim.git ~/.config/avim
 | 键位 / 命令 | 说明 |
 |---|---|
 | `<leader>a<space>` / `<M-a>` | **右侧垂直分屏打开默认 Agent**（收放不杀后台进程） |
-| `<leader>av` / `<leader>as` / `<leader>at` / `<leader>af` / `<leader>am` | 三键组合 `<leader>a{v,s,t,f,m}{<space>,c,x,o,a,g,p}`（`<space>` 默认 / `c` claude / `x` codex / `o` opencode / `a` agy / `g` copilot / `p` pi）垂直分屏 / 水平分屏 / 新 Tab / 发送当前文件 / 发送 Visual 或鼠标选中文字 |
-| `<leader>la` / `<leader>al` / `]a` / `[a` / `:AgentBufferRestart` / `:AgentBufferKill` | 进入 **Agent layout**（`:AVimAgentMode`） / 开关 **Agent list**（`:AVimAgentDock`，`d` 设 `MAIN`、`m` 分配全局角色，持久化于 `stdpath("state")/avim/roles.json` 并导出 `AVIM_ROLES_FILE` / `AVIM_ROLE_*`） / 切换运行中 Agent / 重启 / 终止当前 Agent |
+| `<leader>aw` | **Watch** 当前（或当前标签页唯一可见的）运行中 Agent——开关一对一后台权限弹窗值守（`:AgentPowersWatch`，开启时弹窗确认 `Auto` / `Allow All`；存在歧义时自动打开 `:AVimAgents`） |
+| `<leader>av` / `<leader>as` / `<leader>af` / `<leader>am` | 三键组合 `<leader>a{v,s,f,m}{<space>,c,x,o,a,g,p}`（`<space>` 默认 / `c` claude / `x` codex / `o` opencode / `a` agy / `g` copilot / `p` pi）垂直分屏 / 水平分屏 / 发送当前文件 / 发送 Visual 或鼠标选中文字 |
+| `<leader><space>` / `<leader>la` / `<leader>al` / `]a` / `[a` / `:AgentBufferRestart` / `:AgentBufferKill` | **Running Agents** 实时监控浮窗（`:AVimAgents`，`1`-`9` 直达原布局、`w` 一对一 Watch、`x` 停单实例、`R` 重启、`K` 看输出与 Watch 记录） / 进入 **Agent layout**（`:AVimAgentMode`） / 开关 **Agent list**（`:AVimAgentDock`，`d` 设 `MAIN`、`m` 分配全局角色，持久化于 `stdpath("state")/avim/roles.json` 并导出 `AVIM_ROLES_FILE` / `AVIM_ROLE_*`） / 切换运行中 Agent / 重启 / 终止当前 Agent |
 
 ### 协同工作流（`<leader>w*`）
 
@@ -185,10 +188,9 @@ git clone https://github.com/avim-dev/aVim.git ~/.config/avim
 | `<leader>lw` / `<leader>wl` / `<leader>S` | 进入 **Workflow 模式布局**（`:AVimWorkflowMode`） / 开关 **Workflow List** 侧栏（`:AVimWorkflowDock`，`p` 角色设置、`c` 触发 `/workflow` 创建用户工作流） / 在 **Settings → Agents** 配置团队角色 |
 | `<leader>wst` / `<leader>wss` | **SDD Team**（预设多 Agent 编排） / **SDD Solo**（快速单 Agent）——左 Agent Pane 组 + 右实时文档预览组（`spec.md` / `AGENTS.md` / `README.md`） |
 | `<leader>wat` / `<leader>was` | **Audit Team**（预设多 Agent 编排） / **Audit Solo**（快速单 Agent 盲审）——独立标签页隔离 `fresh = true` Agent Pane 组 |
-| `<leader>wka` / `<leader>wky` / `<leader>wks` | **Latchkey Auto / Allow all / Safe**——左 Watcher/Doer Agent Pane 组 + 右实时交接日志预览 |
 | `<leader>wwc` / `<leader>wwi` | **Wiki Chat**（左目录树 + 右 Agent 问答与 `git diff` 增量同步） / **Wiki Init**（一键建 `raw/`、`wiki/`、`INDEX.md` + `git init`） |
-| `]g` / `[g` / `<M-]>` / `<M-[>` / `<leader>gz` | 在 **Pane 组** 内切换成员（亦支持鼠标点击 Winbar 标签） / 展开或收起组内分屏（Live Docs 组内支持单键 `z`） |
-| `:AgentPowersPresets` / `:AgentPowersLaunch` / `:AgentPowersLinkSkills` / `:AgentPowersSyncSkills` / `:AVimSpec` / `:AVimSpecAgent` | 工作流、Skill 同步与 `spec.md` 直达命令 |
+| `<S-h>` / `<S-l>` / `<M-[>` / `<M-]>` / `[g` / `]g` / `<leader>pz` | 在 **Pane 组** 内切换药丸成员（亦支持鼠标点击 Winbar 标签） / 展开或收起组内分屏 |
+| `:AgentPowersPresets` / `:AgentPowersLaunch` / `:AgentPowersWatch` / `:AgentPowersLinkSkills` / `:AgentPowersSyncSkills` / `:AVimSpec` / `:AVimSpecAgent` | 工作流、一对一 Watch、Skill 同步与 `spec.md` 直达命令 |
 
 ### Diff Review 与 Git（`<leader>g*`）
 
@@ -202,18 +204,16 @@ git clone https://github.com/avim-dev/aVim.git ~/.config/avim
 | `<leader>gs` / `<leader>gu` / `<leader>gx` | 暂存 / 取消暂存 / 还原光标所在 Hunk（已保存的 Git 文件） |
 | `<leader>gb` / `]h` / `[h` | 切换行内 Git Blame / 跳到下或上一个 Git 修改块（Git 缓冲区内由 `gitsigns.nvim` 提供） |
 
-### 文件、搜索、缓冲区、窗口、标签页与终端（对齐 LazyVim）
+### 文件、搜索、缓冲区、窗格与终端（对齐 LazyVim）
 
 | 键位 / 命令 | 说明 |
 |---|---|
 | `<C-/>` / `<leader>ft` / `<leader>lc` / `<leader>e` / `<leader>fe` | 开关底部常驻终端（`<Esc><Esc>` 退回普通模式、`q` 隐藏、`<C-h/j/k/l>` 切窗） / 进入 **Coding layout**（`:AVimCode`） / 开关当前布局左侧栏（`:AVimSidebar`） / 开关文件树（`:AVimExplorer`，`h`/`l` 折叠展开、`/` 实时搜索、`<`/`>` 调宽窄、`?` 查快捷键） |
 | `<leader>.` / `<M-n>` | 呼出/隐藏持久**速记本**（`:AVimScratch`、`:AVimScratch select`，基于 `snacks.scratch`） · Markdown（`:AVimMarkdownOutline`、`:AVimMarkdownToggle`） |
-| `<leader><space>` / `<leader>/` / `<leader>,` | **快速打开**（`:AVimQuickOpen`，置顶 Agent 与 Workflow + 文件） / 全局搜索 / 切换已打开缓冲 |
 | `<leader>ff` / `<leader>fr` / `<leader>fn` / `<leader>fb` / `<leader>fp` | 模糊找文件 / 最近文件 / 新建文件 / 缓冲区 / 切换项目（`:AVimConfigFiles` 找 aVim 配置） |
 | `<leader>sg` / `<leader>sw` / `<leader>sb` / `<leader>ss` / `<leader>sR` / `<leader>sh` / `<leader>sk` / `<leader>sd` | 全局搜索 / 搜光标词或选区 / 搜当前缓冲行 / 搜当前文件 LSP 符号（`:AVimSymbols`） / 恢复上次搜索（`:AVimResume`） / 搜帮助 / 搜快捷键 / 搜诊断（`:AVimCommands` / `:AVimCommandHistory` / `:AVimHighlights`） |
 | `<S-h>` / `<S-l>` / `[b` / `]b` / `<leader>bb` / `<leader>bw` / `<leader>bd` / `<leader>bo` | 上/下缓冲 / 切上一缓冲 / 保存 / 关闭 / 关闭其余文件缓冲 |
-| `<C-h/j/k/l>` / `<C-方向键>` / `<leader>-` / `<leader>\|` / `<leader>pd`/`po`/`p=`/`pm` | 切换焦点 / 调整大小 / 水平或垂直分屏 / 智能关窗 / 仅留当前 / 均分 / 最大化还原 |
-| `<leader><tab><tab>` / `<leader><tab>d` / `<leader><tab>]` / `<leader><tab>[` / `<leader><tab>o` | 标签页（新建/关闭/下/上/仅留当前） |
+| `<C-h/j/k/l>` / `<C-方向键>` / `<leader>-` / `<leader>\|` / `<leader>pd`/`po`/`p=`/`pm`/`pz` | 切换焦点 / 调整大小 / 水平或垂直分屏 / 智能关窗 / 仅留当前 / 均分 / 最大化还原 / 展开或收起药丸分屏 |
 | `<leader>qq` / `<leader>qh` / `<leader>qr` / `<leader>ql` / `<leader>qd` | 退出 aVim / 退出当前布局返回 **Dashboard**（`:AVimDashboard` / `:AVimModeExit`） / 恢复当前项目会话（`:AVimSessionRestore`） / 恢复最近会话（`:AVimSessionLast`） / 本次退出不保存会话（`:AVimSessionStop`） |
 
 ### 诊断、Quickfix 与按需 Extras（`<leader>d*`）
@@ -231,7 +231,7 @@ git clone https://github.com/avim-dev/aVim.git ~/.config/avim
 | 键位 / 命令 | 说明 |
 |---|---|
 | `<leader>qh` / `<leader>?` | 退出当前布局返回 **Dashboard**（`:AVimDashboard`） / 可搜索 **Help**（`:AVimHelp`） |
-| `<leader>S` / `:AVimSettings` | 紧凑四页**设置中心**（与 Dashboard `s` 一致——**Appearance**：`:AVimTheme` 与龍紋外观；**Editor**：输入模式 `:AVimMode`、行号、折行、诊断与 `:AVimMarkdownToggle`；**Agents**：团队角色 `Main/Worker/Helper/Auditor/Wiki`、工作流默认配置、`:AVimAgentConfig`、Skills；**System**：`:Lazy`、`:AVimUpdate`、`:checkhealth avim`、`:AVimCustomize`、`:AVimCustomizeVerify`、`:AVimCustomizeRollback`、`:AVimCustomizeRestore!`、`:AVimCustomizeEdit`） |
+| `<leader>S` / `:AVimSettings` | 紧凑四页**设置中心**（与 Dashboard `s` 一致——**Appearance**：`:AVimTheme` 与龍紋外观；**Editor**：输入模式 `:AVimMode`、行号、折行、诊断与 `:AVimMarkdownToggle`；**Agents**：团队角色 `Main/Worker/Helper/Auditor/Wiki`、工作流默认配置、`:AVimAgentConfig`、Skills；**System**：`:Lazy`、`:AVimUpdate`、`:checkhealth avim`、`:AVimCustomize`、`:AVimCustomizeVerify`、`:AVimCustomizeRollback`、`:AVimCustomizeEdit`；纯命令行 `:AVimCustomizeRestore!`） |
 | `<leader>L` | 打开 **Lazy** 插件管理器（`:Lazy`） |
 | `:AgentPowersLinkSkills` | 软链共享安装全局 Skills（`avim`、`sdd`、`audit`、`wiki`、`workflow`、`engineering-principles`、`buffer` 及 User Workflows）到全部已检测 CLI |
 
@@ -289,7 +289,7 @@ return {
     cmdline = true, -- 悬浮命令行弹窗（noice.nvim）
     winbar = true,
     statusline = true, -- 可传 { showmode = true, override_statusline = false }
-    dashboard = true, -- 可传 { tree = true, workflow_dock = true, agent_dock = true } 单独开关驾驶舱侧栏
+    dashboard = true,
   },
   extras = {
     test = false,
@@ -304,8 +304,9 @@ return {
     -- mode = "preset",           -- "preset"（多角色协同）| "simple"（单 Agent）
     -- profile = "collaborative", -- "solo" | "collaborative" | "audit_focused"
     -- audit_storage = "state",   -- "state"（默认隔离在仓库外 state 目录）或 "project"
-    -- roles = { main = "claude", worker = nil, helper = nil, auditor = "codex" },
-    -- role_notes = { worker = "Execute & code", helper = "Search & assist", auditor = "Review & guard" },
+    -- watch = { watcher = nil, policy = "auto" }, -- 一对一弹窗 Watch："auto" | "allow_all"
+    -- roles = { main = "claude", worker = nil, helper = nil, auditor = "codex", wiki = nil },
+    -- role_notes = { worker = "Execute & code", helper = "Search & assist", auditor = "Review & guard", wiki = "Wiki vault & sync" },
   },
   -- 内置核心插件参数覆盖（新增社区插件 Spec 请放在 lua/user/plugins/*.lua）：
   core_plugin_opts = {

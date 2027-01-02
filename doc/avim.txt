@@ -32,17 +32,13 @@ register their declared `lazy.nvim` keys when enabled (override via
   <leader>e        Toggle active layout left sidebar (`:AVimSidebar`: File Tree / Agent List / Workflow List)
   <C-/> / <leader>ft
                    Toggle persistent bottom shell terminal (`<Esc><Esc>` normal, `q` hide)
-  <leader><space>  Quick Open: pinned Agents & Workflows + project files (`:AVimQuickOpen`)
-  <leader>/        Grep text across project (`:AVimGrep`)
-  <leader>,        Switch open buffers (`:AVimBuffers`)
+  <leader><space>  Floating Running Agents monitor & Smart Switcher (:AVimAgents, 1-9 jump / w watch / x kill / R restart / K inspect)
   <S-h> / <S-l> / [b / ]b / <leader>bb
                    Prev / next / switch to other buffer
   <leader>bw / bd / bo
                    Save / close / close other file buffers
-  <C-h/j/k/l> / <C-Arrow> / <leader>- / <leader>| / <leader>pd/po/p=/pm
-                   Focus / resize / split / smart close / close others / equalize / maximize panes
-  <leader><tab><tab> / <leader><tab>d / <leader><tab>] / <leader><tab>[ / <leader><tab>o
-                   Tabs (new / close / next / prev / only)
+  <C-h/j/k/l> / <C-Arrow> / <leader>- / <leader>| / <leader>pd/po/p=/pm/pz
+                   Focus / resize / split / smart close / close others / equalize / maximize / expand group panes
   <leader>qq / qh  Quit aVim (confirmation) / Home (exit layout to Dashboard)
   <leader>qr / ql / qd
                    Restore project session (`:AVimSessionRestore`) / last session (`:AVimSessionLast`) / skip save on exit (`:AVimSessionStop`)
@@ -54,9 +50,10 @@ register their declared `lazy.nvim` keys when enabled (override via
   <leader>a<space> / <M-a>
                    Open default Agent in right vertical split (toggle hide/show)
   <leader>al       Toggle CLI Agent list sidebar (:AVimAgentDock)
-  <leader>av/as/at/af/am
+  <leader>aw       Toggle 1-to-1 Dialog Watch on current or sole visible Agent (:AgentPowersWatch)
+  <leader>av/as/af/am
                    Open chosen Agent (<space> for default, or c/x/o/a/g/p)
-                   in vertical split / horizontal split / new tab / send file / send visual selection
+                   in vertical split / horizontal split / send file / send visual selection
   ]a / [a          Cycle next / prev running Agent
 
   <leader>wl       Toggle Workflow List (:AVimWorkflowDock; `p` opens Role Settings)
@@ -64,12 +61,10 @@ register their declared `lazy.nvim` keys when enabled (override via
                    SDD Team / Solo (Agent Pane Group + Live Docs Preview)
   <leader>wat / <leader>was
                    Audit Team / Solo (fresh-context isolated Agent Group)
-  <leader>wka / <leader>wky / <leader>wks
-                   Latchkey Auto / Allow all / Safe (on-duty relay + Handoff Log)
   <leader>wwc / <leader>wwi
                    Wiki Chat (Tree + Agent) / Wiki Init (raw/wiki/INDEX.md+git)
-  ]g / [g / <leader>gz
-                   Cycle members / expand-collapse inside a Pane Group (`z` shorthand in Live Docs)
+  <S-h> / <S-l> / <M-[> / <M-]> / ]g / [g / <leader>pz
+                   Cycle pills / expand-collapse inside a Pane Group
 
   <leader>gg / gG  Open floating LazyGit in project root / current file directory
   <leader>gr       Open side-by-side Git Diff Review
@@ -107,6 +102,7 @@ register their declared `lazy.nvim` keys when enabled (override via
                                   Open Markdown Outline / toggle render-markdown.nvim
   :AVimLazyGit[!]                 Open floating LazyGit via snacks.lazygit (! = file dir)
   :AVimAgentDock                  Toggle CLI Agent Launcher panel
+  :AVimAgents                     Toggle floating Running Agents monitor & switcher
   :AVimWorkflowDock               Toggle Workflow List panel
   :AVimHelp [query]               Open searchable aVim Menu
   :AVimTheme [name]               Switch and persist colorscheme theme
@@ -114,7 +110,6 @@ register their declared `lazy.nvim` keys when enabled (override via
   :AVimUpdate[!]                  Pull latest aVim (`!` skips `:Lazy sync`)
   :AVimProject                    Switch project workspace
   :AVimExplorer[!]                Toggle sidebar file tree (`!` reveals file)
-  :AVimQuickOpen                  Quick open pinned Agents, Workflows & project files
   :AVimFiles / :AVimRecent / :AVimConfigFiles / :AVimBuffers
   :AVimGrep / :AVimGrepWord / :AVimBufferLines / :AVimSymbols / :AVimResume
   :AVimHelpTags / :AVimKeymaps / :AVimCommands / :AVimCommandHistory
@@ -138,10 +133,10 @@ register their declared `lazy.nvim` keys when enabled (override via
   :AVimCustomizeRollback[!]       Restore previous `lua/user/` snapshot (`!` undoes)
   :AVimCustomizeRestore!          Explicitly restore core files via git
   :AVimCustomizeEdit              Open `lua/user/init.lua`
-  :AgentPowersPresets / :AgentPowersLaunch
+  :AgentPowersPresets / :AgentPowersLaunch / :AgentPowersWatch
   :AgentPowersLinkSkills[!] / :AgentPowersSyncSkills[!]
                                   Native CLI Skill workflows (`sdd`, `audit`,
-                                  `latchkey`, `wiki` + User Workflows) and
+                                  `wiki` + User Workflows), 1-to-1 Watch, and
                                   global skill sync (`agent-powers.nvim`)
 
 ==============================================================================

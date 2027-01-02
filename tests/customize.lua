@@ -108,7 +108,7 @@ local ok_test, test_err = pcall(function()
   for _ = 1, 22 do
     cust.backup_user_layer()
   end
-  local all_snaps = vim.fn.glob(tmp_state .. "/user-backups/*", false, true)
+  local all_snaps = vim.fn.glob(cust.backups_root() .. "/*", false, true)
   local reg_count = 0
   for _, s in ipairs(all_snaps) do
     if not s:match("%-pre%-rollback$") then
@@ -332,10 +332,11 @@ local ok_test, test_err = pcall(function()
   avim.setup()
   -- Re-run the agent-powers plugin spec hook (lazy.nvim itself does not support re-sourcing in the same process)
   local ap_spec = require("avim.plugins.agent-powers")
-  ap_spec.config(ap_spec, ap_spec.opts or {})
-  local ap_cfg = require("agent-powers.config")
-  assert_eq(ap_cfg.options.default_workflow, "audit", "lua/user/config.lua agent_powers.default_workflow delivered")
-  assert_eq(ap_cfg.options.mode, "simple", "lua/user/config.lua agent_powers.mode delivered")
+  local ap_opts_in = type(ap_spec.opts) == "function" and ap_spec.opts(ap_spec, {}) or (ap_spec.opts or {})
+  ap_spec.config(ap_spec, ap_opts_in)
+  local ap_cur = require("agent-powers").configure()
+  assert_eq(ap_cur.default_workflow, "audit", "lua/user/config.lua agent_powers.default_workflow delivered")
+  assert_eq(ap_cur.mode, "simple", "lua/user/config.lua agent_powers.mode delivered")
 
   local wf_ok_res = vim.system(
     { vim.v.progpath, "--headless", "-u", "NONE", "-l", avim_root .. "/scripts/verify-user.lua" },
@@ -473,8 +474,9 @@ local ok_test, test_err = pcall(function()
   assert_true((uwf_ok_res.stdout or ""):find("AVIM_VERIFY_SIBLING_WARN=", 1, true) == nil, "sibling dirty warning stays silent outside active customize session")
   avim._reset_for_test()
   avim.setup()
-  ap_spec.config(ap_spec, ap_spec.opts or {})
-  assert_eq(require("agent-powers.config").options.default_workflow, "audit", "core_plugin_opts['agent-powers'] delivered to agent-powers")
+  local ap_opts_in2 = type(ap_spec.opts) == "function" and ap_spec.opts(ap_spec, {}) or (ap_spec.opts or {})
+  ap_spec.config(ap_spec, ap_opts_in2)
+  assert_eq(require("agent-powers").configure().default_workflow, "audit", "core_plugin_opts['agent-powers'] delivered to agent-powers")
 
   -- Non-sibling standalone install copy without core plugins reports STATIC mode honestly (never spoofs FULL OK)
   local standalone_copy = vim.fn.tempname() .. "/avim_copy"

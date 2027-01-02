@@ -31,18 +31,6 @@ local MAX_PRE_ROLLBACK_BACKUPS = 10
 local snap_seq = 0
 local last_restored_snap = {}
 
-function M.read_binary(path)
-  local uv = vim.uv or vim.loop
-  local fd = uv.fs_open(path, "r", 438)
-  if not fd then
-    return nil
-  end
-  local stat = uv.fs_fstat(fd)
-  local data = stat and stat.size > 0 and uv.fs_read(fd, stat.size, 0) or ""
-  uv.fs_close(fd)
-  return data
-end
-
 function M.copy_file_binary(src, dst)
   local parent = vim.fs.dirname(dst)
   if parent and vim.fn.isdirectory(parent) == 0 then
@@ -186,7 +174,7 @@ local function prune_backups(broot)
   for _, entry in ipairs(entries) do
     local norm = platform.normalize(entry)
     local base = vim.fs.basename(norm)
-    if base:sub(1, 1) ~= "." then
+    if base:sub(1, 1) ~= "." and not base:match("%.tmp$") then
       if norm:match("%-pre%-rollback$") then
         pre_rb[#pre_rb + 1] = norm
       else
@@ -259,7 +247,8 @@ local function replace_user_dir_from_snapshot(snapshot_dir, udir)
     return false, "backup snapshot is empty — refusing to wipe lua/user/"
   end
   local uv = vim.uv or vim.loop
-  local stage_dir = platform.normalize(vim.fn.tempname())
+  vim.fn.mkdir(vim.fs.dirname(udir), "p")
+  local stage_dir = platform.normalize(udir .. ".stage-" .. tostring(uv.hrtime()))
   vim.fn.mkdir(stage_dir .. "/plugins", "p")
   local copied = M.copy_tree(snapshot_dir, stage_dir)
   local staged_count = #M.scan_all_files(stage_dir)
@@ -341,7 +330,7 @@ function M.restore_latest_backup(udir, opts)
   for i = #entries, 1, -1 do
     local norm = platform.normalize(entries[i])
     local base = vim.fs.basename(norm)
-    if base:sub(1, 1) ~= "." and not norm:match("%-pre%-rollback$") then
+    if base:sub(1, 1) ~= "." and not base:match("%.tmp$") and not norm:match("%-pre%-rollback$") then
       if not cursor or base < cursor then
         target = norm
         break

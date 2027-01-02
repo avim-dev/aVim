@@ -3,6 +3,7 @@
 -- and active-focus cue without coupling to `avim.ui.statusline`.
 
 local agent = require("avim.agent")
+local board = require("avim.ui.board")
 local icons = require("avim.ui.icons")
 
 local M = {}
@@ -24,6 +25,27 @@ function M.buffer_label(bufnr)
   end
   if ft == "avim-dashboard" then
     return "aVim Dashboard"
+  end
+  if ft == "avim-agent-monitor" then
+    return "Running Agents"
+  end
+  if ft == "avim-settings" or ft == "avim-settings-nav" then
+    return "Settings"
+  end
+  if ft == "avim-dialog" then
+    return "Confirm"
+  end
+  if ft == "avim-context-menu" then
+    return "Leader Menu"
+  end
+  if ft == "avim-help" then
+    return "aVim Menu"
+  end
+  if ft == "avim-docs-waiting" then
+    return "Live Docs"
+  end
+  if ft == "avim-mode-placeholder" then
+    return vim.b[bufnr].avim_placeholder_title or "Workspace"
   end
   if ft == "snacks_layout_box" then
     return "Explorer"
@@ -69,6 +91,9 @@ function M.buffer_label(bufnr)
 
   local name = vim.api.nvim_buf_get_name(bufnr)
   if name == "" then
+    if vim.bo[bufnr].buftype == "terminal" then
+      return "Terminal"
+    end
     return "[No Name]"
   end
   local rel = vim.fn.fnamemodify(name, ":~:.")
@@ -91,12 +116,26 @@ local SIDEBAR_HEADERS = {
   ["avim-review-files"] = { icon = "review", title = "DIFF REVIEW" },
 }
 
+local function count_content_wins()
+  local content_count = 0
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
+      local wb = vim.api.nvim_win_get_buf(w)
+      local wft = vim.api.nvim_buf_is_valid(wb) and vim.bo[wb].filetype or ""
+      if not board.is_sidebar_ft(wft) then
+        content_count = content_count + 1
+      end
+    end
+  end
+  return content_count
+end
+
 local function should_hide_winbar(win, bufnr)
   if not (bufnr and vim.api.nvim_buf_is_valid(bufnr)) then
     return true
   end
   local ft = vim.bo[bufnr].filetype
-  if ft == "avim-dashboard" or ft == "avim-help" or ft == "avim-spacer"
+  if ft == "avim-dashboard" or ft == "avim-help" or ft == "avim-mode-placeholder"
     or ft == "snacks_picker_list" or ft == "snacks_picker_input"
   then
     return true
@@ -112,17 +151,7 @@ local function should_hide_winbar(win, bufnr)
     return vim.o.showtabline == 2
   end
   if vim.o.showtabline == 2 and vim.bo[bufnr].buftype == "" and not vim.b[bufnr].avim_review_head then
-    local content_count = 0
-    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-      if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
-        local wb = vim.api.nvim_win_get_buf(w)
-        local wft = vim.api.nvim_buf_is_valid(wb) and vim.bo[wb].filetype or ""
-        if wft ~= "neo-tree" and wft ~= "snacks_picker_list" and wft ~= "snacks_picker_input" and wft ~= "snacks_layout_box" and wft ~= "avim-agent-dock" and wft ~= "avim-workflow-dock" and wft ~= "avim-review-files" and wft ~= "avim-spacer" then
-          content_count = content_count + 1
-        end
-      end
-    end
-    if content_count <= 1 then
+    if count_content_wins() <= 1 then
       return true
     end
   end
@@ -186,6 +215,9 @@ local function sync_winbar_for_win(win)
 end
 
 local function sync_all_wins()
+  if type(vim.v.exiting) == "number" then
+    return
+  end
   local any_changed = false
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if sync_winbar_for_win(w) then
@@ -213,7 +245,7 @@ function M.render()
   end
   local bufnr = vim.api.nvim_win_get_buf(win)
   local ft = vim.bo[bufnr].filetype
-  if ft == "avim-dashboard" or ft == "avim-help" or ft == "avim-spacer"
+  if ft == "avim-dashboard" or ft == "avim-help" or ft == "avim-mode-placeholder"
     or ft == "snacks_picker_list" or ft == "snacks_picker_input"
   then
     return ""
@@ -253,18 +285,8 @@ function M.render()
 
   -- When top bufferline cards are visible and only one non-sidebar content pane is open
   -- (no Pane Group / multi-split), avoid duplicating the filename right underneath bufferline.
-  if vim.o.showtabline == 2 then
-    local content_count = 0
-    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-      if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
-        local wb = vim.api.nvim_win_get_buf(w)
-        local wft = vim.api.nvim_buf_is_valid(wb) and vim.bo[wb].filetype or ""
-        if wft ~= "neo-tree" and wft ~= "snacks_picker_list" and wft ~= "snacks_picker_input" and wft ~= "snacks_layout_box" and wft ~= "avim-agent-dock" and wft ~= "avim-workflow-dock" and wft ~= "avim-review-files" and wft ~= "avim-spacer" then
-          content_count = content_count + 1
-        end
-      end
-    end
-    if content_count <= 1 and vim.bo[bufnr].buftype == "" and not vim.b[bufnr].avim_review_head then
+  if vim.o.showtabline == 2 and vim.bo[bufnr].buftype == "" and not vim.b[bufnr].avim_review_head then
+    if count_content_wins() <= 1 then
       return ""
     end
   end
@@ -273,6 +295,15 @@ function M.render()
   local base_hl = focused and "AVimWinbar" or "AVimWinbarNC"
   local ab_meta = agent.status(bufnr)
   if type(ab_meta) == "table" and ab_meta.profile then
+    local label = esc(M.buffer_label(bufnr))
+    local watched = ab_meta.status == "running" and agent.watch_status(bufnr) ~= nil
+    local watch_mark = watched and (" " .. icons.get("watch")) or ""
+    if focused and ab_meta.status == "running" and vim.bo[bufnr].buftype == "terminal" and vim.api.nvim_get_mode().mode ~= "t" then
+      local mode = vim.api.nvim_get_mode().mode
+      local is_visual = mode:sub(1, 1):lower() == "v" or mode == "\22"
+      local badge = is_visual and " VISUAL " or " NORMAL · i to type "
+      return ("%%#AVimWinbarAgentNormal# ● %s%s%%=%s"):format(label, watch_mark, badge)
+    end
     local prefix = focused and "AVimWinbarAgent" or "AVimWinbarNC"
     local dot, dot_hl
     if ab_meta.status == "exited" then
@@ -286,18 +317,13 @@ function M.render()
       dot = focused and "●" or "○"
       dot_hl = focused and "AVimWinbarAgent" or base_hl
     end
-    local label = esc(M.buffer_label(bufnr))
-    return ("%%#%s# %%#%s#%s %%#%s#%s%%="):format(base_hl, dot_hl, dot, base_hl, label)
+    local w_hl = focused and "AVimWinbarAccent" or base_hl
+    local w_seg = watched and (" %#" .. w_hl .. "#" .. icons.get("watch") .. "%#" .. base_hl .. "#") or ""
+    return ("%%#%s# %%#%s#%s %%#%s#%s%s%%="):format(base_hl, dot_hl, dot, base_hl, label, w_seg)
   end
 
   local icon, icon_hl
-  if ft == "avim-agent-dock" then
-    icon = icons.get("agent_on")
-    icon_hl = focused and "AVimWinbarAgent" or base_hl
-  elseif ft == "avim-workflow-dock" then
-    icon = icons.get("workflow")
-    icon_hl = focused and "AVimWinbarAccent" or base_hl
-  elseif ft == "avim-review-files" or vim.b[bufnr].avim_review_head then
+  if vim.b[bufnr].avim_review_head then
     icon = icons.get("review")
     icon_hl = focused and "AVimWinbarAccent" or base_hl
   elseif ft == "agent-powers-status" then
@@ -344,14 +370,38 @@ function M.setup(opts)
       end,
       desc = "Sync per-window winbar visibility whenever BufferLine or modified state flips",
     })
+    vim.api.nvim_create_autocmd("ModeChanged", {
+      group = group,
+      callback = function()
+        local cur = vim.api.nvim_get_current_buf()
+        if vim.api.nvim_buf_is_valid(cur) and vim.bo[cur].buftype == "terminal" then
+          pcall(vim.cmd, "redrawstatus")
+        end
+      end,
+      desc = "Refresh Agent WinBar mode tint immediately when toggling Terminal <-> Normal mode",
+    })
     vim.api.nvim_create_autocmd("User", {
       group = group,
-      pattern = { "AVimModeChanged", "AgentBufferOpen", "AgentBufferActivity", "AgentBufferExit" },
+      pattern = { "AVimModeChanged", "AgentBufferOpen", "AgentBufferExit" },
       callback = function()
+        if type(vim.v.exiting) == "number" then
+          return
+        end
         sync_all_wins()
         pcall(vim.cmd, "redrawstatus")
       end,
-      desc = "Sync per-window winbar visibility and Agent activity indicators",
+      desc = "Sync per-window winbar visibility when workspace mode or Agent buffers open/exit",
+    })
+    vim.api.nvim_create_autocmd("User", {
+      group = group,
+      pattern = { "AgentBufferActivity", "AgentPowersWatchChanged" },
+      callback = function()
+        if type(vim.v.exiting) == "number" then
+          return
+        end
+        pcall(vim.cmd, "redrawstatus")
+      end,
+      desc = "Redraw Agent WinBar activity and Watch badges without rescanning window layout",
     })
   else
     winbar_enabled = false

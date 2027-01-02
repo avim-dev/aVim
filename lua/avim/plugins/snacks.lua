@@ -1,6 +1,6 @@
 -- Unified LazyVim-aligned core UI utilities (folke/snacks.nvim):
 --   - explorer : sidebar project file tree (`<leader>fe`, top search box, `│ ├ └ ─` guides, async Git/file scan)
---   - picker   : centered 3-pane fuzzy finder (`<leader><space>` Quick Open, `<leader>f*`, `<leader>s*`, `<leader>?`, `vim.ui.select`)
+--   - picker   : centered 3-pane fuzzy finder (`<leader>f*`, `<leader>s*`, `<leader>?`, `vim.ui.select`)
 --   - input    : centered floating `vim.ui.input` with native completion support
 --   - terminal : persistent bottom shell terminal (`<C-/>` / `<leader>ft`)
 --   - lazygit  : floating LazyGit (`<leader>gg` root / `<leader>gG` cwd) with buffer & Diff Review auto-refresh

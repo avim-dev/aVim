@@ -10,6 +10,27 @@ local M = {}
 local orig_select = vim.ui.select
 local orig_input = vim.ui.input
 local installed = false
+local saved_guicursor = nil
+local cursor_hide_depth = 0
+local cursor_leave_wired = false
+
+local function ensure_cursor_leave_guard()
+  if cursor_leave_wired then
+    return
+  end
+  cursor_leave_wired = true
+  vim.api.nvim_create_autocmd("VimLeavePre", {
+    group = vim.api.nvim_create_augroup("avim_dialogs_cursor_leave", { clear = true }),
+    once = true,
+    callback = function()
+      if saved_guicursor ~= nil then
+        pcall(function() vim.o.guicursor = saved_guicursor end)
+        saved_guicursor = nil
+        cursor_hide_depth = 0
+      end
+    end,
+  })
+end
 
 local function clean_title(prompt, fallback)
   local s = vim.trim(tostring(prompt or ""))
@@ -77,11 +98,11 @@ end
 
 local function choice_hls(choice)
   if choice.hl == "AVimBadgeError" then
-    return "AVimDialogBtnSelDanger", "AVimDialogKeyDanger"
+    return "AVimDialogBtnSelDanger"
   elseif choice.hl == "AVimBadgeActive" then
-    return "AVimDialogBtnSelOk", "AVimDialogKeyOk"
+    return "AVimDialogBtnSelOk"
   end
-  return "AVimDialogBtnSel", "AVimDialogKey"
+  return "AVimDialogBtnSel"
 end
 
 local function format_choice_parts(choice, idx)
@@ -91,43 +112,83 @@ local function format_choice_parts(choice, idx)
 end
 
 ---Open a light, airy centered floating confirmation card with crisp shortcut keys.
----@param opts { title?: string, message?: string, choices?: { id: string, label: string, key?: string, hl?: string }[] }
+---@param opts { title?: string, message?: string, default_id?: string, choices?: { id: string, label: string, key?: string, hl?: string }[] }
 ---@param on_choice fun(choice: table|nil)
 ---@return integer win, integer buf
 function M.confirm(opts, on_choice)
   opts = opts or {}
-  local prev_win = vim.api.nvim_get_current_win()
   local choices = opts.choices or {
     { id = "yes", label = "Yes", key = "y", hl = "AVimBadgeActive" },
     { id = "no", label = "No", key = "n", hl = "AVimMuted" },
   }
 
+  -- Respect `modules.dialogs = false` centrally so every caller gets a clean `vim.ui.select` fallback.
+  local ok_avim, avim = pcall(require, "avim")
+  if ok_avim and type(avim) == "table" and type(avim.is_enabled) == "function" and not avim.is_enabled("dialogs") then
+    local prompt = clean_title(opts.title, "Confirm")
+    if type(opts.message) == "string" and vim.trim(opts.message) ~= "" then
+      prompt = prompt .. " — " .. vim.trim(opts.message):gsub("\n+", " ")
+    end
+    vim.ui.select(choices, {
+      prompt = prompt .. ":",
+      format_item = function(item)
+        return tostring(item.label or item.id or "")
+      end,
+    }, function(chosen)
+      if type(on_choice) == "function" then
+        on_choice(chosen)
+      end
+    end)
+    return nil, nil
+  end
+
+  local prev_win = vim.api.nvim_get_current_win()
+
   local buf = board.create_scratch("avim-dialog")
   local ns = vim.api.nvim_create_namespace("avim_dialog_confirm")
   local settled = false
   local sel_idx = 1
+  if type(opts.default_id) == "string" and opts.default_id ~= "" then
+    for i, c in ipairs(choices) do
+      if c.id == opts.default_id then
+        sel_idx = i
+        break
+      end
+    end
+  end
   local choice_hits = {} -- list of { idx, row, start_col, end_col }
   local win = nil
-  local saved_guicursor = nil
+  local cursor_hidden = false
 
   local function restore_cursor()
-    if saved_guicursor ~= nil then
-      pcall(function() vim.o.guicursor = saved_guicursor end)
+    if not cursor_hidden then
+      return
+    end
+    cursor_hidden = false
+    cursor_hide_depth = math.max(0, cursor_hide_depth - 1)
+    if cursor_hide_depth == 0 and saved_guicursor ~= nil then
+      local orig = saved_guicursor
       saved_guicursor = nil
+      pcall(function() vim.o.guicursor = orig end)
     end
   end
 
   local function hide_cursor()
-    if #vim.api.nvim_list_uis() > 0 and saved_guicursor == nil then
-      saved_guicursor = vim.o.guicursor
-      pcall(function() vim.o.guicursor = "a:ver1-AVimDialogCursor" end)
+    if #vim.api.nvim_list_uis() > 0 and not cursor_hidden then
+      ensure_cursor_leave_guard()
+      cursor_hidden = true
+      if cursor_hide_depth == 0 then
+        saved_guicursor = vim.o.guicursor
+        pcall(function() vim.o.guicursor = "a:ver1-AVimDialogCursor" end)
+      end
+      cursor_hide_depth = cursor_hide_depth + 1
     end
   end
 
-  local msg_lines = {}
+  local raw_msg_lines = {}
   if type(opts.message) == "string" and vim.trim(opts.message) ~= "" then
     for line in (opts.message:gsub("\r\n", "\n") .. "\n"):gmatch("([^\n]*)\n") do
-      msg_lines[#msg_lines + 1] = line
+      raw_msg_lines[#raw_msg_lines + 1] = line
     end
   end
 
@@ -141,18 +202,45 @@ function M.confirm(opts, on_choice)
     horiz_btns_w = horiz_btns_w + bw + (i > 1 and btn_gap or 0)
   end
 
-  local horizontal = (#choices <= 3) and (horiz_btns_w <= 54)
-  local footer_txt = " ↵ confirm · esc cancel "
+  local max_avail_w = math.max(24, vim.o.columns - 6)
+  local horizontal = (#choices <= 3) and (horiz_btns_w <= math.min(54, max_avail_w - 6))
+  local footer_txt = " ↵ confirm · ⎋ cancel "
   local content_w = math.max(
     vim.fn.strdisplaywidth(opts.title or "Confirm") + 8,
     vim.fn.strdisplaywidth(footer_txt) + 6,
     horizontal and (horiz_btns_w + 6) or (max_btn_w + 8)
   )
-  for _, l in ipairs(msg_lines) do
+  for _, l in ipairs(raw_msg_lines) do
     content_w = math.max(content_w, vim.fn.strdisplaywidth(l) + 8)
   end
 
-  local win_w = math.min(62, math.max(36, content_w))
+  local win_w = math.min(max_avail_w, math.min(62, math.max(36, content_w)))
+  local max_msg_w = math.max(20, win_w - 4)
+  local msg_lines = {}
+  for _, line in ipairs(raw_msg_lines) do
+    if vim.fn.strdisplaywidth(line) <= max_msg_w then
+      msg_lines[#msg_lines + 1] = line
+    else
+      local cur = ""
+      local cur_w = 0
+      local n = vim.fn.strchars(line)
+      for idx = 0, n - 1 do
+        local ch = vim.fn.strcharpart(line, idx, 1)
+        local cw = vim.fn.strdisplaywidth(ch)
+        if cur_w + cw > max_msg_w and cur ~= "" then
+          msg_lines[#msg_lines + 1] = cur
+          cur = (ch == " ") and "" or ch
+          cur_w = (ch == " ") and 0 or cw
+        else
+          cur = cur .. ch
+          cur_w = cur_w + cw
+        end
+      end
+      if cur ~= "" then
+        msg_lines[#msg_lines + 1] = cur
+      end
+    end
+  end
   local choice_block_h = horizontal and 1 or math.max(1, #choices * 2 - 1)
   local total_h = 2 + (#msg_lines > 0 and (#msg_lines + 1) or 0) + choice_block_h
 
@@ -297,14 +385,16 @@ function M.confirm(opts, on_choice)
   vim.keymap.set("n", "<S-Tab>", function() step(-1) end, bopts)
   vim.keymap.set("n", "<CR>", function() finish(choices[sel_idx]) end, bopts)
   vim.keymap.set("n", "<2-LeftMouse>", function()
-    local pos = vim.api.nvim_win_get_cursor(win)
-    local hit_idx = find_hit_at(pos[1], pos[2])
+    local mpos = vim.fn.getmousepos()
+    if type(mpos) ~= "table" or mpos.winid ~= win then
+      return
+    end
+    local hit_idx = find_hit_at(mpos.line, math.max(0, (mpos.column or 1) - 1))
     if hit_idx then
       finish(choices[hit_idx])
     end
   end, bopts)
-  vim.keymap.set("n", "<Esc>", function() finish(nil) end, bopts)
-  vim.keymap.set("n", "q", function() finish(nil) end, bopts)
+  board.bind_modal_keys(buf, function() finish(nil) end, { trap_nav = false })
 
   for i, c in ipairs(choices) do
     if i <= 9 then

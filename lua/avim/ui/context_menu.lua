@@ -47,13 +47,11 @@ local function compact_hint(key)
   -- Drop alternate key suffixes like " / <M-a>" so hints stay tight
   s = s:gsub("%s*/.*$", "")
   s = s:gsub("<leader>", "␣")
-  s = s:gsub("<space>", "␣")
-  s = s:gsub("<tab>", "⇥")
-  return vim.trim(s)
+  return vim.trim(board.format_key(s))
 end
 
 local function short_desc(act)
-  local use_label = type(act.key) == "string" and act.key:match("^<leader>w[sakw].") ~= nil and type(act.label) == "string" and act.label ~= ""
+  local use_label = type(act.key) == "string" and act.key:match("^<leader>w[saw].") ~= nil and type(act.label) == "string" and act.label ~= ""
   local d = tostring((use_label and act.label) or act.desc or act.label or act.key or "")
   d = d:gsub("^Review:%s*", "")
   d = d:gsub("^Project:%s*", "")
@@ -120,7 +118,7 @@ function M.build_root_items(opts)
       icon = icons.get("file"),
       hl = "AVimBrandGreen",
       label = "Copy",
-      hint = "^C",
+      hint = "⌃c",
       run = function()
         pcall(vim.fn.setreg, "+", sel)
         pcall(vim.fn.setreg, '"', sel)
@@ -131,7 +129,7 @@ function M.build_root_items(opts)
       icon = icons.get("diff_del"),
       hl = "AVimBadgeGate",
       label = "Cut",
-      hint = "^X",
+      hint = "⌃x",
       run = function()
         pcall(vim.fn.setreg, "+", sel)
         pcall(vim.fn.setreg, '"', sel)
@@ -153,10 +151,11 @@ function M.build_root_items(opts)
 
   -- Direct top-level actions matching `<leader>` which-key descriptions
   local quick_specs = {
+    { key = "<leader><space>", hotkey = "r", icon = icons.get("agent"), hl = "AVimBrandGreen", label = "Running Agents" },
     { key = "<leader>qh", hotkey = "h", icon = icons.get("project"), hl = "AVimSection", label = "Dashboard" },
     { key = "<leader>S", hotkey = "S", icon = icons.get("settings"), hl = "AVimSection", label = "Settings" },
     { key = "<leader>?", hotkey = "?", icon = icons.get("menu"), hl = "AVimSection", label = "Help" },
-    { key = "<leader>ft", hotkey = "/", icon = icons.get("continue"), hl = "AVimMuted", label = "Terminal", hint = "^/" },
+    { key = "<leader>ft", hotkey = "/", icon = icons.get("continue"), hl = "AVimMuted", label = "Terminal", hint = "⌃/" },
   }
   local added_quick = 0
   for _, qs in ipairs(quick_specs) do
@@ -233,7 +232,7 @@ function M.build_root_items(opts)
       title = "Buffers & Pane",
       match = function(it)
         return is_leader_action(it)
-          and (it.key:find("<leader>b", 1, true) == 1 or it.key:find("<leader>p", 1, true) == 1 or it.key:find("<leader><tab>", 1, true) == 1)
+          and (it.key:find("<leader>b", 1, true) == 1 or it.key:find("<leader>p", 1, true) == 1)
       end,
     },
   }
@@ -260,11 +259,11 @@ function M.build_root_items(opts)
   end
 
   items[#items + 1] = {
-    hotkey = "q",
+    hotkey = "Q",
     icon = icons.get("quit"),
     hl = "AVimMuted",
     label = "Quit",
-    hint = "qq",
+    hint = "␣qq",
     run = function()
       require("avim.core.keymaps").quit_avim()
     end,
@@ -389,7 +388,7 @@ function M.open(opts)
         icon = "←",
         hl = "AVimMuted",
         label = "Back",
-        hint = "BS",
+        hint = "←",
       },
       { sep = true },
     }
@@ -515,6 +514,12 @@ function M.open(opts)
     if first_action_row and st.win and vim.api.nvim_win_is_valid(st.win) then
       pcall(vim.api.nvim_win_set_cursor, st.win, { first_action_row, 3 })
     end
+    if level == "group" then
+      pcall(vim.keymap.set, "n", "h", function()
+        render_level("root", nil)
+      end, { buffer = buf, silent = true, nowait = true })
+      st.bound_hotkeys[#st.bound_hotkeys + 1] = "h"
+    end
   end
 
   render_level("root", nil)
@@ -544,9 +549,7 @@ function M.open(opts)
   vim.keymap.set("n", "<2-LeftMouse>", function() end, bopts)
   vim.keymap.set("n", "<RightMouse>", go_back_or_close, bopts)
   vim.keymap.set("n", "<BS>", go_back_or_close, bopts)
-  vim.keymap.set("n", "h", go_back_or_close, bopts)
-  vim.keymap.set("n", "<Esc>", M.close, bopts)
-  vim.keymap.set("n", "q", M.close, bopts)
+  board.bind_modal_keys(buf, M.close, { esc_fn = go_back_or_close })
 
   st.augroup = vim.api.nvim_create_augroup("avim_context_menu_" .. buf, { clear = true })
   vim.api.nvim_create_autocmd({ "WinLeave", "BufLeave" }, {

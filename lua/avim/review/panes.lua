@@ -218,14 +218,14 @@ function M.render_file_list(files_buf, entries, show_all, current_idx)
     row_map[#lines] = i
   end
   if #entries > shown then
-    lines[#lines + 1] = (" ... and %d more (<CR> to show all)"):format(#entries - shown)
+    lines[#lines + 1] = (" ... and %d more (↵ to show all)"):format(#entries - shown)
     spans_by_row[#lines] = { { hl = "AVimMuted", start_col = 0, end_col = -1 } }
     row_map[#lines] = "show_all"
   end
   lines[#lines + 1] = ""
   local f1_line, f1_spans = board.build_row({
     { " " },
-    { "[<CR>]", "AVimKey" },
+    { "[↵]", "AVimKey" },
     { " open  ", "AVimMuted" },
     { "[c]", "AVimKey" },
     { " comment  ", "AVimMuted" },

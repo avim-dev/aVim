@@ -111,7 +111,7 @@ Only if the user approved adding the `avim` shell shortcut, show the exact line 
 nvim --headless -u NONE -l "<AVIM_ROOT>/scripts/install-skills.lua"
 ```
 
-If `status` is `"skipped"` (brand-new clone before first launch downloads plugins via `lazy.nvim`), tell the user that launching `avim` once and opening any workflow (or running `:AgentPowersLinkSkills`) will automatically install the bundled skills for their detected CLI Agents.
+If `status` is `"skipped"` (brand-new clone before plugins are downloaded via `lazy.nvim`), tell the user to launch `avim` and press `<leader>L` (or run `:Lazy sync`) to install plugins, then open any workflow or run `:AgentPowersLinkSkills` to install the bundled skills for their detected CLI Agents.
 
 2. Run the isolated headless verification gate:
 
@@ -121,12 +121,12 @@ nvim --headless -u NONE -l "<AVIM_ROOT>/scripts/verify-user.lua"
 
 Interpret the output honestly (never conflate static and full checks):
 - **`AVIM_FULL_VERIFY_OK`** — All checks ran and passed (syntax, specs, workflows, core plugins, local plugins, startup).
-- **`AVIM_STATIC_VERIFY_OK`** — Normal on a brand-new clone **before** first launch bootstraps `lazy.nvim` plugins: `lua/user/` syntax and bare core startup passed, while plugin/workflow checks were `SKIPPED`. Tell the user to launch `avim` once to install plugins, then run `:AVimCustomizeVerify` (or `AVIM_VERIFY_STRICT=1 nvim --headless -u NONE -l "<AVIM_ROOT>/scripts/verify-user.lua"`) for full verification.
+- **`AVIM_STATIC_VERIFY_OK`** — Normal on a brand-new clone **before** installing `lazy.nvim` plugins: `lua/user/` syntax and bare core startup passed, while plugin/workflow checks were `SKIPPED`. Tell the user to launch `avim` and press `<leader>L` (or run `:Lazy sync`) to install plugins, then run `:AVimCustomizeVerify` (or `AVIM_VERIFY_STRICT=1 nvim --headless -u NONE -l "<AVIM_ROOT>/scripts/verify-user.lua"`) for full verification.
 - Any non-zero exit code — Fix the reported error and re-run before hand-off.
 
 Then give the user a 5-line completion summary:
 - Install path (`<AVIM_ROOT>`, existing Neovim config untouched)
-- Launch command (`avim` or `<launcher>` — note first interactive launch downloads pinned plugins via `lazy.nvim`)
+- Launch command (`avim` or `<launcher>` — note on first interactive launch, press `<leader>L` or run `:Lazy sync` to download pinned plugins)
 - Configured default `main` & `auditor` CLI Agents
 - Exact verification result (`AVIM_FULL_VERIFY_OK` or `AVIM_STATIC_VERIFY_OK` + next-step `:AVimCustomizeVerify` after first launch)
 - Two keys to remember: **`<leader>?`** (searchable Help / Menu) and **`<leader>S`** (Settings Center, or `:AVimCustomize` to tweak themes, indentation, keymaps, or plugins anytime with AI).

@@ -175,7 +175,7 @@ function M.setup(opts)
   end
 
   local disabled_plugins = {}
-  for _, pname in ipairs({ "dialogs", "explorer", "picker", "scratch", "gitsigns", "theme", "tabline", "cmdline", "markdown", "review" }) do
+  for _, pname in ipairs({ "dialogs", "explorer", "picker", "scratch", "gitsigns", "theme", "tabline", "cmdline", "markdown", "review", "winbar" }) do
     local pcfg = user_modules[pname]
     if pcfg == false or (type(pcfg) == "table" and pcfg.enabled == false) then
       disabled_plugins[pname] = true
@@ -193,7 +193,11 @@ function M.setup(opts)
   run_core("lazy", function() require("avim.core.lazy").setup(user_lazy, user_extras) end)
   run_core("agent", function() require("avim.agent").setup() end)
   run_core("agent_dock", function() require("avim.ui.agent_dock").setup() end)
-  run_core("workflow_dock", function() require("avim.ui.workflow_dock").setup() end)
+  run_core("agent_monitor", function() require("avim.ui.agent_monitor").setup() end)
+  local wf_cfg = user_modules.workflow
+  if wf_cfg ~= false and not (type(wf_cfg) == "table" and wf_cfg.enabled == false) then
+    run_core("workflow_dock", function() require("avim.ui.workflow_dock").setup() end)
+  end
   run_core("modes", function() require("avim.ui.modes").setup() end)
   run_core("settings", function() require("avim.ui.settings").setup() end)
 

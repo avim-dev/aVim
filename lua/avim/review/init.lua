@@ -19,7 +19,6 @@ local left_win = nil
 local right_win = nil
 local current_root = nil
 local current_entries = {}
-local rendered_count = 0
 local sidebar_row_map = {}
 local show_all_entries = false
 local current_index = nil
@@ -88,7 +87,7 @@ end
 function M.send_selection(opts)
   opts = opts or {}
   local bufnr = opts.bufnr or vim.api.nvim_get_current_buf()
-  -- In the Changed Files sidebar, `<leader>ac` sends a clean file-level comment instead of leaking UI chrome
+  -- In the Changed Files sidebar, send a clean file-level comment instead of leaking UI chrome
   if files_buf and bufnr == files_buf and not opts.lines then
     return M.send_file_comment(opts)
   end
@@ -118,8 +117,8 @@ local function render_file_list()
   if files_win and vim.api.nvim_win_is_valid(files_win) then
     saved_cursor = vim.api.nvim_win_get_cursor(files_win)
   end
-  rendered_count, sidebar_row_map = panes.render_file_list(files_buf, current_entries, show_all_entries, current_index)
-  sidebar_row_map = sidebar_row_map or {}
+  local _, row_map = panes.render_file_list(files_buf, current_entries, show_all_entries, current_index)
+  sidebar_row_map = row_map or {}
   if saved_cursor and files_win and vim.api.nvim_win_is_valid(files_win) and files_buf and vim.api.nvim_buf_is_valid(files_buf) then
     local max_line = vim.api.nvim_buf_line_count(files_buf)
     pcall(vim.api.nvim_win_set_cursor, files_win, { math.min(saved_cursor[1], max_line), saved_cursor[2] })
@@ -261,12 +260,14 @@ function M.revert_hunk(opts)
     return execute()
   end
 
-  vim.ui.select({
-    { id = "cancel", label = "Cancel" },
-    { id = "confirm", label = ("Revert hunk at %s:L%d"):format(rel_path, lnum) },
-  }, {
-    prompt = "Confirm hunk revert:",
-    format_item = function(item) return item.label end,
+  require("avim.ui.dialogs").confirm({
+    title = "Revert Hunk",
+    message = ("%s:L%d"):format(rel_path, lnum),
+    default_id = "cancel",
+    choices = {
+      { id = "confirm", label = "Revert", key = "y", hl = "AVimBadgeError" },
+      { id = "cancel", label = "Cancel", key = "n", hl = "AVimMuted" },
+    },
   }, function(choice)
     if choice and choice.id == "confirm" then
       execute()
@@ -336,7 +337,6 @@ local function reset_state()
   right_win = nil
   current_root = nil
   current_entries = {}
-  rendered_count = 0
   sidebar_row_map = {}
   show_all_entries = false
   current_index = nil

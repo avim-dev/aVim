@@ -103,18 +103,42 @@ local function find_restore_code_buf(st)
   return nil
 end
 
+local function is_code_compatible(item)
+  local b = item and item.bufnr
+  if type(b) ~= "number" or not vim.api.nvim_buf_is_valid(b) then
+    return false
+  end
+  local wf = vim.b[b].avim_workflow
+  if type(wf) == "string" and wf ~= "" then
+    return false
+  end
+  local om = vim.b[b].avim_origin_mode
+  return om == nil or om == "" or om == "code"
+end
+
 local function preferred_running(agent)
-  local items = agent.running()
+  local items = {}
+  for _, item in ipairs(agent.running()) do
+    if is_code_compatible(item) then
+      items[#items + 1] = item
+    end
+  end
   if #items == 0 then
     return nil
   end
   local cur_root = project.workspace_root()
   if cur_root then
+    local no_cwd_fallback = nil
     for _, item in ipairs(items) do
-      if type(item.cwd) == "string" and platform.is_subpath(item.cwd, cur_root) then
-        return item
+      if type(item.cwd) == "string" and item.cwd ~= "" then
+        if platform.is_subpath(item.cwd, cur_root) then
+          return item
+        end
+      elseif not no_cwd_fallback then
+        no_cwd_fallback = item
       end
     end
+    return no_cwd_fallback
   end
   return items[1]
 end
@@ -144,7 +168,15 @@ local function activate_agent_buf(agent, bufnr, split_cmd)
   maybe_startinsert()
 end
 
-local function open_default_agent(open_opts)
+local function open_default_agent(agent, open_opts)
+  if type(agent) == "table" and type(agent.open_for_mode) == "function" then
+    local tm = vim.t[vim.api.nvim_get_current_tabpage()].avim_mode
+    local target_mode = (tm == "agent" or tm == "workflow") and tm or "code"
+    return agent.open_for_mode(nil, {
+      mode = target_mode,
+      smods = open_opts and open_opts.smods or nil,
+    }) ~= nil
+  end
   local ok, ab = pcall(require, "agent-buffer")
   if ok and type(ab.open) == "function" then
     return ab.open(nil, open_opts or {}) ~= nil
@@ -153,10 +185,24 @@ local function open_default_agent(open_opts)
   return false
 end
 
----Toggle Agent workspace visibility (Split <-> File/Review-only, keeping Agent processes alive in background).
+---Toggle Agent workspace visibility in Coding / Review Mode (Split <-> File/Review-only,
+---keeping Agent processes alive in background).
 ---@param agent table
 ---@return "split"|"code_only"
 function M.toggle_agent(agent)
+  local tab_mode = vim.t[vim.api.nvim_get_current_tabpage()].avim_mode
+  if tab_mode == "agent" then
+    vim.notify("aVim: Agent Mode centers on chat — press <leader>lc to switch to Coding Mode", vim.log.levels.INFO)
+    return "split"
+  end
+  if tab_mode == "workflow" then
+    vim.notify(
+      "aVim: Workflow Mode uses a multi-pane layout — press <leader>pm to zoom a pane or <leader>lc for Coding Mode",
+      vim.log.levels.INFO
+    )
+    return "split"
+  end
+
   local st = get_tab_state()
   local agent_wins, code_wins = partition_tab_wins()
 
@@ -170,6 +216,12 @@ function M.toggle_agent(agent)
   end
 
   if #agent_wins > 0 and #code_wins == 0 then
+    local cur_buf = vim.api.nvim_get_current_buf()
+    if vim.api.nvim_buf_is_valid(cur_buf) and is_sidebar_ft(vim.bo[cur_buf].filetype) then
+      vim.api.nvim_set_current_win(agent_wins[1])
+    end
+    local keep_win = vim.api.nvim_get_current_win()
+    close_wins(agent_wins, keep_win)
     local restore = find_restore_code_buf(st)
     st.zoom_code_buf = nil
     if restore then
@@ -193,18 +245,27 @@ function M.toggle_agent(agent)
       activate_agent_buf(agent, pref.bufnr)
       return "split"
     end
+    -- Replace an empty mode placeholder in-place instead of leaving a stray split
+    if #code_wins == 1 and vim.api.nvim_win_is_valid(code_wins[1]) then
+      local cb = vim.api.nvim_win_get_buf(code_wins[1])
+      if vim.api.nvim_buf_is_valid(cb) and vim.bo[cb].filetype == "avim-mode-placeholder" then
+        vim.api.nvim_set_current_win(code_wins[1])
+        activate_agent_buf(agent, pref.bufnr)
+        return "split"
+      end
+    end
     activate_agent_buf(agent, pref.bufnr, "botright vertical sbuffer")
     return "split"
   end
   if dock_win and vim.api.nvim_win_is_valid(dock_win) then
     vim.api.nvim_set_current_win(dock_win)
     dock.prepare_win_for_agent(dock_win)
-    if open_default_agent({ smods = {} }) then
+    if open_default_agent(agent, { smods = {} }) then
       return "split"
     end
     return "code_only"
   end
-  if open_default_agent({ smods = { vertical = true } }) then
+  if open_default_agent(agent, { smods = { vertical = true } }) then
     return "split"
   end
   return "code_only"
@@ -217,12 +278,12 @@ function M.toggle_zoom_agent(agent)
   local st = get_tab_state()
   local agent_wins, code_wins = partition_tab_wins()
 
-  -- Never tear apart the 3-pane Diff Review workbench; users can still toggle an Agent split with <leader>aa.
+  -- Never tear apart the 3-pane Diff Review workbench; users can still toggle an Agent split with <leader>a<space>.
   for _, w in ipairs(code_wins) do
     local b = vim.api.nvim_win_get_buf(w)
     if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == "avim-review-files" then
       vim.notify(
-        "aVim: Agent-only zoom is disabled inside Diff Review tab (use <leader>a<space> to toggle Agent split, or q to close Review)",
+        "aVim: Agent-only zoom is disabled inside Diff Review tab (use <leader>a␣ to toggle Agent split, or q to close Review)",
         vim.log.levels.INFO
       )
       return "split"
@@ -265,7 +326,7 @@ function M.toggle_zoom_agent(agent)
     return "agent_only"
   end
 
-  if open_default_agent({}) then
+  if open_default_agent(agent, {}) then
     close_wins(code_wins, vim.api.nvim_get_current_win())
     return "agent_only"
   end
@@ -322,7 +383,7 @@ function M.cycle_running(agent, delta)
   delta = (delta == -1) and -1 or 1
   local items = agent.running()
   if #items == 0 then
-    vim.notify("aVim: no running agent buffers (press <leader>a<space> to start one)", vim.log.levels.INFO)
+    vim.notify("aVim: no running agent buffers (press <leader>a␣ to start one)", vim.log.levels.INFO)
     return nil
   end
   table.sort(items, function(a, b)
@@ -330,24 +391,25 @@ function M.cycle_running(agent, delta)
   end)
 
   local cur_idx = find_item_idx(items, vim.api.nvim_get_current_buf())
+  local target
   if cur_idx then
-    local target = items[((cur_idx - 1 + delta) % #items) + 1].bufnr
-    activate_agent_buf(agent, target)
-    return target
+    target = items[((cur_idx - 1 + delta) % #items) + 1].bufnr
+  else
+    local agent_wins = partition_tab_wins()
+    if #agent_wins > 0 then
+      local aw_idx = find_item_idx(items, vim.api.nvim_win_get_buf(agent_wins[1]))
+      local next_idx = aw_idx and (((aw_idx - 1 + delta) % #items) + 1) or 1
+      target = items[next_idx].bufnr
+    else
+      target = items[1].bufnr
+    end
   end
 
-  local agent_wins = partition_tab_wins()
-  if #agent_wins > 0 then
-    vim.api.nvim_set_current_win(agent_wins[1])
-    local aw_idx = find_item_idx(items, vim.api.nvim_win_get_buf(agent_wins[1]))
-    local next_idx = aw_idx and (((aw_idx - 1 + delta) % #items) + 1) or 1
-    local target = items[next_idx].bufnr
-    activate_agent_buf(agent, target)
+  if type(agent.jump_to) == "function" then
+    agent.jump_to(target)
     return target
   end
-
-  local target = items[1].bufnr
-  activate_agent_buf(agent, target, "botright vertical sbuffer")
+  activate_agent_buf(agent, target, cur_idx and nil or "botright vertical sbuffer")
   return target
 end
 
@@ -364,7 +426,7 @@ function M.split_running(agent)
   end
   if #others == 0 then
     vim.notify(
-      "aVim: no other running agent to split side-by-side (press <leader>av or <leader>a<space> to start one)",
+      "aVim: no other running agent to split side-by-side (press <leader>av or <leader>a␣ to start one)",
       vim.log.levels.INFO
     )
     return false

@@ -230,8 +230,10 @@ local ok_test, test_err = pcall(function()
     return { { bufnr = run_buf, profile = "claude", status = "running", started_at = 100 } }
   end
   local restarted_called = false
-  ab.restart = function() restarted_called = true end
-  vim.ui.select = function(items, _, cb) cb(items[1]) end
+  ab.restart = function()
+    restarted_called = true
+    return run_buf
+  end
   agent_mod._reset_for_test()
 
   local done_restarted = nil
@@ -239,6 +241,8 @@ local ok_test, test_err = pcall(function()
     on_done = function(ok) done_restarted = ok end,
   })
   assert_eq(prompted, true, "running profile triggers restart prompt")
+  assert_eq(vim.bo[vim.api.nvim_get_current_buf()].filetype, "avim-dialog", "restart prompt opens unified avim-dialog card")
+  vim.api.nvim_feedkeys("y", "x", false)
   assert_eq(restarted_called, true, "confirming prompt restarts running agent")
   assert_eq(done_restarted, true, "on_done reports restarted=true")
 
@@ -427,7 +431,7 @@ local ok_test, test_err = pcall(function()
   local wk_spec_mod = require("avim.extras.which-key")
   local wk_opts = wk_spec_mod[1].opts(wk_spec_mod[1], {})
   assert_true(type(wk_opts.spec) == "table" and #wk_opts.spec >= 6, "which-key consumes canonical actions.which_key_spec()")
-  -- which-key dynamically hides uninstalled CLI sub-keys under `<leader>a{v,s,t,f,m}*` when at least 1 CLI is runnable
+  -- which-key dynamically hides uninstalled CLI sub-keys under `<leader>a{v,s,f,m}*` when at least 1 CLI is runnable
   local ag_wk = require("avim.agent")
   local orig_wk_rp = ag_wk.runnable_profiles
   ag_wk.runnable_profiles = function() return { "claude" }, "claude" end
@@ -521,17 +525,15 @@ local ok_test, test_err = pcall(function()
   end
   local doc_leader_allowlist = {
     ["<leader>l"] = true,  -- group prefix expanded inline as (`c`/`a`/`w`)
-    ["<leader>f"] = true,  -- group prefix expanded inline as (`f`/`e`/`c`/`r`/`b`)
+    ["<leader>f"] = true,  -- group prefix expanded inline as (`f`/`e`/`r`/`b`)
     ["<leader>s"] = true,  -- group prefix expanded inline as (`g`/`s`/`R`)
-    ["<leader>w"] = true,  -- group prefix expanded inline as (`s`/`a`/`k`/`w` · `l`)
+    ["<leader>w"] = true,  -- group prefix expanded inline as (`s`/`a`/`w` · `l`)
     ["<leader>p"] = true,  -- group prefix (Pane)
-    ["<leader>u"] = true,  -- group prefix expanded inline as (`C`/`l`/`n`/`w`/`d`)
-    ["<leader>S"] = true,  -- group prefix expanded inline as (`S`/`p`/`c`/`m`/`u`/`U`/`h`)
+    ["<leader>S"] = true,  -- Settings Center
     ["<leader>a"] = true,  -- group prefix
     ["<leader>g"] = true,  -- group prefix
     ["<leader>d"] = true,  -- group prefix
     ["<leader>q"] = true,  -- group prefix expanded inline as (`q`/`h`/`r`/`l`/`d`)
-    ["<leader>gz"] = true, -- buffer-local Pane Group zoom key
     ["<leader>tn"] = true, -- opt-in extras.test
     ["<leader>tf"] = true, -- opt-in extras.test
     ["<leader>tS"] = true, -- opt-in extras.test
@@ -541,11 +543,6 @@ local ok_test, test_err = pcall(function()
     ["<leader>dA"] = true, -- opt-in extras.debug
     ["<leader>a<space>"] = true,
     ["<leader><space>"] = true,
-    ["<leader><tab><tab>"] = true,
-    ["<leader><tab>d"] = true,
-    ["<leader><tab>]"] = true,
-    ["<leader><tab>["] = true,
-    ["<leader><tab>o"] = true,
   }
   for label, doc_txt in pairs({ ["README.md"] = readme_en, ["README.zh-CN.md"] = readme_zh }) do
     local normalized = doc_txt:gsub("\\|", "|")
@@ -623,6 +620,14 @@ local ok_test, test_err = pcall(function()
     assert_true(
       src:find('require%s*%(?%s*["\']agent%-buffer%.') == nil,
       "aVim module must use agent-buffer public API instead of private agent-buffer.* submodule: " .. lua_file
+    )
+    assert_true(
+      src:find('require%s*%(?%s*["\']agent%-powers%.') == nil and src:find('package%.loaded%[%s*["\']agent%-powers%.') == nil,
+      "aVim module must use agent-powers public API instead of private agent-powers.* submodule: " .. lua_file
+    )
+    assert_true(
+      src:find("%.agent_powers_role") == nil,
+      "aVim module must use ap.is_watcher() instead of internal vim.b.agent_powers_role: " .. lua_file
     )
     assert_true(
       src:find('require%s*%(?%s*["\']loong%.') == nil and src:find('package%.loaded%[%s*["\']loong%.') == nil,

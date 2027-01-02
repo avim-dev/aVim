@@ -1,5 +1,5 @@
 -- Workflow-Native Workspace launcher for aVim (SDD, Fresh-Context Audit, Git-Backed Wiki).
--- All three workflows open in a dedicated clean tab when editing real files (or replace Dashboard
+-- Built-in workflows open in a dedicated clean tab when editing real files (or replace Dashboard
 -- / an empty buffer in-place), each with its tailored native Neovim layout:
 --   - SDD   : Left Agent Pane Group + Right Live Docs Preview Pane Group (spec.md / AGENTS.md / README.md)
 --   - Audit : Full-width isolated (`fresh = true`) Agent Pane Group (Fast single-agent or Preset multi-role)
@@ -95,7 +95,7 @@ local function prepare_workspace_win(opts)
   end
 
   -- When switching workflows inside Workflow Mode (left Workflow List pinned), keep the left list
-  -- and collapse all extra right-side content panes (including previous Live Docs / spec.md / Handoff Log)
+  -- and collapse all extra right-side content panes (including previous Live Docs / spec.md)
   -- and detach stale PaneGroups so the newly chosen workflow gets its clean default layout.
   if opts.keep_workflow_dock then
     if not opts.keep_tree then
@@ -192,7 +192,7 @@ local function find_displayed_workflow_win(workflow, root, mode, role, current_t
   end
   local def = lookup_workflow_def(workflow)
   local want_role = role or (def and def.role) or "main"
-  local want_mode = (def and def.supports_mode == false and not def.supports_policy) and "simple" or mode
+  local want_mode = (def and def.supports_mode == false) and "simple" or mode
   local want_key = platform.path_key(root)
   local live_set = {}
   for _, item in ipairs(ab.list()) do
@@ -220,7 +220,7 @@ end
 
 ---Shared workspace launcher for built-in and declarative User Workflows.
 ---@param workflow string
----@param cfg { root?: string, mode?: "preset"|"simple", role?: string, supports_mode?: boolean, args?: string, fresh?: boolean, dedicated_tab?: boolean, keep_tree?: boolean, keep_workflow_dock?: boolean, attach_group?: boolean, group_label?: fun(plan: table|nil): string, group_title?: fun(mode: string): string, after_open?: fun(agent_win: integer, root: string): any, notice: fun(plan: table|nil, mode: string): string }
+---@param cfg { root?: string, mode?: "preset"|"simple", role?: string, supports_mode?: boolean, args?: string, fresh?: boolean, reuse_bufnr?: integer, dedicated_tab?: boolean, keep_tree?: boolean, keep_workflow_dock?: boolean, attach_group?: boolean, group_label?: fun(plan: table|nil): string, group_title?: fun(mode: string): string, after_open?: fun(agent_win: integer, root: string, plan?: table): any, notice: fun(plan: table|nil, mode: string): string }
 ---@return integer|nil bufnr, table|nil agent_grp, any extra
 local function open_skill_workspace(workflow, cfg)
   local ap = get_ap()
@@ -229,18 +229,19 @@ local function open_skill_workspace(workflow, cfg)
   end
   local snap = roles.snapshot()
   local root = platform.normalize(cfg.root or project.root())
-  local is_latchkey = workflow == "latchkey"
-  local supports_mode = cfg.supports_mode ~= false and workflow ~= "wiki" and not is_latchkey
-  local mode = is_latchkey
-      and ((cfg.policy == "auto" or cfg.policy == "allow_all" or cfg.policy == "conservative") and cfg.policy or (snap.latchkey and snap.latchkey.policy) or "auto")
-    or (supports_mode and ((cfg.mode == "simple" or cfg.mode == "preset") and cfg.mode or snap.mode) or "simple")
+  local supports_mode = cfg.supports_mode ~= false and workflow ~= "wiki"
+  local wf_mode = type(snap.workflow_modes) == "table" and snap.workflow_modes[workflow] or nil
+  local resolved_mode = (cfg.mode == "simple" or cfg.mode == "preset") and cfg.mode
+    or ((wf_mode == "simple" or wf_mode == "preset") and wf_mode or snap.mode)
+  local mode = supports_mode and resolved_mode or "simple"
 
   local keep_wf_dock = cfg.keep_workflow_dock == true or has_workflow_dock_in_tab()
   local dedicated_tab = keep_wf_dock and false or (cfg.dedicated_tab ~= false)
+  local restoring = type(cfg.reuse_bufnr) == "number" and vim.api.nvim_buf_is_valid(cfg.reuse_bufnr)
 
   -- Reuse an already-displayed workflow workspace window instead of opening an empty tab
   local existing_win = nil
-  if cfg.fresh ~= true then
+  if not restoring and cfg.fresh ~= true then
     existing_win = find_displayed_workflow_win(workflow, root, mode, cfg.role, keep_wf_dock)
   end
 
@@ -249,22 +250,61 @@ local function open_skill_workspace(workflow, cfg)
     keep_tree = (not keep_wf_dock) and cfg.keep_tree == true,
     keep_workflow_dock = keep_wf_dock,
   })
-  local bufnr, err, plan = ap.launch(workflow, {
-    root = root,
-    mode = supports_mode and mode or nil,
-    policy = is_latchkey and mode or nil,
-    latchkey = is_latchkey and snap.latchkey or nil,
-    profile = snap.profile,
-    roles = snap.roles,
-    args = cfg.args,
-    fresh = cfg.fresh == true,
-    submit = false,
-    defer_insert = cfg.defer_insert == true,
-    win = host_win,
-  })
+  local bufnr, err, plan
+  local companions = {}
+  local function collect_companions(main_buf)
+    local ag = require("avim.agent")
+    local found = {}
+    for _, item in ipairs(ag.running()) do
+      if item.bufnr ~= main_buf and vim.api.nvim_buf_is_valid(item.bufnr) then
+        local same_root = type(item.cwd) == "string" and item.cwd ~= "" and platform.is_subpath(item.cwd, root)
+        local b = item.bufnr
+        local is_wf_member = vim.b[b].avim_workflow == nil
+          and vim.b[b].avim_origin_workflow == workflow
+          and not vim.b[b].avim_origin_split
+          and not vim.bo[b].buflisted
+        if same_root and is_wf_member then
+          found[#found + 1] = b
+        end
+      end
+    end
+    return found
+  end
+
+  if restoring then
+    bufnr = cfg.reuse_bufnr
+    if host_win and vim.api.nvim_win_is_valid(host_win) then
+      vim.api.nvim_set_current_win(host_win)
+      vim.api.nvim_win_set_buf(host_win, bufnr)
+    else
+      vim.api.nvim_set_current_buf(bufnr)
+    end
+    local ag = require("avim.agent")
+    local st = ag.status(bufnr)
+    local cli = (st and st.profile) or "agent"
+    plan = { cli = cli }
+    companions = collect_companions(bufnr)
+    ag.mark_focused(bufnr)
+  else
+    bufnr, err, plan = ap.launch(workflow, {
+      root = root,
+      mode = supports_mode and mode or nil,
+      profile = snap.profile,
+      roles = snap.roles,
+      args = cfg.args,
+      fresh = cfg.fresh == true,
+      submit = false,
+      defer_insert = cfg.defer_insert == true,
+      win = host_win,
+    })
+    if not err and bufnr and vim.api.nvim_buf_is_valid(bufnr) and type(plan) == "table" and plan.reused then
+      companions = collect_companions(bufnr)
+    end
+  end
   if err or not (bufnr and vim.api.nvim_buf_is_valid(bufnr)) then
     return nil, nil, nil
   end
+  vim.b[bufnr].avim_origin_mode = "workflow"
 
   local agent_win = vim.api.nvim_get_current_win()
 
@@ -274,7 +314,7 @@ local function open_skill_workspace(workflow, cfg)
       root = root,
       label = cfg.group_label(plan),
       title = cfg.group_title(mode),
-      companion_bufs = (plan and type(plan.watcher_bufnr) == "number") and { plan.watcher_bufnr } or nil,
+      companion_bufs = #companions > 0 and companions or nil,
     })
   end
 
@@ -291,7 +331,7 @@ local function open_skill_workspace(workflow, cfg)
   end
 
   refresh_chrome()
-  local notice_msg = type(cfg.notice) == "function" and cfg.notice(plan, mode) or nil
+  local notice_msg = (not restoring and type(cfg.notice) == "function") and cfg.notice(plan, mode) or nil
   if type(notice_msg) == "string" and notice_msg ~= "" then
     if #vim.api.nvim_list_uis() > 0 then
       vim.schedule(function()
@@ -304,10 +344,8 @@ local function open_skill_workspace(workflow, cfg)
   return bufnr, agent_grp, extra
 end
 
----Open the unified Settings Center directly on the Agents & Roles tab (replaces standalone `<leader>pp`).
----@param opts? { workflow?: string }
-function M.presets(opts)
-  opts = opts or {}
+---Open the unified Settings Center directly on the Agents & Roles tab.
+function M.presets()
   require("avim.ui.settings").open({ tab = "agents" })
 end
 
@@ -322,6 +360,7 @@ function M.sdd(opts)
     root = opts.root,
     mode = opts.mode,
     args = opts.args,
+    reuse_bufnr = opts.reuse_bufnr,
     dedicated_tab = opts.dedicated_tab ~= false,
     keep_workflow_dock = opts.keep_workflow_dock == true,
     defer_insert = opts.defer_insert == true,
@@ -330,14 +369,14 @@ function M.sdd(opts)
       return "Main · " .. (plan and plan.cli or "agent")
     end,
     group_title = function(mode)
-      return mode == "preset" and "SDD · Team" or "SDD · Fast"
+      return mode == "preset" and "SDD · Team" or "SDD · Solo"
     end,
     after_open = function(_, root)
       vim.cmd("botright vertical split")
       return pane_group.open_docs_group(vim.api.nvim_get_current_win(), root)
     end,
     notice = function(plan, mode)
-      return ("aVim SDD (%s · %s) — type request & press Enter"):format(plan and plan.cli or "agent", mode)
+      return ("aVim SDD (%s · %s) — type request & press ↵"):format(plan and plan.cli or "agent", mode)
     end,
   })
 end
@@ -353,6 +392,7 @@ function M.audit(opts)
     mode = opts.mode,
     args = opts.args,
     fresh = true,
+    reuse_bufnr = opts.reuse_bufnr,
     dedicated_tab = opts.dedicated_tab ~= false,
     keep_workflow_dock = opts.keep_workflow_dock == true,
     defer_insert = opts.defer_insert == true,
@@ -361,57 +401,13 @@ function M.audit(opts)
       return "Auditor · " .. (plan and plan.cli or "agent")
     end,
     group_title = function(mode)
-      return mode == "preset" and "Audit · Team" or "Audit · Fast"
+      return mode == "preset" and "Audit · Team" or "Audit · Solo"
     end,
     notice = function(plan, mode)
-      return ("aVim Audit (%s · %s · fresh) — type focus or press Enter"):format(plan and plan.cli or "agent", mode)
+      return ("aVim Audit (%s · %s · fresh) — type focus or press ↵"):format(plan and plan.cli or "agent", mode)
     end,
   })
   return bufnr, agent_grp
-end
-
----Open the Latchkey Workspace:
----  Left  = Agent Pane Group (foreground Doer/main + auto-tracked background Watcher)
----  Right = Live Docs Preview Pane Group (state-isolated Handoff Log)
----@param opts? { root?: string, policy?: "auto"|"allow_all"|"conservative", args?: string }
----@return integer|nil agent_buf, table|nil agent_group, table|nil docs_group
-function M.latchkey(opts)
-  opts = opts or {}
-  return open_skill_workspace("latchkey", {
-    root = opts.root,
-    policy = opts.policy,
-    role = "doer",
-    supports_mode = false,
-    args = opts.args,
-    dedicated_tab = opts.dedicated_tab ~= false,
-    keep_workflow_dock = opts.keep_workflow_dock == true,
-    defer_insert = opts.defer_insert == true,
-    attach_group = true,
-    group_label = function(plan)
-      return "Doer · " .. (plan and plan.cli or "agent")
-    end,
-    group_title = function(policy)
-      return "Latchkey · " .. tostring(policy or "auto")
-    end,
-    after_open = function(_, root, plan)
-      if not (plan and type(plan.log_path) == "string" and plan.log_path ~= "") then
-        return nil
-      end
-      vim.cmd("botright vertical split")
-      return pane_group.open_docs_group(vim.api.nvim_get_current_win(), root, {
-        { path = plan.log_path, label = "Handoff Log" },
-      })
-    end,
-    notice = function(plan, policy)
-      local doer = plan and plan.cli or "agent"
-      local watcher = plan and plan.watcher or "helper"
-      return ("aVim Latchkey (doer:%s · watcher:%s · %s) — confirm task & press Enter"):format(
-        doer,
-        watcher,
-        tostring(policy or "auto")
-      )
-    end,
-  })
 end
 
 ---Deterministically scaffold a Git-backed Wiki vault (`raw/`, `wiki/`, `INDEX.md`, async `git init`)
@@ -453,6 +449,7 @@ function M.wiki_bot(opts)
   local bufnr = open_skill_workspace("wiki", {
     root = opts.root,
     args = opts.args,
+    reuse_bufnr = opts.reuse_bufnr,
     dedicated_tab = opts.dedicated_tab ~= false,
     keep_tree = not keep_dock,
     keep_workflow_dock = keep_dock,
@@ -496,7 +493,7 @@ end
 ---@param opts? table
 function M.open_user_workflow(def, opts)
   opts = opts or {}
-  local keep_dock = opts.keep_workflow_dock == true
+  local keep_dock = opts.keep_workflow_dock == true or has_workflow_dock_in_tab()
   local layout_kind = def.layout or "agent"
   local role_title = (def.role or "main"):gsub("^%l", string.upper)
   local after_open = nil
@@ -522,6 +519,7 @@ function M.open_user_workflow(def, opts)
     supports_mode = def.supports_mode == true,
     args = opts.args,
     fresh = def.fresh == true,
+    reuse_bufnr = opts.reuse_bufnr,
     dedicated_tab = opts.dedicated_tab ~= false,
     keep_tree = layout_kind == "tree" and not keep_dock,
     keep_workflow_dock = keep_dock,
@@ -532,14 +530,14 @@ function M.open_user_workflow(def, opts)
     end,
     group_title = function(mode)
       if def.supports_mode then
-        return def.label .. (mode == "preset" and " · Team" or " · Fast")
+        return def.label .. (mode == "preset" and " · Team" or " · Solo")
       end
       return def.label
     end,
     after_open = after_open,
     notice = function(plan, mode)
       local tag = def.supports_mode and (" · " .. mode) or ""
-      return ("aVim %s (%s%s) — type request & press Enter"):format(def.label, plan and plan.cli or "agent", tag)
+      return ("aVim %s (%s%s) — type request & press ↵"):format(def.label, plan and plan.cli or "agent", tag)
     end,
   })
 end
@@ -550,8 +548,6 @@ end
 function M.open_workflow(workflow, opts)
   if workflow == "audit" then
     return M.audit(opts)
-  elseif workflow == "latchkey" then
-    return M.latchkey(opts)
   elseif workflow == "wiki" then
     return M.wiki_bot(opts)
   elseif workflow == "sdd" or workflow == nil then
@@ -588,14 +584,11 @@ function M.setup()
     })
   end
 
-  -- 3-key <leader>w{s,a,k,w}* Workflow submenus (zero Shift, zero prefix lag)
+  -- 3-key <leader>w{s,a,w}* Workflow submenus (zero Shift, zero prefix lag)
   wmap("<leader>wst", function() M.sdd({ mode = "preset" }) end, "Team", "SDD Team (Preset multi-Agent + Live Docs)")
   wmap("<leader>wss", function() M.sdd({ mode = "simple" }) end, "Solo", "SDD Solo (Fast single Agent + Live Docs)")
   wmap("<leader>wat", function() M.audit({ mode = "preset" }) end, "Team", "Audit Team (Preset multi-Agent)")
   wmap("<leader>was", function() M.audit({ mode = "simple" }) end, "Solo", "Audit Solo (Fast single Agent blind audit)")
-  wmap("<leader>wka", function() M.latchkey({ policy = "auto" }) end, "Auto", "Latchkey Auto (Smart guard relay)")
-  wmap("<leader>wky", function() M.latchkey({ policy = "allow_all" }) end, "Allow all", "Latchkey Allow all (Approve all prompts)")
-  wmap("<leader>wks", function() M.latchkey({ policy = "conservative" }) end, "Safe", "Latchkey Safe (Read & test only)")
   wmap("<leader>wwc", function() M.wiki_bot() end, "Chat", "Wiki Chat (Tree + Agent Q&A / git-diff sync)")
   wmap("<leader>wwi", function() M.wiki_init() end, "Init", "Wiki Init (raw/ + wiki/ + INDEX.md + git init)")
 end

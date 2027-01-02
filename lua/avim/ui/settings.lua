@@ -61,7 +61,9 @@ local function loong_cmd(subcmd, pref_key, pref_val)
       local val = pref_val
       if val == nil then
         local lc = loong_cfg()
-        val = lc and lc[pref_key] or nil
+        if type(lc) == "table" then
+          val = lc[pref_key]
+        end
       end
       if val ~= nil then
         local ok_t, theme = pcall(require, "avim.ui.theme")
@@ -375,6 +377,9 @@ local function build_category_rows(cat_id, ctx)
                 and lspec.opts(lspec, {})
               or nil
             loong.reset(defaults)
+            if ok_t and type(theme) == "table" and type(theme.save_theme) == "function" then
+              pcall(theme.save_theme, "loong")
+            end
             vim.notify("aVim: Loong theme defaults restored", vim.log.levels.INFO)
           end
           rerender()
@@ -460,9 +465,9 @@ local function build_category_rows(cat_id, ctx)
       {
         kind = "switch",
         label = "Top Buffer Cards (bufferline)",
-        value = vim.g.avim_tabline_override ~= nil and (vim.g.avim_tabline_override == true) or (vim.o.showtabline == 2),
+        value = vim.g.avim_tabline_override == true or (vim.g.avim_tabline_override == nil and vim.o.showtabline == 2),
         toggle = function()
-          local cur_on = vim.g.avim_tabline_override ~= nil and (vim.g.avim_tabline_override == true) or (vim.o.showtabline == 2)
+          local cur_on = vim.g.avim_tabline_override == true or (vim.g.avim_tabline_override == nil and vim.o.showtabline == 2)
           local next_on = not cur_on
           vim.g.avim_tabline_override = next_on
           vim.o.showtabline = next_on and 2 or 0
@@ -514,7 +519,6 @@ local function build_category_rows(cat_id, ctx)
     local agent = require("avim.agent")
     local custom_agents = require("avim.agent.custom")
     local roles = require("avim.agent.roles")
-    agent.sync_detected_catalog()
     local snap = roles.snapshot()
     local runnable = agent.runnable_profiles()
     local cli_names = #runnable > 0 and table.concat(runnable, ", ") or "none detected"
@@ -586,46 +590,33 @@ local function build_category_rows(cat_id, ctx)
         }
       end
 
-      local lk_snap = type(snap.latchkey) == "table" and snap.latchkey or {}
-      local lk_doer_opts = { { id = "", label = "Auto (Main)" } }
-      local lk_watcher_opts = { { id = "", label = "Auto (Helper)" } }
+      local w_snap = type(snap.watch) == "table" and snap.watch or {}
+      local watch_cli_opts = { { id = "", label = "Auto" } }
       for _, name in ipairs(runnable) do
-        lk_doer_opts[#lk_doer_opts + 1] = { id = name, label = name }
-        lk_watcher_opts[#lk_watcher_opts + 1] = { id = name, label = name }
+        watch_cli_opts[#watch_cli_opts + 1] = { id = name, label = name }
       end
       rows[#rows + 1] = { blank = true }
-      rows[#rows + 1] = { section = "Latchkey (On-Duty)" }
+      rows[#rows + 1] = { section = "Dialog Watch (1-to-1)" }
       rows[#rows + 1] = {
         kind = "segment",
-        label = "Doer (Work)",
-        value = type(lk_snap.doer) == "string" and lk_snap.doer or "",
-        options = lk_doer_opts,
+        label = "Watcher CLI",
+        value = type(w_snap.watcher) == "string" and w_snap.watcher or "",
+        options = watch_cli_opts,
         on_change = function(v)
-          roles.set_latchkey("doer", v ~= "" and v or nil)
+          roles.set_watch("watcher", v ~= "" and v or nil)
           rerender()
         end,
       }
       rows[#rows + 1] = {
         kind = "segment",
-        label = "Watcher (On-duty)",
-        value = type(lk_snap.watcher) == "string" and lk_snap.watcher or "",
-        options = lk_watcher_opts,
-        on_change = function(v)
-          roles.set_latchkey("watcher", v ~= "" and v or nil)
-          rerender()
-        end,
-      }
-      rows[#rows + 1] = {
-        kind = "segment",
-        label = "Approval Policy",
-        value = tostring(lk_snap.policy or "auto"),
+        label = "Default Policy",
+        value = tostring(w_snap.policy or "auto"),
         options = {
           { id = "auto", label = "Auto" },
           { id = "allow_all", label = "Allow All" },
-          { id = "conservative", label = "Conservative" },
         },
         on_change = function(v)
-          roles.set_latchkey("policy", v)
+          roles.set_watch("policy", v)
           rerender()
         end,
       }
@@ -637,7 +628,7 @@ local function build_category_rows(cat_id, ctx)
     local wf_opts = {}
     local ok_ap_wf, ap_wf = pcall(require, "agent-powers")
     if ok_ap_wf and type(ap_wf) == "table" and type(ap_wf.workflows) == "function" then
-      local builtin_rank = { sdd = 1, audit = 2, latchkey = 3, wiki = 4 }
+      local builtin_rank = { sdd = 1, audit = 2, wiki = 3 }
       local wfs = ap_wf.workflows()
       table.sort(wfs, function(a, b)
         local ab, bb = a.builtin ~= false, b.builtin ~= false
@@ -654,7 +645,6 @@ local function build_category_rows(cat_id, ctx)
       wf_opts = {
         { id = "sdd", label = "SDD" },
         { id = "audit", label = "Audit" },
-        { id = "latchkey", label = "Latchkey" },
         { id = "wiki", label = "Wiki" },
       }
     end
@@ -828,10 +818,9 @@ function M.open(opts)
   opts = opts or {}
   M.close()
 
-  local board = require("avim.ui.board")
   local prev_win = vim.api.nvim_get_current_win()
   if vim.api.nvim_win_is_valid(prev_win) and vim.api.nvim_win_get_config(prev_win).relative ~= "" then
-    for _, w in ipairs(vim.api.nvim_list_wins()) do
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
       if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
         prev_win = w
         break
@@ -850,20 +839,32 @@ function M.open(opts)
     end
   end
 
-  local cols = vim.o.columns
-  local rows = vim.o.lines
-  local gap = 1
-  local max_span = math.max(36, cols - 4)
-  local left_w = math.min(22, math.max(14, math.floor(max_span * 0.28)))
-  local target_span = math.min(98, math.max(48, cols - 10))
-  local clamped_span = math.min(max_span, target_span)
-  local right_w = math.max(20, clamped_span - left_w - gap - 4) -- subtract borders (2 each)
-  local full_span = (left_w + 2) + gap + (right_w + 2)
-  local max_panel_h = math.max(10, rows - 6)
-  local panel_h = math.min(34, math.max(math.min(20, max_panel_h), max_panel_h))
-  local origin_col = math.max(0, math.floor((cols - full_span) / 2))
-  local origin_row = math.max(0, math.floor((rows - (panel_h + 3)) / 2))
+  local function compute_layout()
+    local cols = vim.o.columns
+    local rows = vim.o.lines
+    local gap = 1
+    local max_span = math.max(36, cols - 4)
+    local left_w = math.min(22, math.max(14, math.floor(max_span * 0.28)))
+    local target_span = math.min(98, math.max(48, cols - 10))
+    local clamped_span = math.min(max_span, target_span)
+    local right_w = math.max(20, clamped_span - left_w - gap - 4) -- subtract borders (2 each)
+    local full_span = (left_w + 2) + gap + (right_w + 2)
+    local max_panel_h = math.max(10, rows - 6)
+    local panel_h = math.min(34, max_panel_h)
+    local origin_col = math.max(0, math.floor((cols - full_span) / 2))
+    local origin_row = math.max(0, math.floor((rows - (panel_h + 3)) / 2))
+    return {
+      gap = gap,
+      left_w = left_w,
+      right_w = right_w,
+      full_span = full_span,
+      panel_h = panel_h,
+      origin_col = origin_col,
+      origin_row = origin_row,
+    }
+  end
 
+  local geo = compute_layout()
   local left_buf = board.create_scratch("avim-settings-nav")
   local right_buf = board.create_scratch("avim-settings")
   local footer_buf = board.create_scratch("avim-settings-footer")
@@ -875,10 +876,10 @@ function M.open(opts)
 
   local left_win = vim.api.nvim_open_win(left_buf, false, {
     relative = "editor",
-    row = origin_row,
-    col = origin_col,
-    width = left_w,
-    height = panel_h,
+    row = geo.origin_row,
+    col = geo.origin_col,
+    width = geo.left_w,
+    height = geo.panel_h,
     style = "minimal",
     border = card_border,
     title = " Settings ",
@@ -890,10 +891,10 @@ function M.open(opts)
 
   local right_win = vim.api.nvim_open_win(right_buf, true, {
     relative = "editor",
-    row = origin_row,
-    col = origin_col + left_w + 2 + gap,
-    width = right_w,
-    height = panel_h,
+    row = geo.origin_row,
+    col = geo.origin_col + geo.left_w + 2 + geo.gap,
+    width = geo.right_w,
+    height = geo.panel_h,
     style = "minimal",
     border = card_border,
     title = " " .. CATEGORIES[cat_idx].label .. " ",
@@ -906,9 +907,9 @@ function M.open(opts)
 
   local footer_win = vim.api.nvim_open_win(footer_buf, false, {
     relative = "editor",
-    row = origin_row + panel_h + 2,
-    col = origin_col,
-    width = full_span,
+    row = geo.origin_row + geo.panel_h + 2,
+    col = geo.origin_col,
+    width = geo.full_span,
     height = 1,
     style = "minimal",
     border = "none",
@@ -1024,7 +1025,7 @@ function M.open(opts)
       title_pos = "left",
     })
 
-    local rw = math.max(44, vim.api.nvim_win_get_width(right_win))
+    local rw = math.max(20, vim.api.nvim_win_get_width(right_win))
     local margin = "   "
     local margin_w = 3
     local inner_w = rw - margin_w * 2
@@ -1160,7 +1161,7 @@ function M.open(opts)
           { "j/k", "AVimKey" }, { " move   ", "AVimMuted" },
           { "␣ / ↵", "AVimKey" }, { " toggle / run   ", "AVimMuted" },
           { "h/l", "AVimKey" }, { " prev/next or pane   ", "AVimMuted" },
-          { "Tab", "AVimKey" }, { " switch pane   ", "AVimMuted" },
+          { "⇥", "AVimKey" }, { " switch pane   ", "AVimMuted" },
           { "q / ⎋", "AVimKey" }, { " close", "AVimMuted" },
         }
     local l, sp = board.build_row(segs)
@@ -1228,10 +1229,8 @@ function M.open(opts)
 
   -- Shared bindings for both panes (`nowait = true` so `<Space>` activates immediately without which-key delay)
   local function bind_common(buf)
+    board.bind_modal_keys(buf, M.close, { trap_nav = false })
     local bopts = { buffer = buf, silent = true, nowait = true }
-    vim.keymap.set("n", "q", M.close, bopts)
-    vim.keymap.set("n", "<Esc>", M.close, bopts)
-    vim.keymap.set("n", "<C-c>", M.close, bopts)
     for i = 1, #CATEGORIES do
       vim.keymap.set("n", tostring(i), function()
         select_category(i, true)
@@ -1263,18 +1262,47 @@ function M.open(opts)
   vim.keymap.set("n", "<Right>", function() focus_pane("right") end, lopts)
   vim.keymap.set("n", "<C-l>", function() focus_pane("right") end, lopts)
   vim.keymap.set("n", "<C-h>", function() end, lopts)
-  vim.keymap.set("n", "<LeftMouse>", function()
+  local function handle_mouse(is_double)
     local mp = vim.fn.getmousepos()
-    if mp and mp.winid == left_win and session.left_row_to_cat[mp.line] then
-      select_category(session.left_row_to_cat[mp.line], false)
+    if not mp or not mp.winid then
+      return
     end
-  end, lopts)
-  vim.keymap.set("n", "<2-LeftMouse>", function()
-    local mp = vim.fn.getmousepos()
-    if mp and mp.winid == left_win and session.left_row_to_cat[mp.line] then
-      select_category(session.left_row_to_cat[mp.line], true)
+    if mp.winid == left_win then
+      if vim.api.nvim_get_current_win() ~= left_win then
+        focus_pane("left")
+      end
+      if session.left_row_to_cat[mp.line] then
+        select_category(session.left_row_to_cat[mp.line], is_double)
+      end
+    elseif mp.winid == right_win then
+      if vim.api.nvim_get_current_win() ~= right_win then
+        focus_pane("right")
+      end
+      if session.right_row_entries[mp.line] then
+        for i, nr in ipairs(session.right_nav_rows) do
+          if nr == mp.line then
+            session.sel_nav_idx = i
+            break
+          end
+        end
+        pcall(vim.api.nvim_win_set_cursor, right_win, { mp.line, 3 })
+        local entry = session.right_row_entries[mp.line]
+        local is_toggle = entry and (entry.kind == "switch" or entry.kind == "segment")
+        if (not is_double and is_toggle) or (is_double and entry and not is_toggle) then
+          activate_right(1)
+        end
+      end
+    else
+      local target_w = mp.winid
+      M.close()
+      if target_w ~= 0 and vim.api.nvim_win_is_valid(target_w) then
+        pcall(vim.api.nvim_set_current_win, target_w)
+      end
     end
-  end, lopts)
+  end
+
+  vim.keymap.set("n", "<LeftMouse>", function() handle_mouse(false) end, lopts)
+  vim.keymap.set("n", "<2-LeftMouse>", function() handle_mouse(true) end, lopts)
 
   -- Right Pane bindings: Space/Enter toggles or triggers, h/l cycles segments (or h/<C-h> returns to left rail);
   -- trap <C-h/j/k/l> so global window-navigation mappings stay cleanly inside the modal.
@@ -1322,29 +1350,8 @@ function M.open(opts)
     end
   end, ropts)
   vim.keymap.set("n", "<BS>", function() focus_pane("left") end, ropts)
-  vim.keymap.set("n", "<LeftMouse>", function()
-    local mp = vim.fn.getmousepos()
-    if mp and mp.winid == right_win and session.right_row_entries[mp.line] then
-      for i, nr in ipairs(session.right_nav_rows) do
-        if nr == mp.line then
-          session.sel_nav_idx = i
-          break
-        end
-      end
-      pcall(vim.api.nvim_win_set_cursor, right_win, { mp.line, 3 })
-      local entry = session.right_row_entries[mp.line]
-      if entry and (entry.kind == "switch" or entry.kind == "segment") then
-        activate_right(1)
-      end
-    end
-  end, ropts)
-  vim.keymap.set("n", "<2-LeftMouse>", function()
-    local mp = vim.fn.getmousepos()
-    if mp and mp.winid == right_win and session.right_row_entries[mp.line] then
-      pcall(vim.api.nvim_win_set_cursor, right_win, { mp.line, 3 })
-      activate_right(1)
-    end
-  end, ropts)
+  vim.keymap.set("n", "<LeftMouse>", function() handle_mouse(false) end, ropts)
+  vim.keymap.set("n", "<2-LeftMouse>", function() handle_mouse(true) end, ropts)
 
   session.augroup = vim.api.nvim_create_augroup("avim_settings_" .. right_buf, { clear = true })
   vim.api.nvim_create_autocmd("WinEnter", {
@@ -1372,6 +1379,43 @@ function M.open(opts)
       if cw == left_win or cw == right_win then
         vim.schedule(M.close)
       end
+    end,
+  })
+  vim.api.nvim_create_autocmd("VimResized", {
+    group = session.augroup,
+    callback = function()
+      if session.closing then
+        return
+      end
+      local g = compute_layout()
+      if vim.api.nvim_win_is_valid(left_win) then
+        pcall(vim.api.nvim_win_set_config, left_win, {
+          relative = "editor",
+          row = g.origin_row,
+          col = g.origin_col,
+          width = g.left_w,
+          height = g.panel_h,
+        })
+      end
+      if vim.api.nvim_win_is_valid(right_win) then
+        pcall(vim.api.nvim_win_set_config, right_win, {
+          relative = "editor",
+          row = g.origin_row,
+          col = g.origin_col + g.left_w + 2 + g.gap,
+          width = g.right_w,
+          height = g.panel_h,
+        })
+      end
+      if vim.api.nvim_win_is_valid(footer_win) then
+        pcall(vim.api.nvim_win_set_config, footer_win, {
+          relative = "editor",
+          row = g.origin_row + g.panel_h + 2,
+          col = g.origin_col,
+          width = g.full_span,
+          height = 1,
+        })
+      end
+      render_all()
     end,
   })
 

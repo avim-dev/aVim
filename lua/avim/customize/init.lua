@@ -185,7 +185,7 @@ function M.verify_headless(on_done, opts)
         pcall(vim.fn.delete, tmp_xdg, "rf")
         if passed and static_ok and not full_ok then
           vim.notify(
-            "aVim customize verify STATIC-ONLY (Lua syntax & bare core passed, but core plugin/workflow checks were SKIPPED — launch aVim once to bootstrap plugins, then re-run :AVimCustomizeVerify)",
+            "aVim customize verify STATIC-ONLY (Lua syntax & bare core passed, but core plugin/workflow checks were SKIPPED — press <leader>L or run :Lazy sync to install plugins, then re-run :AVimCustomizeVerify)",
             vim.log.levels.WARN
           )
         elseif passed and core_warn_paths then

@@ -5,6 +5,7 @@ local function build_icon_rules(icons)
   return {
     -- Core aVim domain groups & top-level actions
     { pattern = "agent", icon = icons.get("agent"), color = "green" },
+    { pattern = "^watch$", icon = icons.get("watch"), color = "cyan" },
     { pattern = "claude", icon = "✽", color = "orange" },
     { pattern = "codex", icon = "◎", color = "green" },
     { pattern = "opencode", icon = "◈", color = "azure" },
@@ -16,23 +17,16 @@ local function build_icon_rules(icons)
     { pattern = "^default$", icon = icons.get("agent"), color = "green" },
     { pattern = "^message$", icon = icons.get("agent"), color = "green" },
     { pattern = "^list$", icon = icons.get("menu"), color = "cyan" },
-    { pattern = "^comment$", icon = icons.get("review"), color = "orange" },
-    { pattern = "^center$", icon = icons.get("settings"), color = "orange" },
     { pattern = "^other$", icon = icons.get("continue"), color = "cyan" },
-    { pattern = "^run$", icon = icons.get("uat"), color = "green" },
     { pattern = "^selection$", icon = icons.get("file"), color = "cyan" },
 
     { pattern = "workflow", icon = icons.get("workflow"), color = "cyan" },
     { pattern = "preset", icon = icons.get("settings"), color = "cyan" },
     { pattern = "sdd", icon = icons.get("spec"), color = "green" },
     { pattern = "audit", icon = icons.get("review"), color = "yellow" },
-    { pattern = "latchkey", icon = icons.get("agent"), color = "azure" },
     { pattern = "wiki", icon = icons.get("project"), color = "cyan" },
     { pattern = "^team$", icon = icons.get("workflow"), color = "green" },
     { pattern = "^solo$", icon = icons.get("agent"), color = "cyan" },
-    { pattern = "^auto$", icon = icons.get("agent"), color = "green" },
-    { pattern = "^allow all$", icon = icons.get("warn"), color = "orange" },
-    { pattern = "^safe$", icon = icons.get("review"), color = "cyan" },
     { pattern = "^init$", icon = icons.get("diff_add"), color = "green" },
 
     { pattern = "file tree", icon = icons.get("explorer"), color = "blue" },
@@ -84,7 +78,6 @@ local function build_icon_rules(icons)
     { pattern = "update", icon = icons.get("continue"), color = "azure" },
     { pattern = "health", icon = "󰓙", color = "green" },
     { pattern = "quickfix", icon = icons.get("warn"), color = "yellow" },
-    { pattern = "re%-run", icon = icons.get("continue"), color = "green" },
     { pattern = "word", icon = icons.get("files"), color = "green" },
     { pattern = "line", icon = icons.get("file"), color = "cyan" },
   }
@@ -142,8 +135,8 @@ return {
                 return false
               end
             end
-            -- Hide uninstalled CLI sub-keys under `<leader>a{v,s,t,f,m}{c,x,o,a,g,p}` when at least 1 CLI is runnable
-            local sub_mode, cli_key = rest:match("^a([vstfm])([cxoagp])$")
+            -- Hide uninstalled CLI sub-keys under `<leader>a{v,s,f,m}{c,x,o,a,g,p}` when at least 1 CLI is runnable
+            local sub_mode, cli_key = rest:match("^a([vsfm])([cxoagp])$")
             if sub_mode and cli_key then
               local runnable = runnable_profile_set()
               if type(runnable) == "table" and not runnable[AGENT_KEY_TO_PROFILE[cli_key]] then

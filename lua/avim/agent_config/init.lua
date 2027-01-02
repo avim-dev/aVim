@@ -136,41 +136,34 @@ function M.prompt_restart_if_running(profile_name, opts)
     if opts.on_done then opts.on_done(false) end
     return false
   end
-  vim.ui.select(
-    {
-      { id = "restart", label = ("Restart %s Agent now"):format(profile_name) },
-      { id = "keep", label = "Keep running (restart later)" },
-    },
-    {
-      prompt = ("Config for '%s' was saved — apply changes?"):format(profile_name),
-      format_item = function(item) return item.label end,
-    },
-    function(choice)
-      local restarted = false
-      if choice and choice.id == "restart" then
-        restarted = M.restart_profile(profile_name)
-      end
-      if opts.on_done then
-        opts.on_done(restarted)
-      end
+  local choices = {
+    { id = "restart", label = "Restart", key = "y", hl = "AVimBadgeActive" },
+    { id = "keep", label = "Later", key = "n", hl = "AVimMuted" },
+  }
+  local function handle(choice)
+    local restarted = false
+    if choice and choice.id == "restart" then
+      restarted = M.restart_profile(profile_name)
     end
-  )
+    if opts.on_done then
+      opts.on_done(restarted)
+    end
+  end
+  require("avim.ui.dialogs").confirm({
+    title = ("Restart %s"):format(profile_name),
+    message = "Config saved — apply changes now?",
+    choices = choices,
+  }, handle)
   return true
 end
 
----Restart the most recently focused running Agent matching profile_name.
+---Restart the most recently focused running Agent matching profile_name in its own layout/window.
 ---@param profile_name string
 ---@return boolean
 function M.restart_profile(profile_name)
-  local ok, ab = pcall(require, "agent-buffer")
-  if not ok then
-    return false
-  end
   for _, item in ipairs(agent.running()) do
     if item.profile == profile_name and vim.api.nvim_buf_is_valid(item.bufnr) then
-      vim.cmd.buffer(item.bufnr)
-      local res = ab.restart()
-      return res ~= false
+      return agent.restart_buf(item.bufnr) ~= nil
     end
   end
   vim.notify(("aVim: no running '%s' agent to restart"):format(profile_name), vim.log.levels.INFO)
@@ -196,7 +189,7 @@ function M.open_entry(entry)
   end
   local restart_hint = mapped_restart
       and ("press <leader>aR inside this buffer to restart " .. entry.profile)
-    or ("run :AgentBufferRestart to restart " .. entry.profile)
+    or ("open :AVimAgents and press R to restart " .. entry.profile)
 
   local is_json = entry.path:lower():match("%.jsonc?$") ~= nil
   local group = vim.api.nvim_create_augroup("avim_agent_config_save_" .. buf, { clear = true })
@@ -243,12 +236,15 @@ function M.open_entry(entry)
     group = group,
     buffer = buf,
     callback = function()
-      if not vim.b[buf].avim_config_saved then
+      if type(vim.v.exiting) == "number" or not vim.b[buf].avim_config_saved then
         return
       end
       vim.b[buf].avim_config_saved = false
       if #vim.api.nvim_list_uis() > 0 then
         vim.schedule(function()
+          if type(vim.v.exiting) == "number" then
+            return
+          end
           M.prompt_restart_if_running(entry.profile)
         end)
       end

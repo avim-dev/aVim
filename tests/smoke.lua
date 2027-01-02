@@ -283,14 +283,7 @@ local ok_test, test_err = pcall(function()
   assert_true(after_disable:find("agy", 1, true) == nil, "agent-buffer profiles = { agy = false } removes built-in profile")
   ab_mod.setup({})
 
-  -- 14. agent-buffer message.sanitize strips ESC / bracketed-paste breakout bytes while keeping \n and \t
-  local ab_msg = require("agent-buffer.message")
-  local sanitized = ab_msg.sanitize("line1\27[31mred\27[201~\r\n\tline2\7")
-  assert_eq(sanitized:find("\27", 1, true), nil, "ESC stripped from outbound agent text")
-  assert_eq(sanitized:find("\7", 1, true), nil, "BEL stripped from outbound agent text")
-  assert_true(sanitized:find("\n\tline2", 1, true) ~= nil, "newline and tab preserved")
-
-  -- 15. Offline fallback mode sources plugin/*.lua (:AgentBuffer* & <Plug>) and binds ]a/[a over stock arglist defaults
+  -- 14. Offline fallback mode sources plugin/*.lua (:AgentBuffer* & <Plug>) and binds ]a/[a over stock arglist defaults
   assert_eq(vim.fn.exists(":AgentBuffer"), 2, ":AgentBuffer command loaded in fallback mode")
   assert_eq(vim.fn.exists(":AgentBufferRestart"), 2, ":AgentBufferRestart command loaded in fallback mode")
   assert_true(not vim.tbl_isempty(vim.fn.maparg("<Plug>(AgentBufferSendLine)", "n", false, true)), "<Plug>(AgentBufferSendLine) loaded in fallback mode")

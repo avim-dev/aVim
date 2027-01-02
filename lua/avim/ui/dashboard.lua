@@ -480,7 +480,10 @@ local function render_dashboard(buf, win, ns, state_ctx)
   if win_h >= 34 then
     push_blank()
   end
-  local hint = "j/k navigate  ·  Enter select  ·  ? help  ·  q quit"
+  local has_help = require("avim").is_enabled("help")
+  local hint = has_help
+      and "j/k navigate  ·  ↵ select  ·  ? help  ·  q quit"
+    or "j/k navigate  ·  ↵ select  ·  q quit"
   local hint_w = vim.fn.strdisplaywidth(hint)
   local hint_pad = canvas_pad_w + math.max(0, math.floor((comp_w - hint_w) / 2))
   push_segments({ { string.rep(" ", hint_pad) }, { hint, "AVimMuted" } })
@@ -696,15 +699,20 @@ function M.open(opts)
   vim.keymap.set("n", "<CR>", run_selected, bopts)
   -- Leave <Space> (<leader>) unbound on Dashboard so pressing <leader> opens which-key without launching a mode.
 
-  -- Mouse click selects the hovered mode box; double-click launches it
+  -- Mouse click selects the hovered mode box (or focuses another split when clicked outside)
   vim.keymap.set("n", "<LeftMouse>", function()
     local pos = vim.fn.getmousepos()
-    if pos and pos.winid == win and pos.line then
+    if not pos then
+      return
+    end
+    if pos.winid == win and pos.line then
       local hit = state_ctx.row_to_item[pos.line]
       if hit and hit ~= state_ctx.selected_idx then
         state_ctx.selected_idx = hit
         rerender()
       end
+    elseif pos.winid and pos.winid ~= 0 and vim.api.nvim_win_is_valid(pos.winid) then
+      pcall(vim.api.nvim_set_current_win, pos.winid)
     end
   end, bopts)
   vim.keymap.set("n", "<2-LeftMouse>", function()
@@ -808,7 +816,7 @@ function M.open_if_empty(opts)
   if not opts.force_ui and #vim.api.nvim_list_uis() == 0 then
     return false
   end
-  if type(vim.v.exiting) == "number" and vim.v.exiting ~= 0 then
+  if type(vim.v.exiting) == "number" then
     return false
   end
   if has_any_real_buffer(opts.ignore_buf) then
@@ -818,14 +826,27 @@ function M.open_if_empty(opts)
   local tab = vim.api.nvim_get_current_tabpage()
   close_tree_in_tab(tab)
 
+  local sidebar_fts = {
+    ["avim-agent-dock"] = true,
+    ["avim-workflow-dock"] = true,
+    ["avim-review-files"] = true,
+    ["snacks_picker_list"] = true,
+    ["neo-tree"] = true,
+    ["NvimTree"] = true,
+  }
+
   local wins = {}
   local dash_win = nil
+  local content_win = nil
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
     if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
       wins[#wins + 1] = w
       local b = vim.api.nvim_win_get_buf(w)
-      if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == "avim-dashboard" then
+      local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
+      if ft == "avim-dashboard" then
         dash_win = w
+      elseif not content_win and not sidebar_fts[ft] and not vim.wo[w].winfixbuf then
+        content_win = w
       end
     end
   end
@@ -835,13 +856,21 @@ function M.open_if_empty(opts)
     return false
   end
 
-  local host_win = dash_win or wins[1]
+  local host_win = dash_win or content_win or wins[1]
   if not (host_win and vim.api.nvim_win_is_valid(host_win)) then
     return false
   end
 
+  local cur_win = vim.api.nvim_get_current_win()
+  local keep_float_focus = vim.api.nvim_win_is_valid(cur_win)
+    and vim.api.nvim_win_get_config(cur_win).relative ~= ""
+
+  local pg = package.loaded["avim.ui.pane_group"]
   local stray_bufs = {}
   for _, w in ipairs(wins) do
+    if type(pg) == "table" and type(pg.detach) == "function" then
+      pg.detach(w)
+    end
     if w ~= host_win and vim.api.nvim_win_is_valid(w) then
       local b = vim.api.nvim_win_get_buf(w)
       if vim.api.nvim_buf_is_valid(b) and is_stray_dir_buf(b) then
@@ -858,9 +887,19 @@ function M.open_if_empty(opts)
     stray_bufs[#stray_bufs + 1] = hb
   end
 
+  pcall(vim.api.nvim_set_option_value, "winfixbuf", false, { scope = "local", win = host_win })
+  pcall(vim.api.nvim_set_option_value, "winfixwidth", false, { scope = "local", win = host_win })
+  pcall(vim.api.nvim_set_option_value, "winhighlight", "", { scope = "local", win = host_win })
+
   vim.t[tab].avim_mode = nil
-  vim.api.nvim_set_current_win(host_win)
-  M.open()
+  if keep_float_focus then
+    vim.api.nvim_win_call(host_win, function()
+      M.open()
+    end)
+  else
+    vim.api.nvim_set_current_win(host_win)
+    M.open()
+  end
   for _, sb in ipairs(stray_bufs) do
     if vim.api.nvim_buf_is_valid(sb) then
       pcall(vim.api.nvim_buf_delete, sb, { force = true })

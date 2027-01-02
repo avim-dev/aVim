@@ -1,7 +1,6 @@
--- Full-height Workflow Tree column for aVim (:AVimWorkflowDock / <leader>W).
--- Renders SDD, Audit, and Wiki as a calm tree-structured engine column alongside Explorer
--- and CLI Agents on the Dashboard (or standalone via <leader>W), with live active indicators,
--- mode/CLI branches, bottom-pinned status footer, and one-key launch / Role Composer access.
+-- Full-height Workflow List column for aVim (:AVimWorkflowDock / <leader>wl).
+-- Renders SDD, Audit, Wiki, and User Workflows (pinned left in Workflow Mode or opened on demand),
+-- with live active indicators and one-key launch / Role Settings.
 
 local agent = require("avim.agent")
 local board = require("avim.ui.board")
@@ -80,51 +79,6 @@ M.ITEMS = {
     supports_mode = false,
     idle_hint = "raw/ → wiki/",
   },
-  {
-    id = "latchkey_auto",
-    workflow = "latchkey",
-    mode = "auto",
-    policy = "auto",
-    mode_badge = "pair",
-    num = "06",
-    name = "Latchkey Auto",
-    icon = "agent",
-    hl = "AVimBrandTeal",
-    hotkey = "6",
-    supports_mode = false,
-    supports_policy = true,
-    idle_hint = "smart guard",
-  },
-  {
-    id = "latchkey_allow",
-    workflow = "latchkey",
-    mode = "allow_all",
-    policy = "allow_all",
-    mode_badge = "pair",
-    num = "07",
-    name = "Latchkey Allow",
-    icon = "agent",
-    hl = "AVimBrandTeal",
-    hotkey = "7",
-    supports_mode = false,
-    supports_policy = true,
-    idle_hint = "approve all",
-  },
-  {
-    id = "latchkey_safe",
-    workflow = "latchkey",
-    mode = "conservative",
-    policy = "conservative",
-    mode_badge = "pair",
-    num = "08",
-    name = "Latchkey Safe",
-    icon = "agent",
-    hl = "AVimBrandTeal",
-    hotkey = "8",
-    supports_mode = false,
-    supports_policy = true,
-    idle_hint = "read & test",
-  },
 }
 
 local wired = false
@@ -132,31 +86,17 @@ local dock_states = {} -- bufnr -> state table
 
 local truncate_display = board.truncate_display
 
-local function resolve_auditor_cli(snap)
-  if type(snap.roles.auditor) == "string" and snap.roles.auditor ~= "" then
-    return snap.roles.auditor
-  end
-  local main_id = snap.roles.main
-  if snap.profile ~= "solo" then
-    local runnable = agent.runnable_profiles()
-    for _, name in ipairs(runnable) do
-      if name ~= main_id then
-        return name
+local function resolve_role_cli(role, snap)
+  local ap = package.loaded["agent-powers"]
+  if role == "auditor" then
+    if type(ap) == "table" and type(ap.resolve_role) == "function" then
+      local avoid = snap.profile ~= "solo" and snap.roles.main or nil
+      local a = ap.resolve_role("auditor", avoid, { roles = snap.roles, profile = snap.profile })
+      if type(a) == "string" and a ~= "" then
+        return a
       end
     end
-  end
-  return main_id or "auto"
-end
-
-local function resolve_role_cli(role, snap)
-  if role == "auditor" then
-    return resolve_auditor_cli(snap)
-  elseif role == "doer" then
-    local lk = type(snap.latchkey) == "table" and snap.latchkey or {}
-    return lk.doer or snap.roles.main or "auto"
-  elseif role == "watcher" then
-    local lk = type(snap.latchkey) == "table" and snap.latchkey or {}
-    return lk.watcher or snap.roles.helper or snap.roles.main or "auto"
+    return snap.roles.auditor or snap.roles.main or "auto"
   elseif role == "wiki" then
     return snap.roles.wiki or snap.roles.main or "auto"
   elseif type(role) == "string" and type(snap.roles[role]) == "string" and snap.roles[role] ~= "" then
@@ -189,7 +129,7 @@ function M.entries()
       local wf = vim.b[item.bufnr].avim_workflow
       if type(wf) == "string" and wf ~= "" then
         local wdef = wf_by_name[wf]
-        local fixed_simple = wdef and wdef.supports_mode == false and not wdef.supports_policy
+        local fixed_simple = wdef and wdef.supports_mode == false
         local wf_mode = fixed_simple and "simple" or (vim.b[item.bufnr].avim_workflow_mode or "preset")
         running_wfs[wf .. ":" .. wf_mode] = item.bufnr
       end
@@ -213,8 +153,6 @@ function M.entries()
       hl = def.hl,
       hotkey = def.hotkey,
       supports_mode = def.supports_mode,
-      supports_policy = def.supports_policy == true,
-      policy = def.policy,
       idle_hint = def.idle_hint,
       mode = def.mode,
       mode_badge = def.mode_badge,
@@ -294,7 +232,6 @@ local function render_dock(buf, win, state)
   end
 
   local win_w = math.max(22, vim.api.nvim_win_get_width(win))
-  local win_h = math.max(10, vim.api.nvim_win_get_height(win))
   local inner_w = math.max(16, win_w - 4)
   local pad = "  "
 
@@ -366,9 +303,7 @@ local function render_dock(buf, win, state)
       local dot = entry.running and "●" or "○"
       local dot_hl = entry.running and "AVimBadgeActive" or "AVimSubtle"
       local mode_tag = entry.mode_badge or (entry.mode == "preset" and "team" or "solo")
-      local mode_hl = ((entry.supports_mode and entry.mode == "preset") or (entry.supports_policy and entry.mode == "auto"))
-          and "AVimBrandTeal"
-        or "AVimMuted"
+      local mode_hl = (entry.supports_mode and entry.mode == "preset") and "AVimBrandTeal" or "AVimMuted"
       local prefix = dot .. "  "
       local name_max = math.max(6, inner_w - vim.fn.strdisplaywidth(prefix) - vim.fn.strdisplaywidth(mode_tag) - 2)
       local name_txt = truncate_display(entry.name, name_max)
@@ -446,7 +381,6 @@ local function render_dock(buf, win, state)
 
   push_blank()
 
-  vim.b[buf].loong_card_top_offset = nil
   board.render(buf, state.ns, lines, spans_by_row)
   state.row_entries = row_entries
   state.nav_items = nav_items
@@ -472,6 +406,9 @@ end
 
 ---Refresh every open Workflow List buffer.
 function M.refresh_all()
+  if type(vim.v.exiting) == "number" then
+    return
+  end
   for buf, state in pairs(dock_states) do
     if not vim.api.nvim_buf_is_valid(buf) then
       dock_states[buf] = nil
@@ -494,6 +431,7 @@ function M.close()
   if #vim.api.nvim_tabpage_list_wins(0) > 1 then
     pcall(vim.api.nvim_win_close, win, true)
   else
+    pcall(vim.api.nvim_set_option_value, "winfixbuf", false, { scope = "local", win = win })
     vim.cmd("enew")
   end
   return true
@@ -515,13 +453,12 @@ local function launch_entry(entry, opts)
   end
   local wf_id = entry.workflow or entry.id
   if opts.init and wf_id == "wiki" and type(wf_mod.wiki_init) == "function" then
-    wf_mod.wiki_init()
+    local init_opts = opts.keep_workflow_dock and { keep_workflow_dock = true, dedicated_tab = false } or {}
+    wf_mod.wiki_init(init_opts)
     return true
   end
   local launch_opts = {}
-  if entry.supports_policy then
-    launch_opts.policy = opts.policy or entry.policy or entry.mode
-  elseif entry.supports_mode then
+  if entry.supports_mode then
     launch_opts.mode = opts.mode or entry.mode
   end
   if opts.keep_workflow_dock then
@@ -589,6 +526,9 @@ function M.open(opts)
   lwo("cursorline", true)
   lwo("wrap", false)
   lwo("winfixwidth", true)
+  if side == "left" then
+    lwo("winfixbuf", true)
+  end
   lwo("winhighlight", "Normal:AVimDockNormal,NormalNC:AVimDockNormalNC,EndOfBuffer:AVimDockEndOfBuffer")
 
   local ns = vim.api.nvim_create_namespace("avim_workflow_dock_" .. buf)
@@ -704,7 +644,7 @@ function M.open(opts)
         {
           title = "Workflows",
           items = {
-            { key = "<CR> / o / l", desc = "Launch highlighted workflow" },
+            { key = "↵ / o / l", desc = "Launch highlighted workflow" },
             { key = "1 - 9", desc = "Instant launch workflow #1 - #9" },
             { key = "s / f", desc = "Launch in solo (Fast) mode" },
             { key = "i", desc = "Initialize Wiki vault (on Wiki) or open Role Settings" },
@@ -808,14 +748,18 @@ function M.setup()
     group = group,
     pattern = { "AgentBufferOpen", "AgentBufferExit", "AgentBufferClosed" },
     callback = function()
-      vim.schedule(M.refresh_all)
+      if type(vim.v.exiting) ~= "number" then
+        vim.schedule(M.refresh_all)
+      end
     end,
     desc = "Refresh open aVim Workflow List badges when Agent jobs change",
   })
   vim.api.nvim_create_autocmd("DirChanged", {
     group = group,
     callback = function()
-      vim.schedule(M.refresh_all)
+      if next(dock_states) ~= nil then
+        vim.schedule(M.refresh_all)
+      end
     end,
     desc = "Refresh open aVim Workflow List on directory change",
   })

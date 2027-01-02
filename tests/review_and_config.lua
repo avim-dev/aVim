@@ -216,7 +216,7 @@ local ok_test, test_err = pcall(function()
   assert_true(last_sent_text:find("(HEAD snapshot)", 1, true) ~= nil, "HEAD buffer payload notes HEAD snapshot")
   assert_true(last_sent_text:find("HEAD:", 1, true) == nil, "HEAD buffer payload does not leak bogus HEAD: prefix")
 
-  -- 5a. File-level comment formatting, direct delivery, and sidebar `<leader>ac` smart routing
+  -- 5a. File-level comment formatting, direct delivery, and sidebar `c` / `:AVimReviewFileComment` smart routing
   local file_payload = review.format_file_payload({
     path = "new_name.lua",
     old_path = "old_name.lua",

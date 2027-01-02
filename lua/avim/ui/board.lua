@@ -36,6 +36,64 @@ function M.is_sidebar_ft(ft)
   return SIDEBAR_FTS[ft] == true
 end
 
+local KEY_SYMBOLS = {
+  space = "␣",
+  cr = "↵",
+  enter = "↵",
+  esc = "⎋",
+  tab = "⇥",
+  bs = "←",
+  bar = "|",
+  left = "←",
+  right = "→",
+  up = "↑",
+  down = "↓",
+}
+
+---Format Vim key notation into crisp display symbols matching which-key (`␣`, `↵`, `⎋`, `⇥`, `←`, `⌃x`, `⇧X`),
+---while preserving `<leader>` as-is for readability.
+---@param key string
+---@return string
+function M.format_key(key)
+  local s = tostring(key or "")
+  return (s:gsub("<([^>%s]+)>", function(tok)
+    local low = tok:lower()
+    if low == "leader" or low == "localleader" then
+      return "<" .. tok .. ">"
+    end
+    if KEY_SYMBOLS[low] then
+      return KEY_SYMBOLS[low]
+    end
+    local rest = tok
+    local mods = {}
+    local has_shift = false
+    while true do
+      local m, tail = rest:match("^([CcMmAaSs])%-(.+)$")
+      if not m then
+        break
+      end
+      local ml = m:lower()
+      if ml == "c" then
+        mods[#mods + 1] = "⌃"
+      elseif ml == "m" or ml == "a" then
+        mods[#mods + 1] = "⌥"
+      elseif ml == "s" then
+        mods[#mods + 1] = "⇧"
+        has_shift = true
+      end
+      rest = tail
+    end
+    if #mods == 0 then
+      return "<" .. tok .. ">"
+    end
+    local base = KEY_SYMBOLS[rest:lower()]
+    if not base then
+      base = (has_shift and rest:match("^%a$")) and rest:upper() or rest
+    end
+    return table.concat(mods) .. base
+  end))
+end
+
 ---Truncate `text` to at most `max_w` terminal display cells, appending `…` when clipped (CJK/Unicode safe).
 ---@param text string
 ---@param max_w integer
@@ -197,6 +255,37 @@ function M.open_centered_float(buf, opts)
   return win
 end
 
+---Bind unified modal close & focus-trap keys on a floating dialog/popup buffer.
+---Always binds `q`, `<Esc>` (or `opts.esc_fn`), and `<C-c>`, and traps `<C-h/j/k/l>`
+---by default (`opts.trap_nav ~= false`) so global window navigation cannot escape a modal.
+---@param buf integer
+---@param close_fn fun()
+---@param opts? { esc_fn?: fun(), trap_nav?: boolean, extra_close_keys?: string[], close_on_leave?: boolean }
+function M.bind_modal_keys(buf, close_fn, opts)
+  opts = opts or {}
+  local bopts = { buffer = buf, silent = true, nowait = true }
+  vim.keymap.set("n", "q", close_fn, bopts)
+  vim.keymap.set("n", "<Esc>", type(opts.esc_fn) == "function" and opts.esc_fn or close_fn, bopts)
+  vim.keymap.set("n", "<C-c>", close_fn, bopts)
+  if opts.trap_nav ~= false then
+    for _, k in ipairs({ "<C-h>", "<C-j>", "<C-k>", "<C-l>" }) do
+      vim.keymap.set("n", k, function() end, bopts)
+    end
+  end
+  for _, k in ipairs(opts.extra_close_keys or {}) do
+    vim.keymap.set("n", k, close_fn, bopts)
+  end
+  if opts.close_on_leave == true then
+    vim.api.nvim_create_autocmd("WinLeave", {
+      buffer = buf,
+      once = true,
+      callback = function()
+        vim.schedule(close_fn)
+      end,
+    })
+  end
+end
+
 ---Show buffer-local keymap help: uses `which-key` live popup in interactive UIs when loaded,
 ---falling back to a compact centered float offline, headless, or when `which-key` is disabled.
 ---@param opts { title: string, sections: table[], ns?: string, key_width?: integer, extra_close_keys?: string[], prefer_which_key?: boolean }
@@ -235,14 +324,14 @@ function M.show_keymap_help(opts)
     for _, item in ipairs(sec.items or {}) do
       push({
         { "    " },
-        { item.key, "AVimKey", key_w },
+        { M.format_key(item.key), "AVimKey", key_w },
         { "  " },
-        { item.desc, "AVimLabel" },
+        { M.format_key(item.desc), "AVimLabel" },
       })
     end
   end
   lines[#lines + 1] = ""
-  push({ { "  " }, { "Press ?, q, or <Esc> to close", "AVimMuted" } })
+  push({ { "  " }, { "Press ?, q, or ⎋ to close", "AVimMuted" } })
 
   M.render(buf, ns, lines, spans_by_row)
   local win = M.open_centered_float(buf, {
@@ -257,22 +346,13 @@ function M.show_keymap_help(opts)
       pcall(vim.api.nvim_win_close, win, true)
     end
   end
-  local bopts = { buffer = buf, silent = true, nowait = true }
-  for _, k in ipairs({ "q", "<Esc>", "<CR>", "?" }) do
-    vim.keymap.set("n", k, close, bopts)
-  end
-  for _, k in ipairs({ "<C-h>", "<C-j>", "<C-k>", "<C-l>" }) do
-    vim.keymap.set("n", k, function() end, bopts)
-  end
+  local extra = { "<CR>", "?" }
   for _, k in ipairs(opts.extra_close_keys or {}) do
-    vim.keymap.set("n", k, close, bopts)
+    extra[#extra + 1] = k
   end
-  vim.api.nvim_create_autocmd("WinLeave", {
-    buffer = buf,
-    once = true,
-    callback = function()
-      vim.schedule(close)
-    end,
+  M.bind_modal_keys(buf, close, {
+    extra_close_keys = extra,
+    close_on_leave = true,
   })
   return win, buf
 end

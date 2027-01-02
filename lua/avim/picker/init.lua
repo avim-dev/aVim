@@ -1,9 +1,8 @@
--- Thin picker adapter for LazyVim-aligned Quick Open (`<leader><space>`), File (`<leader>f*`),
--- and Search (`<leader>s*`) workflows. Backed by `folke/snacks.nvim` (`snacks.picker`),
--- with lightweight native Neovim fallbacks when offline or headless.
+-- Thin picker adapter for File (`<leader>f*`) and Search (`<leader>s*`) workflows.
+-- Backed by `folke/snacks.nvim` (`snacks.picker`), with lightweight native Neovim fallbacks
+-- when offline or headless.
 
 local fs = require("avim.core.fs")
-local icons = require("avim.ui.icons")
 local platform = require("avim.core.platform")
 local project = require("avim.core.project")
 
@@ -31,182 +30,6 @@ local function select_fallback(prompt, items, format_fn, on_choose)
     end
   end)
   return true
-end
-
----Build pinned quick-launch entries for installed CLI Agents and defined Workflows.
----@param root? string
----@return table[]
-function M.quick_items(root)
-  root = platform.normalize(root or project.root())
-  local items = {}
-  local agent_icon = icons.get("agent")
-  local wf_icon = icons.get("workflow")
-
-  local ok_ad, agent_dock = pcall(require, "avim.ui.agent_dock")
-  if ok_ad and type(agent_dock) == "table" and type(agent_dock.scan) == "function" then
-    local scan = agent_dock.scan()
-    for _, entry in ipairs(scan.installed or {}) do
-      local tags = {}
-      if entry.running then
-        tags[#tags + 1] = "running"
-      end
-      if entry.is_default then
-        tags[#tags + 1] = "Main"
-      end
-      local suffix = #tags > 0 and (" · " .. table.concat(tags, " · ")) or ""
-      local detail = entry.id .. suffix
-      local brand_hl = entry.hl or "AVimStatusAgent"
-      items[#items + 1] = {
-        kind = "agent",
-        id = entry.id,
-        entry = entry,
-        icon = agent_icon,
-        icon_hl = brand_hl,
-        label = entry.name,
-        detail = detail,
-        badge = "Agent",
-        badge_hl = brand_hl,
-        text = ("%s %s (%s)%s"):format(agent_icon, entry.name, entry.id, suffix),
-        preview = {
-          text = table.concat({
-            "CLI Agent:  " .. entry.name .. " (" .. entry.id .. ")",
-            "Vendor:     " .. tostring(entry.vendor or "CLI"),
-            "Status:     " .. (entry.running and "Running" or "Installed · Ready"),
-            "Role:       " .. (entry.is_default and "Main (Default)" or "Available"),
-            "Workspace:  " .. root,
-            "",
-            "Press <Enter> to launch Agent",
-          }, "\n"),
-          ft = "markdown",
-        },
-        run = function(action)
-          local is_dash = vim.bo.filetype == "avim-dashboard"
-          if is_dash and action ~= "split" and action ~= "tab" then
-            local ok_ab, ab = pcall(require, "agent-buffer")
-            if ok_ab and type(ab.open) == "function" then
-              if not entry.configured and type(ab.ensure_profile) == "function" then
-                ab.ensure_profile(entry.id, { cmd = { entry.spawn_cmd or entry.id } })
-              end
-              local bufnr = ab.open(entry.id, { smods = {}, cwd = root })
-              if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
-                require("avim.agent").mark_focused(bufnr)
-              end
-              return
-            end
-          end
-          local open_mode = action == "tab" and "tab" or (action == "split" and "hsplit" or "vsplit")
-          agent_dock.launch(entry, { mode = open_mode })
-        end,
-      }
-    end
-  end
-
-  local ok_wd, workflow_dock = pcall(require, "avim.ui.workflow_dock")
-  if ok_wd and type(workflow_dock) == "table" and type(workflow_dock.entries) == "function" then
-    for _, entry in ipairs(workflow_dock.entries()) do
-      local badge = entry.mode_badge or entry.mode or "solo"
-      local status = entry.running and " · running" or ""
-      local detail = ("%s · %s%s"):format(badge, entry.cli or "auto", status)
-      local is_user = entry.builtin == false
-      local wf_hl = is_user and "AVimBrandCyan" or "AVimStatusWorkflow"
-      items[#items + 1] = {
-        kind = "workflow",
-        id = entry.id,
-        entry = entry,
-        icon = wf_icon,
-        icon_hl = wf_hl,
-        label = entry.name,
-        detail = detail,
-        badge = is_user and "User WF" or "Workflow",
-        badge_hl = wf_hl,
-        text = ("%s %s · %s (%s)%s"):format(wf_icon, entry.name, badge, entry.cli or "auto", status),
-        preview = {
-          text = table.concat({
-            "Workflow:  " .. entry.name .. (is_user and " (User Workflow)" or " (Built-in)"),
-            "Mode:      " .. tostring(entry.mode or "simple") .. " (" .. tostring(badge) .. ")",
-            "CLI:       " .. tostring(entry.cli or "auto"),
-            "Status:    " .. (entry.running and "Running" or "Ready"),
-            "Summary:   " .. tostring(entry.idle_hint or "-"),
-            "",
-            "Press <Enter> to launch Workflow",
-          }, "\n"),
-          ft = "markdown",
-        },
-        run = function()
-          local ok_wf, wf_mod = pcall(require, "avim.workflow")
-          if ok_wf and type(wf_mod.open_workflow) == "function" then
-            wf_mod.open_workflow(entry.workflow or entry.id, {
-              root = root,
-              mode = entry.supports_mode and entry.mode or nil,
-              policy = entry.supports_policy and (entry.policy or entry.mode) or nil,
-            })
-          end
-        end,
-      }
-    end
-  end
-
-  return items
-end
-
----Quick Open (`<leader><space>` / `:AVimQuickOpen`): centered 3-pane `snacks.picker`
----pinning installed Agents and defined Workflows at the top of fuzzy project file search.
----@param root? string
-function M.quick_open(root)
-  root = platform.normalize(root or project.root())
-  local pinned = M.quick_items(root)
-  local sp = get_snacks_picker()
-  if sp then
-    return sp({
-      title = "Quick Open",
-      cwd = root,
-      hidden = true,
-      multi = {
-        {
-          finder = function()
-            return pinned
-          end,
-        },
-        { source = "files", cwd = root, hidden = true },
-      },
-      format = function(item, picker)
-        if item.kind == "agent" or item.kind == "workflow" then
-          return {
-            { (item.icon or " ") .. " ", item.icon_hl or "AVimTitle" },
-            { item.label or item.text, "AVimLabel" },
-            { "  " .. (item.detail or ""), "AVimMuted" },
-          }
-        end
-        return require("snacks.picker.format").file(item, picker)
-      end,
-      preview = function(ctx)
-        if ctx.item and (ctx.item.kind == "agent" or ctx.item.kind == "workflow") then
-          return require("snacks.picker.preview").preview(ctx)
-        end
-        return require("snacks.picker.preview").file(ctx)
-      end,
-      confirm = function(picker, item, action)
-        if not item then
-          return
-        end
-        if type(item.run) == "function" then
-          picker:close()
-          local mode = action and action.name or nil
-          vim.schedule(function()
-            item.run(mode)
-          end)
-          return
-        end
-        require("snacks.picker.actions").jump(picker, item, action)
-      end,
-    })
-  end
-
-  return select_fallback("Quick Open", pinned, function(it) return it.text end, function(it)
-    if type(it.run) == "function" then
-      it.run()
-    end
-  end)
 end
 
 ---Find and open a file in the project (`<leader>ff` / `:AVimFiles`).
@@ -484,7 +307,7 @@ function M.is_file_buffer(buf)
   return true
 end
 
----Switch between open listed file buffers (`<leader>,` / `<leader>fb` / `:AVimBuffers`).
+---Switch between open listed file buffers (`<leader>fb` / `:AVimBuffers`).
 ---Excludes Agent terminal buffers so picking files never replaces code panes with Agent terminals
 ---(`<C-h/j/k/l>` window navigation and `]a`/`[a` Agent cycling remain unaffected).
 function M.buffers()
@@ -516,7 +339,6 @@ function M.buffers()
 end
 
 function M.setup()
-  vim.api.nvim_create_user_command("AVimQuickOpen", function() M.quick_open() end, { desc = "Quick open installed Agents, Workflows, and project files" })
   vim.api.nvim_create_user_command("AVimFiles", function() M.files() end, { desc = "Find and open file in project" })
   vim.api.nvim_create_user_command("AVimRecent", function() M.recent() end, { desc = "Find recently opened files" })
   vim.api.nvim_create_user_command("AVimConfigFiles", function() M.config_files() end, { desc = "Find files in aVim config" })
@@ -537,10 +359,6 @@ function M.setup()
 
   local actions = require("avim.core.actions")
   local map_default = require("avim.core.keymaps").map_default
-
-  actions.map("n", "<leader><space>", "<cmd>AVimQuickOpen<cr>", { group = "Editor & System", module = "picker", desc = "Quick open", label = "Quick open: Agents, Workflows & Files (<leader><space>)", cmd = "AVimQuickOpen" })
-  actions.map("n", "<leader>/", "<cmd>AVimGrep<cr>", { group = "Editor & System", module = "picker", desc = "Grep", label = "Grep text across project (:AVimGrep)", cmd = "AVimGrep" })
-  actions.map("n", "<leader>,", "<cmd>AVimBuffers<cr>", { group = "Editor & System", module = "picker", desc = "Buffers", label = "Switch open buffer (:AVimBuffers)", cmd = "AVimBuffers" })
 
   actions.map("n", "<leader>ff", "<cmd>AVimFiles<cr>", { group = "Editor & System", module = "picker", desc = "Find", label = "Find files (:AVimFiles)", cmd = "AVimFiles" })
   actions.map("n", "<leader>fr", "<cmd>AVimRecent<cr>", { group = "Editor & System", module = "picker", desc = "Recent", label = "Recent files (:AVimRecent)", cmd = "AVimRecent" })
