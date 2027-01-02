@@ -310,11 +310,28 @@ function M.stage_file(entry_or_path, root, fallback_entry, on_refresh)
   return true
 end
 
+local function reload_loaded_buffer(abs_path)
+  local target_key = platform.path_key(abs_path)
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) and vim.api.nvim_buf_is_loaded(b) then
+      local bname = vim.api.nvim_buf_get_name(b)
+      if bname ~= "" and platform.path_key(bname) == target_key then
+        pcall(vim.api.nvim_buf_call, b, function()
+          vim.cmd("silent! edit!")
+        end)
+      end
+    end
+  end
+end
+
 local function restore_from_head(root, target_path)
   local ok, _, err = git_system(root, { "restore", "--source=HEAD", "--staged", "--worktree", "--", target_path })
   if not ok then
     git_system(root, { "reset", "HEAD", "--", target_path })
     ok, _, err = git_system(root, { "checkout", "HEAD", "--", target_path })
+  end
+  if ok then
+    reload_loaded_buffer(platform.normalize((root .. "/" .. target_path):gsub("/+$", "")))
   end
   return ok, err
 end
@@ -462,16 +479,18 @@ function M.revert_file(entry_or_path, root, fallback_entry, opts, on_refresh)
   end
 
   local warn_unsaved = has_modified_buffer(root, { rel_path, old_path })
-  local confirm_label = warn_unsaved
-      and ("Revert changes in %s (DISCARDS unsaved buffer edits!)"):format(label)
-    or ("Revert changes in " .. label)
+  local msg = warn_unsaved
+      and (label .. "\nDiscards unsaved buffer edits!")
+    or label
 
-  vim.ui.select({
-    { id = "cancel", label = "Cancel" },
-    { id = "confirm", label = confirm_label },
-  }, {
-    prompt = warn_unsaved and "Unsaved buffer edits detected — confirm revert:" or "Confirm revert:",
-    format_item = function(item) return item.label end,
+  require("avim.ui.dialogs").confirm({
+    title = "Revert File",
+    message = msg,
+    default_id = "cancel",
+    choices = {
+      { id = "confirm", label = "Revert", key = "y", hl = "AVimBadgeError" },
+      { id = "cancel", label = "Cancel", key = "n", hl = "AVimMuted" },
+    },
   }, function(choice)
     if choice and choice.id == "confirm" then
       do_revert()

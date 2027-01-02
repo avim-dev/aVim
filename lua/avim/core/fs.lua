@@ -1,36 +1,8 @@
--- Safe buffer opening, atomic file writes, and local plugin directory scanning for aVim.
+-- Safe buffer opening and atomic file writes for aVim.
 
 local platform = require("avim.core.platform")
 
 local M = {}
-
----List valid standalone local plugin directory names under `<user_dir>/local/` (containing a `lua/` folder).
----@param udir? string
----@return string[]
-function M.list_local_plugin_dirs(udir)
-  local local_dir = platform.normalize((udir or platform.user_dir()) .. "/local")
-  if vim.fn.isdirectory(local_dir) ~= 1 then
-    return {}
-  end
-  local uv = vim.uv or vim.loop
-  local out = {}
-  local h = uv.fs_scandir(local_dir)
-  if h then
-    while true do
-      local name = uv.fs_scandir_next(h)
-      if not name then
-        break
-      end
-      -- Use isdirectory() rather than raw scandir type so Windows junctions and symlinks are included
-      local sub = local_dir .. "/" .. name
-      if name:sub(1, 1) ~= "." and vim.fn.isdirectory(sub) == 1 and vim.fn.isdirectory(sub .. "/lua") == 1 then
-        out[#out + 1] = name
-      end
-    end
-  end
-  table.sort(out)
-  return out
-end
 
 ---Open a file safely in `win` (default current window), reusing an already-open buffer for that path
 ---instead of calling `:edit` again (avoids E37 or silent confirm-save on unsaved buffers).

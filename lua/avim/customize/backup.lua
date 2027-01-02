@@ -7,14 +7,12 @@ local M = {}
 
 local USER_CONFIG_TEMPLATE = {
   "-- Declarative aVim configuration (loaded BEFORE aVim initializes).",
-  "-- Return a table with options / modules / extras / workflows / agent_powers / core_plugin_opts overrides.",
+  "-- Return a table with options / modules / extras / agent_powers / core_plugin_opts overrides.",
   "return {",
   "  -- options = { mouse = true, clipboard = true },",
   "  -- modules = { review = true, picker = true, gitsigns = true },",
-  "  -- extras = { test = false, debug = false, ['which-key'] = false },",
-  "  -- workflows = {},",
+  "  -- extras = { test = false, debug = false, ['which-key'] = true },",
   "  -- agent_powers = { default_workflow = 'sdd' },",
-  "  -- plugin_creator = { plugin_opts = {} },",
   "  -- core_plugin_opts = {},",
   "}",
 }
@@ -32,18 +30,6 @@ local MAX_PRE_ROLLBACK_BACKUPS = 10
 
 local snap_seq = 0
 local last_restored_snap = {}
-
-function M.read_binary(path)
-  local uv = vim.uv or vim.loop
-  local fd = uv.fs_open(path, "r", 438)
-  if not fd then
-    return nil
-  end
-  local stat = uv.fs_fstat(fd)
-  local data = stat and stat.size > 0 and uv.fs_read(fd, stat.size, 0) or ""
-  uv.fs_close(fd)
-  return data
-end
 
 function M.copy_file_binary(src, dst)
   local parent = vim.fs.dirname(dst)
@@ -75,16 +61,18 @@ function M.scan_all_files(dir)
       if not name then
         break
       end
-      local abs = abs_dir .. "/" .. name
-      local rel = rel_prefix == "" and name or (rel_prefix .. "/" .. name)
-      if typ == nil then
-        local st = uv.fs_stat(abs)
-        typ = st and st.type or nil
-      end
-      if typ == "directory" then
-        walk(abs, rel)
-      elseif typ == "file" then
-        out[#out + 1] = rel
+      if name ~= ".git" then
+        local abs = abs_dir .. "/" .. name
+        local rel = rel_prefix == "" and name or (rel_prefix .. "/" .. name)
+        if typ == nil then
+          local st = uv.fs_stat(abs)
+          typ = st and st.type or nil
+        end
+        if typ == "directory" then
+          walk(abs, rel)
+        elseif typ == "file" then
+          out[#out + 1] = rel
+        end
       end
     end
   end
@@ -186,7 +174,7 @@ local function prune_backups(broot)
   for _, entry in ipairs(entries) do
     local norm = platform.normalize(entry)
     local base = vim.fs.basename(norm)
-    if base:sub(1, 1) ~= "." then
+    if base:sub(1, 1) ~= "." and not base:match("%.tmp$") then
       if norm:match("%-pre%-rollback$") then
         pre_rb[#pre_rb + 1] = norm
       else
@@ -259,7 +247,8 @@ local function replace_user_dir_from_snapshot(snapshot_dir, udir)
     return false, "backup snapshot is empty — refusing to wipe lua/user/"
   end
   local uv = vim.uv or vim.loop
-  local stage_dir = platform.normalize(vim.fn.tempname())
+  vim.fn.mkdir(vim.fs.dirname(udir), "p")
+  local stage_dir = platform.normalize(udir .. ".stage-" .. tostring(uv.hrtime()))
   vim.fn.mkdir(stage_dir .. "/plugins", "p")
   local copied = M.copy_tree(snapshot_dir, stage_dir)
   local staged_count = #M.scan_all_files(stage_dir)
@@ -341,7 +330,7 @@ function M.restore_latest_backup(udir, opts)
   for i = #entries, 1, -1 do
     local norm = platform.normalize(entries[i])
     local base = vim.fs.basename(norm)
-    if base:sub(1, 1) ~= "." and not norm:match("%-pre%-rollback$") then
+    if base:sub(1, 1) ~= "." and not base:match("%.tmp$") and not norm:match("%-pre%-rollback$") then
       if not cursor or base < cursor then
         target = norm
         break

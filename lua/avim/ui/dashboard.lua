@@ -14,27 +14,12 @@ local workflow_dock = require("avim.ui.workflow_dock")
 
 local M = {}
 
-local SPACER_FT = "avim-spacer"
-
-local function is_sidebar_ft(ft)
-  return ft == "NvimTree" or ft == "neo-tree" or ft == agent_dock.FILETYPE or ft == workflow_dock.FILETYPE or ft == SPACER_FT
-end
+local is_sidebar_ft = board.is_sidebar_ft
 
 local function close_tree_in_tab(tab)
-  local ok_api, api = pcall(require, "nvim-tree.api")
-  if ok_api and type(api) == "table" and type(api.tree) == "table" and type(api.tree.close) == "function" then
-    if tab == vim.api.nvim_get_current_tabpage() then
-      pcall(api.tree.close)
-      return
-    end
-  end
-  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
-    if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
-      local b = vim.api.nvim_win_get_buf(w)
-      if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == "NvimTree" and #vim.api.nvim_tabpage_list_wins(tab) > 1 then
-        pcall(vim.api.nvim_win_close, w, true)
-      end
-    end
+  local ok_exp, explorer = pcall(require, "avim.explorer")
+  if ok_exp and type(explorer.close_in_tab) == "function" then
+    pcall(explorer.close_in_tab, tab)
   end
 end
 
@@ -111,9 +96,9 @@ function M.dismiss_cockpit(opts)
   if keep_win and vim.api.nvim_win_is_valid(keep_win) then
     pcall(vim.api.nvim_set_current_win, keep_win)
   end
-  local cf = package.loaded["loong.card_frame"]
-  if type(cf) == "table" and type(cf.update) == "function" then
-    vim.schedule(cf.update)
+  local loong = package.loaded["loong"]
+  if type(loong) == "table" and type(loong.refresh_chrome) == "function" then
+    vim.schedule(loong.refresh_chrome)
   end
 end
 
@@ -143,13 +128,14 @@ local A_COL_LIMIT = 9
 
 -- Restrained "A BRIEF HISTORY OF THE AI BOOM" timeline (chronological order; muted unified spine)
 local AI_TIMELINE = {
-  { year = "1986", label = "Backpropagation",  dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
-  { year = "2012", label = "AlexNet",          dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
-  { year = "2022", label = "ChatGPT moment",   dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
-  { year = "2025", label = "DeepSeek moment",  dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
-  { year = "2025", label = "Claude Code",      dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
-  { year = "2026", label = "aVim released",    dot_hl = "AVimBrandGreen",     year_hl = "AVimBrandGreen",     label_hl = "AVimBrandWord" },
-  { year = "????", label = "AGI is coming...", dot_hl = "AVimTimelineFuture", year_hl = "AVimTimelineFuture", label_hl = "AVimTimelineFutureItalic" },
+  { year = "1986", label = "Backpropagation",      dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2012", label = "AlexNet",              dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2016", label = "AlphaGo win",          dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2022", label = "ChatGPT moment",       dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2025", label = "DeepSeek moment",      dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2025", label = "Claude Code released", dot_hl = "AVimTimelineDot",    year_hl = "AVimTimelineYear",   label_hl = "AVimLabel" },
+  { year = "2026", label = "aVim released",        dot_hl = "AVimBrandGreen",     year_hl = "AVimBrandGreen",     label_hl = "AVimBrandWord" },
+  { year = "????", label = "AGI is coming...",     dot_hl = "AVimTimelineFuture", year_hl = "AVimTimelineFuture", label_hl = "AVimTimelineFutureItalic" },
 }
 
 local function logo_segments(raw_line, row_idx)
@@ -191,28 +177,7 @@ local function logo_segments(raw_line, row_idx)
   return segs
 end
 
-local function truncate_display(text, max_w)
-  local s = tostring(text or "")
-  if vim.fn.strdisplaywidth(s) <= max_w then
-    return s
-  end
-  if max_w <= 1 then
-    return "…"
-  end
-  local out = ""
-  local w = 0
-  local n = vim.fn.strchars(s)
-  for i = 0, n - 1 do
-    local ch = vim.fn.strcharpart(s, i, 1)
-    local cw = vim.fn.strdisplaywidth(ch)
-    if w + cw + 1 > max_w then
-      break
-    end
-    out = out .. ch
-    w = w + cw
-  end
-  return out .. "…"
-end
+local truncate_display = board.truncate_display
 
 ---Pad a list of `{ text, hl }` segments to an exact display width so two-column rows align to the cell.
 ---@param segs table[]
@@ -353,7 +318,6 @@ local function build_timeline_column(right_w)
     rows[#rows + 1] = { { string.rep(" ", right_w) } }
   end
 
-  push_blank()
   local title = "A Brief History of the AI Boom"
   push({
     { truncate_display(title, right_w), "AVimTimelineTitle" },
@@ -379,7 +343,6 @@ local function build_timeline_column(right_w)
     end
   end
 
-  push_blank()
   return rows
 end
 
@@ -517,7 +480,10 @@ local function render_dashboard(buf, win, ns, state_ctx)
   if win_h >= 34 then
     push_blank()
   end
-  local hint = "j/k navigate  ·  Enter select  ·  ? help  ·  q quit"
+  local has_help = require("avim").is_enabled("help")
+  local hint = has_help
+      and "j/k navigate  ·  ↵ select  ·  ? help  ·  q quit"
+    or "j/k navigate  ·  ↵ select  ·  q quit"
   local hint_w = vim.fn.strdisplaywidth(hint)
   local hint_pad = canvas_pad_w + math.max(0, math.floor((comp_w - hint_w) / 2))
   push_segments({ { string.rep(" ", hint_pad) }, { hint, "AVimMuted" } })
@@ -545,8 +511,10 @@ local function render_dashboard(buf, win, ns, state_ctx)
   board.render(buf, ns, lines, spans_by_row)
   state_ctx.row_to_item = row_to_item
 
-  -- Park the terminal cursor unobtrusively at the bottom-left empty margin so no white block mars the selection frame
-  pcall(vim.api.nvim_win_set_cursor, win, { #lines, 0 })
+  -- Keep single-screen Dashboard anchored at topline=1 and park cursor unobtrusively on bottom-left margin
+  pcall(vim.api.nvim_win_call, win, function()
+    vim.fn.winrestview({ topline = 1, lnum = #lines, col = 0 })
+  end)
 end
 
 ---@param opts? table
@@ -555,23 +523,28 @@ function M.open(opts)
   local win = vim.api.nvim_get_current_win()
   local prev_buf = vim.api.nvim_win_get_buf(win)
   local from_dash = vim.api.nvim_buf_is_valid(prev_buf) and vim.bo[prev_buf].filetype == "avim-dashboard"
+  local use_global_wo = opts.from_startup == true or (not from_dash and not vim.wo[win].number and vim.go.number)
   local saved_wo = from_dash and vim.b[prev_buf].avim_dash_saved_wo or {
-    number = vim.wo[win].number,
-    relativenumber = vim.wo[win].relativenumber,
-    signcolumn = vim.wo[win].signcolumn,
-    cursorline = vim.wo[win].cursorline,
-    wrap = vim.wo[win].wrap,
+    number = use_global_wo and vim.go.number or vim.wo[win].number,
+    relativenumber = use_global_wo and vim.go.relativenumber or vim.wo[win].relativenumber,
+    signcolumn = use_global_wo and vim.go.signcolumn or vim.wo[win].signcolumn,
+    cursorline = use_global_wo and vim.go.cursorline or vim.wo[win].cursorline,
+    wrap = use_global_wo and vim.go.wrap or vim.wo[win].wrap,
   }
+
+  local function set_local_wo(w, name, val)
+    pcall(vim.api.nvim_set_option_value, name, val, { scope = "local", win = w })
+  end
 
   local buf = board.create_scratch("avim-dashboard")
   vim.b[buf].avim_dash_saved_wo = saved_wo
   vim.api.nvim_set_current_buf(buf)
 
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].cursorline = false -- selection is rendered by the rounded cyan box (never cuts across timeline)
-  vim.wo[win].wrap = false
+  set_local_wo(win, "number", false)
+  set_local_wo(win, "relativenumber", false)
+  set_local_wo(win, "signcolumn", "no")
+  set_local_wo(win, "cursorline", false) -- selection is rendered by the rounded cyan box (never cuts across timeline)
+  set_local_wo(win, "wrap", false)
 
   local leave_group = vim.api.nvim_create_augroup("avim_dashboard_leave", { clear = false })
   vim.api.nvim_clear_autocmds({ group = leave_group, buffer = buf })
@@ -590,18 +563,23 @@ function M.open(opts)
         if ft == "avim-dashboard" or ft == "avim-review-files" or ft == "agent-powers-status" or is_sidebar_ft(ft) then
           return
         end
-        if vim.bo[cur].buftype == "terminal" or agent.is_agent_buf(cur) then
-          vim.wo[win].number = false
-          vim.wo[win].relativenumber = false
-          vim.wo[win].signcolumn = "no"
-          vim.wo[win].cursorline = false
-          vim.wo[win].wrap = false
+        if agent.is_agent_buf(cur) then
+          return
+        end
+        if vim.bo[cur].buftype == "terminal" then
+          set_local_wo(win, "number", false)
+          set_local_wo(win, "relativenumber", false)
+          set_local_wo(win, "signcolumn", "no")
+          set_local_wo(win, "cursorline", false)
+          set_local_wo(win, "wrap", false)
         else
-          vim.wo[win].number = saved_wo.number
-          vim.wo[win].relativenumber = saved_wo.relativenumber
-          vim.wo[win].signcolumn = saved_wo.signcolumn
-          vim.wo[win].cursorline = saved_wo.cursorline
-          vim.wo[win].wrap = saved_wo.wrap
+          set_local_wo(win, "number", saved_wo.number)
+          set_local_wo(win, "relativenumber", saved_wo.relativenumber)
+          set_local_wo(win, "signcolumn", saved_wo.signcolumn)
+          set_local_wo(win, "cursorline", saved_wo.cursorline)
+          if ft ~= "markdown" and ft ~= "md" and ft ~= "mdx" then
+            set_local_wo(win, "wrap", saved_wo.wrap)
+          end
         end
       end)
     end,
@@ -637,6 +615,25 @@ function M.open(opts)
       rerender()
     end,
     desc = "Re-center minimalist aVim Dashboard on terminal resize",
+  })
+  vim.api.nvim_create_autocmd("WinScrolled", {
+    group = resize_group,
+    callback = function()
+      if not vim.api.nvim_buf_is_valid(buf) then
+        return
+      end
+      for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+        if vim.api.nvim_win_is_valid(w) and vim.api.nvim_buf_line_count(buf) <= vim.api.nvim_win_get_height(w) then
+          pcall(vim.api.nvim_win_call, w, function()
+            local view = vim.fn.winsaveview()
+            if view and view.topline and view.topline > 1 then
+              vim.fn.winrestview({ topline = 1 })
+            end
+          end)
+        end
+      end
+    end,
+    desc = "Keep single-screen aVim Dashboard viewport anchored at topline=1",
   })
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = resize_group,
@@ -680,8 +677,17 @@ function M.open(opts)
   -- Smart item-jumping navigation moving the live rounded selection box cleanly
   vim.keymap.set("n", "j", function() move_selection(1) end, bopts)
   vim.keymap.set("n", "<Down>", function() move_selection(1) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelDown>", function() move_selection(1) end, bopts)
   vim.keymap.set("n", "k", function() move_selection(-1) end, bopts)
   vim.keymap.set("n", "<Up>", function() move_selection(-1) end, bopts)
+  vim.keymap.set("n", "<ScrollWheelUp>", function() move_selection(-1) end, bopts)
+  -- Lock viewport on the single-screen Dashboard canvas (prevent scrolling into blank void)
+  for _, scroll_key in ipairs({
+    "<C-d>", "<C-u>", "<C-f>", "<C-b>", "<C-e>", "<C-y>",
+    "<PageDown>", "<PageUp>", "zz", "zt", "zb", "H", "M", "L",
+  }) do
+    vim.keymap.set("n", scroll_key, function() end, bopts)
+  end
   vim.keymap.set("n", "gg", function()
     state_ctx.selected_idx = 1
     rerender()
@@ -693,15 +699,20 @@ function M.open(opts)
   vim.keymap.set("n", "<CR>", run_selected, bopts)
   -- Leave <Space> (<leader>) unbound on Dashboard so pressing <leader> opens which-key without launching a mode.
 
-  -- Mouse click selects the hovered mode box; double-click launches it
+  -- Mouse click selects the hovered mode box (or focuses another split when clicked outside)
   vim.keymap.set("n", "<LeftMouse>", function()
     local pos = vim.fn.getmousepos()
-    if pos and pos.winid == win and pos.line then
+    if not pos then
+      return
+    end
+    if pos.winid == win and pos.line then
       local hit = state_ctx.row_to_item[pos.line]
       if hit and hit ~= state_ctx.selected_idx then
         state_ctx.selected_idx = hit
         rerender()
       end
+    elseif pos.winid and pos.winid ~= 0 and vim.api.nvim_win_is_valid(pos.winid) then
+      pcall(vim.api.nvim_set_current_win, pos.winid)
     end
   end, bopts)
   vim.keymap.set("n", "<2-LeftMouse>", function()
@@ -768,10 +779,16 @@ local function is_stray_dir_buf(buf)
   return bname ~= "" and vim.fn.isdirectory(bname) == 1
 end
 
+local function is_utility_term(buf)
+  return buf ~= nil
+    and vim.api.nvim_buf_is_valid(buf)
+    and (vim.b[buf].avim_bottom_term == true or vim.b[buf].snacks_terminal ~= nil)
+end
+
 local function has_any_real_buffer(ignore_buf)
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if b ~= ignore_buf and vim.api.nvim_buf_is_valid(b) and vim.bo[b].buflisted
-      and not vim.b[b].avim_bottom_term and not is_stray_dir_buf(b)
+      and not is_utility_term(b) and not is_stray_dir_buf(b)
     then
       local bt = vim.bo[b].buftype
       local bname = vim.api.nvim_buf_get_name(b)
@@ -799,7 +816,7 @@ function M.open_if_empty(opts)
   if not opts.force_ui and #vim.api.nvim_list_uis() == 0 then
     return false
   end
-  if type(vim.v.exiting) == "number" and vim.v.exiting ~= 0 then
+  if type(vim.v.exiting) == "number" then
     return false
   end
   if has_any_real_buffer(opts.ignore_buf) then
@@ -807,29 +824,53 @@ function M.open_if_empty(opts)
   end
 
   local tab = vim.api.nvim_get_current_tabpage()
+  close_tree_in_tab(tab)
+
+  local sidebar_fts = {
+    ["avim-agent-dock"] = true,
+    ["avim-workflow-dock"] = true,
+    ["avim-review-files"] = true,
+    ["snacks_picker_list"] = true,
+    ["neo-tree"] = true,
+    ["NvimTree"] = true,
+  }
+
   local wins = {}
   local dash_win = nil
+  local content_win = nil
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
     if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
       wins[#wins + 1] = w
       local b = vim.api.nvim_win_get_buf(w)
-      if vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype == "avim-dashboard" then
+      local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
+      if ft == "avim-dashboard" then
         dash_win = w
+      elseif not content_win and not sidebar_fts[ft] and not vim.wo[w].winfixbuf then
+        content_win = w
       end
     end
   end
 
   if dash_win and #wins == 1 then
+    vim.t[tab].avim_mode = nil
     return false
   end
 
-  local host_win = dash_win or wins[1]
+  local host_win = dash_win or content_win or wins[1]
   if not (host_win and vim.api.nvim_win_is_valid(host_win)) then
     return false
   end
 
+  local cur_win = vim.api.nvim_get_current_win()
+  local keep_float_focus = vim.api.nvim_win_is_valid(cur_win)
+    and vim.api.nvim_win_get_config(cur_win).relative ~= ""
+
+  local pg = package.loaded["avim.ui.pane_group"]
   local stray_bufs = {}
   for _, w in ipairs(wins) do
+    if type(pg) == "table" and type(pg.detach) == "function" then
+      pg.detach(w)
+    end
     if w ~= host_win and vim.api.nvim_win_is_valid(w) then
       local b = vim.api.nvim_win_get_buf(w)
       if vim.api.nvim_buf_is_valid(b) and is_stray_dir_buf(b) then
@@ -846,36 +887,43 @@ function M.open_if_empty(opts)
     stray_bufs[#stray_bufs + 1] = hb
   end
 
-  vim.api.nvim_set_current_win(host_win)
-  M.open()
+  pcall(vim.api.nvim_set_option_value, "winfixbuf", false, { scope = "local", win = host_win })
+  pcall(vim.api.nvim_set_option_value, "winfixwidth", false, { scope = "local", win = host_win })
+  pcall(vim.api.nvim_set_option_value, "winhighlight", "", { scope = "local", win = host_win })
+
+  vim.t[tab].avim_mode = nil
+  if keep_float_focus then
+    vim.api.nvim_win_call(host_win, function()
+      M.open()
+    end)
+  else
+    vim.api.nvim_set_current_win(host_win)
+    M.open()
+  end
   for _, sb in ipairs(stray_bufs) do
     if vim.api.nvim_buf_is_valid(sb) then
       pcall(vim.api.nvim_buf_delete, sb, { force = true })
     end
   end
-  local cf = package.loaded["loong.card_frame"]
-  if type(cf) == "table" and type(cf.update) == "function" then
-    vim.schedule(cf.update)
+  local loong = package.loaded["loong"]
+  if type(loong) == "table" and type(loong.refresh_chrome) == "function" then
+    vim.schedule(loong.refresh_chrome)
   end
   return true
 end
 
 function M.setup()
-  agent_dock.setup()
-  workflow_dock.setup()
   local modes = require("avim.ui.modes")
-  modes.setup()
-  require("avim.ui.settings").setup()
 
   vim.api.nvim_create_user_command("AVimDashboard", function()
     modes.exit_layout()
   end, { desc = "Exit active layout and open the aVim Dashboard" })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>h", "<cmd>AVimDashboard<cr>", {
+  actions.map("n", "<leader>qh", "<cmd>AVimDashboard<cr>", {
     group = "Editor & System",
     module = "dashboard",
-    desc = "Dashboard",
+    desc = "Home",
     label = "Exit active layout and return to Dashboard",
     cmd = "AVimDashboard",
   })
@@ -889,18 +937,22 @@ function M.setup()
         return
       end
       local prev_buf = vim.api.nvim_get_current_buf()
+      local prev_lr = vim.o.lazyredraw
+      vim.o.lazyredraw = true
       local ok_dash, err_dash = pcall(function()
         if target_dir then
           pcall(vim.cmd.cd, vim.fn.fnameescape(target_dir))
           project.invalidate_cache()
         end
-        local dash_buf = M.open()
+        local dash_buf = M.open({ from_startup = true })
         if target_dir and prev_buf ~= dash_buf and vim.api.nvim_buf_is_valid(prev_buf) then
           if is_stray_dir_buf(prev_buf) then
             pcall(vim.api.nvim_buf_delete, prev_buf, { force = true })
           end
         end
       end)
+      vim.o.lazyredraw = prev_lr
+      pcall(vim.cmd, "redraw")
       if not ok_dash then
         vim.notify("aVim: failed to open Dashboard: " .. tostring(err_dash), vim.log.levels.ERROR)
       end
@@ -922,18 +974,27 @@ function M.setup()
   vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout" }, {
     group = group,
     callback = function(ev)
-      if #vim.api.nvim_list_uis() == 0 then
+      if #vim.api.nvim_list_uis() == 0 or modes.is_transitioning() then
         return
       end
       local b = ev.buf
       if b and vim.api.nvim_buf_is_valid(b) then
         local ft = vim.bo[b].filetype
-        if vim.b[b].avim_bottom_term or ft == "avim-dashboard" or is_sidebar_ft(ft) or (vim.bo[b].buftype ~= "" and vim.bo[b].buftype ~= "terminal") then
+        local bt = vim.bo[b].buftype
+        if is_utility_term(b) or ft == "avim-dashboard" or is_sidebar_ft(ft) or (bt ~= "" and bt ~= "terminal") then
           return
+        end
+        if bt == "" and vim.api.nvim_buf_get_name(b) == "" and not vim.bo[b].modified then
+          local lines = vim.api.nvim_buf_get_lines(b, 0, 2, false)
+          if #lines <= 1 and (lines[1] == nil or lines[1] == "") then
+            return
+          end
         end
       end
       vim.schedule(function()
-        M.open_if_empty({ ignore_buf = b })
+        if not modes.is_transitioning() then
+          M.open_if_empty({ ignore_buf = b })
+        end
       end)
     end,
     desc = "Return to aVim Dashboard automatically when the last real buffer is deleted",
@@ -942,7 +1003,7 @@ function M.setup()
   vim.api.nvim_create_autocmd("WinClosed", {
     group = group,
     callback = function(ev)
-      if #vim.api.nvim_list_uis() == 0 then
+      if #vim.api.nvim_list_uis() == 0 or modes.is_transitioning() then
         return
       end
       local closed_win = tonumber(ev.match)
@@ -952,12 +1013,14 @@ function M.setup()
         end
         local b = vim.api.nvim_win_get_buf(closed_win)
         local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
-        if (vim.api.nvim_buf_is_valid(b) and vim.b[b].avim_bottom_term) or ft == "avim-dashboard" or is_sidebar_ft(ft) then
+        if is_utility_term(b) or ft == "avim-dashboard" or is_sidebar_ft(ft) then
           return
         end
       end
       vim.schedule(function()
-        M.open_if_empty()
+        if not modes.is_transitioning() then
+          M.open_if_empty()
+        end
       end)
     end,
     desc = "Return to aVim Dashboard automatically when closing the last editing window leaves only sidebars",

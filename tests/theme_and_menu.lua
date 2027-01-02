@@ -21,6 +21,7 @@ assert_true(avim_root ~= nil, "resolve aVim root")
 local tmp_state = vim.fn.tempname()
 local tmp_repo = vim.fn.tempname()
 vim.g.avim_state_dir = tmp_state
+vim.g.avim_user_dir = tmp_state .. "/empty_user"
 vim.go.loadplugins = true
 vim.g.avim_no_bootstrap = true
 vim.opt.rtp:prepend(avim_root)
@@ -98,16 +99,11 @@ local ok_test, test_err = pcall(function()
 
   -- 3. Searchable aVim Menu fuzzy matching, default visibility of plugin-backed entries, & pre-filtered open
   assert_eq(avim.is_enabled("gitsigns"), true, "gitsigns reported enabled by default")
-  assert_eq(avim.is_enabled("plugin_creator"), true, "plugin_creator reported enabled by default")
   local help = require("avim.ui.help")
   local abuf, awin = help.open()
   local atext = table.concat(vim.api.nvim_buf_get_lines(abuf, 0, -1, false), "\n")
   vim.api.nvim_win_close(awin, true)
   assert_true(atext:find("<leader>gb", 1, true) ~= nil, "enabled gitsigns <leader>gb visible in default aVim Menu")
-  if require("avim.core.actions").plugin_available("plugin-creator", "plugin_creator") then
-    assert_true(atext:find("PluginCreate", 1, true) ~= nil, "enabled plugin_creator :PluginCreate visible in default aVim Menu")
-    assert_true(atext:find("PluginList", 1, true) ~= nil, "enabled plugin_creator :PluginList visible in default aVim Menu")
-  end
   local matched_theme = help.filter_actions("theme")
   assert_true(#matched_theme >= 1, "fuzzy filter 'theme' finds theme switcher")
   local found_theme_entry = false
@@ -131,20 +127,23 @@ local ok_test, test_err = pcall(function()
   assert_true(etext:find("No actions matching", 1, true) ~= nil, "no-match filter displays friendly message")
   vim.api.nvim_win_close(ewin, true)
 
-  -- Live fuzzy Command Center delegates to mini.pick.start when available
-  local orig_mp = package.loaded["mini.pick"]
+  -- Live fuzzy Command Center delegates to snacks.picker when available
+  local orig_snacks = package.loaded["snacks"]
   local picked_opts = nil
-  package.loaded["mini.pick"] = {
-    start = function(p_opts)
-      picked_opts = p_opts
-    end,
+  package.loaded["snacks"] = {
+    picker = setmetatable({}, {
+      __call = function(_, p_opts)
+        picked_opts = p_opts
+      end,
+    }),
   }
   local pbuf, pwin = help.open({ use_picker = true, query = "theme" })
-  package.loaded["mini.pick"] = orig_mp
-  assert_eq(pbuf, nil, "mini.pick mode does not create fallback float")
-  assert_eq(pwin, nil, "mini.pick mode returns nil fallback win")
-  assert_true(picked_opts ~= nil and picked_opts.source and picked_opts.source.name == "aVim Menu", "mini.pick.start invoked with aVim Menu source")
-  assert_true(#picked_opts.source.items >= 1, "mini.pick source populated with matching actions")
+  package.loaded["snacks"] = orig_snacks
+  assert_eq(pbuf, nil, "snacks.picker mode does not create fallback float")
+  assert_eq(pwin, nil, "snacks.picker mode returns nil fallback win")
+  assert_true(picked_opts ~= nil and picked_opts.title == "aVim Menu", "snacks.picker invoked with aVim Menu title")
+  assert_eq(picked_opts.pattern, "theme", "snacks.picker receives initial query pattern")
+  assert_true(#picked_opts.items >= 1, "snacks.picker items populated with actions")
 
   -- 4. Semantic statusline activates over Neovim 0.13's built-in default & Dashboard CLI strip
   assert_eq(
@@ -158,6 +157,8 @@ local ok_test, test_err = pcall(function()
     stl:find("%#AVimStatusMode", 1, true) ~= nil or stl:find("%#LoongFlagMode", 1, true) ~= nil,
     "statusline uses AVimStatusMode or LoongFlagMode highlight"
   )
+  assert_true(stl:find("NORMAL", 1, true) ~= nil, "default statusline displays English NORMAL mode instead of Chinese seal")
+  assert_true(stl:find("%d%d:%d%d") ~= nil, "default statusline displays standard HH:MM time instead of Chinese shichen")
   assert_true(stl:find("%#AVimStatusProjBar#", 1, true) ~= nil, "statusline uses AVimStatusProjBar highlight")
 
   -- Statusline preserves an already-customized statusline (e.g. set by lualine) AND escapes '%' in filenames
@@ -229,8 +230,10 @@ local ok_test, test_err = pcall(function()
     return { { bufnr = run_buf, profile = "claude", status = "running", started_at = 100 } }
   end
   local restarted_called = false
-  ab.restart = function() restarted_called = true end
-  vim.ui.select = function(items, _, cb) cb(items[1]) end
+  ab.restart = function()
+    restarted_called = true
+    return run_buf
+  end
   agent_mod._reset_for_test()
 
   local done_restarted = nil
@@ -238,6 +241,8 @@ local ok_test, test_err = pcall(function()
     on_done = function(ok) done_restarted = ok end,
   })
   assert_eq(prompted, true, "running profile triggers restart prompt")
+  assert_eq(vim.bo[vim.api.nvim_get_current_buf()].filetype, "avim-dialog", "restart prompt opens unified avim-dialog card")
+  vim.api.nvim_feedkeys("y", "x", false)
   assert_eq(restarted_called, true, "confirming prompt restarts running agent")
   assert_eq(done_restarted, true, "on_done reports restarted=true")
 
@@ -290,9 +295,9 @@ local ok_test, test_err = pcall(function()
   vim.wait(3000, function() return async_dirty ~= nil end, 10)
   assert_eq(async_dirty, false, "async updater safety check blocks dirty git working tree")
 
-  -- 7. Strict module disabling hides theme, updater, gitsigns & plugin_creator from aVim Menu, and statusline tracks cd with workspace=false
+  -- 7. Strict module disabling hides theme, updater & gitsigns from aVim Menu, and statusline tracks cd with workspace=false
   avim._reset_for_test()
-  avim.setup({ modules = { theme = false, updater = false, workspace = false, gitsigns = false, plugin_creator = false } })
+  avim.setup({ modules = { theme = false, updater = false, workspace = false, gitsigns = false } })
   assert_eq(next(avim.module_errors), nil, "zero module_errors on re-setup: " .. vim.inspect(avim.module_errors))
   assert_eq(avim.is_enabled("theme"), false, "theme module disabled")
   assert_eq(avim.is_enabled("updater"), false, "updater module disabled")
@@ -302,9 +307,9 @@ local ok_test, test_err = pcall(function()
   assert_true(mtext:find("AVimTheme", 1, true) == nil, "disabled theme hidden from aVim Menu")
   assert_true(mtext:find("AVimUpdate", 1, true) == nil, "disabled updater hidden from aVim Menu")
   assert_true(mtext:find("<leader>gb", 1, true) == nil, "disabled gitsigns hidden from aVim Menu")
-  assert_true(mtext:find("PluginCreate", 1, true) == nil, "disabled plugin_creator hidden from aVim Menu")
 
-  -- Dashboard Settings opens the floating Settings Center and closes cleanly on q
+  -- Dashboard Settings opens the compact 4-tab floating Settings Center and closes cleanly on q
+  local settings_mod = require("avim.ui.settings")
   local dbuf_s = dash.open()
   vim.api.nvim_set_current_buf(dbuf_s)
   vim.api.nvim_feedkeys("s", "mx", false)
@@ -312,9 +317,55 @@ local ok_test, test_err = pcall(function()
   local s_buf = vim.api.nvim_win_get_buf(s_win)
   assert_eq(vim.bo[s_buf].filetype, "avim-settings", "Dashboard `s` opens floating Settings Center")
   local s_text = table.concat(vim.api.nvim_buf_get_lines(s_buf, 0, -1, false), "\n")
-  assert_true(s_text:find("Overview", 1, true) ~= nil and s_text:find("[q] Close", 1, true) ~= nil, "Settings Center renders tabs and exit hint")
+  assert_true(s_text:find("Theme & Colorscheme", 1, true) ~= nil, "Settings Center renders Appearance pane")
   vim.api.nvim_feedkeys("q", "mx", false)
   assert_eq(vim.api.nvim_win_is_valid(s_win), false, "Settings Center closes cleanly on q")
+
+  -- Editor tab omits Quick Utilities (Scratchpad / LazyGit) and ephemeral Git Blame, and spaces controls cleanly;
+  -- System tab merges Plugins (:Lazy), Updates, Health & Customize (and honors legacy tab aliases)
+  local _, ed_buf = settings_mod.open({ tab = "editor" })
+  local ed_lines = vim.api.nvim_buf_get_lines(ed_buf, 0, -1, false)
+  local ed_txt = table.concat(ed_lines, "\n")
+  assert_true(ed_txt:find("Input Mode", 1, true) ~= nil, "Settings Editor tab renders Input Mode")
+  assert_true(ed_txt:find("Scratchpad", 1, true) == nil, "Settings Editor tab omits Scratchpad quick utility")
+  assert_true(ed_txt:find("LazyGit", 1, true) == nil, "Settings Editor tab omits LazyGit quick utility")
+  assert_true(ed_txt:find("Git Blame", 1, true) == nil, "Settings Editor tab omits buffer-local Git Blame")
+  local sec_row, im_row, ln_row = nil, nil, nil
+  for i, l in ipairs(ed_lines) do
+    if l:find("Input & Editing", 1, true) then sec_row = i end
+    if l:find("Input Mode", 1, true) then im_row = i end
+    if l:find("Line Numbers", 1, true) then ln_row = i end
+  end
+  assert_true(sec_row ~= nil and im_row ~= nil and (im_row - sec_row) == 2, "Settings right pane adds 1 breathing row below section headers")
+  assert_true(ln_row ~= nil and (ln_row - im_row) == 1, "Settings sibling controls stay cleanly grouped without double-spacing")
+  settings_mod.close()
+
+  -- Dashboard locks single-screen viewport against <C-d>/<C-f>/<PageDown> scrolling into blank void
+  vim.o.lines = 44
+  vim.o.columns = 120
+  local dbuf_scroll = dash.open()
+  vim.api.nvim_set_current_buf(dbuf_scroll)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-d><C-f><PageDown>", true, false, true), "mx", false)
+  assert_eq(vim.fn.winsaveview().topline, 1, "Dashboard stays anchored at topline=1 on page-scroll keys")
+
+  local _, sys_buf = settings_mod.open({ tab = "plugins" })
+  local sys_txt = table.concat(vim.api.nvim_buf_get_lines(sys_buf, 0, -1, false), "\n")
+  assert_true(sys_txt:find("Plugin Manager", 1, true) ~= nil and sys_txt:find("Update aVim", 1, true) ~= nil and sys_txt:find("Customize aVim", 1, true) ~= nil, "Settings System tab consolidates Plugins, Updates & Customize (and accepts plugins alias)")
+  settings_mod.close()
+
+  -- Settings modal traps <C-h>/<C-l> between panes (never escapes to background) and auto-closes if focus leaves
+  local bg_win = vim.api.nvim_get_current_win()
+  local r_win = settings_mod.open({ tab = "appearance" })
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-h>", true, false, true), "mx", false)
+  local after_ch1 = vim.api.nvim_get_current_win()
+  assert_eq(vim.bo[vim.api.nvim_win_get_buf(after_ch1)].filetype, "avim-settings-nav", "<C-h> from right pane focuses left Settings rail")
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-h>", true, false, true), "mx", false)
+  assert_eq(vim.api.nvim_get_current_win(), after_ch1, "second <C-h> stays trapped inside left Settings rail")
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-l>", true, false, true), "mx", false)
+  assert_eq(vim.api.nvim_get_current_win(), r_win, "<C-l> returns focus to right Settings pane")
+  vim.api.nvim_set_current_win(bg_win)
+  vim.wait(80, function() return not vim.api.nvim_win_is_valid(r_win) end, 10)
+  assert_eq(vim.api.nvim_win_is_valid(r_win), false, "leaving Settings to an outside window auto-closes Settings cleanly")
 
   -- With modules.workspace = false, avim.workspace is NEVER loaded by any other module,
   -- Continue stays strictly scoped to the current project's agents, and cd still refreshes statusline
@@ -380,6 +431,14 @@ local ok_test, test_err = pcall(function()
   local wk_spec_mod = require("avim.extras.which-key")
   local wk_opts = wk_spec_mod[1].opts(wk_spec_mod[1], {})
   assert_true(type(wk_opts.spec) == "table" and #wk_opts.spec >= 6, "which-key consumes canonical actions.which_key_spec()")
+  -- which-key dynamically hides uninstalled CLI sub-keys under `<leader>a{v,s,f,m}*` when at least 1 CLI is runnable
+  local ag_wk = require("avim.agent")
+  local orig_wk_rp = ag_wk.runnable_profiles
+  ag_wk.runnable_profiles = function() return { "claude" }, "claude" end
+  assert_eq(wk_opts.filter({ lhs = " avc" }), true, "which-key keeps runnable CLI sub-key (<leader>avc)")
+  assert_eq(wk_opts.filter({ lhs = " avx" }), false, "which-key hides uninstalled CLI sub-key (<leader>avx)")
+  assert_eq(wk_opts.filter({ lhs = " av " }), true, "which-key always keeps default sub-key (<leader>av<space>)")
+  ag_wk.runnable_profiles = orig_wk_rp
 
   local readme_en = table.concat(vim.fn.readfile(avim_root .. "/README.md"), "\n")
   local readme_zh = table.concat(vim.fn.readfile(avim_root .. "/README.zh-CN.md"), "\n")
@@ -442,25 +501,9 @@ local ok_test, test_err = pcall(function()
     end
   end
 
-  -- lazy-lock.json is tracked (not ignored) and valid JSON pinning bundled plugins
+  -- lazy-lock.json is ignored by git so local user plugins and :Lazy sync never dirty the repo
   local gitignore = table.concat(vim.fn.readfile(avim_root .. "/.gitignore"), "\n")
-  assert_true(gitignore:find("lazy-lock.json", 1, true) == nil, ".gitignore does not ignore lazy-lock.json")
-  local lock_raw = table.concat(vim.fn.readfile(avim_root .. "/lazy-lock.json"), "\n")
-  local ok_lock, lock_tbl = pcall(vim.json.decode, lock_raw)
-  assert_true(ok_lock and type(lock_tbl) == "table", "lazy-lock.json is valid JSON")
-  assert_true(
-    lock_tbl["lazy.nvim"]
-      and lock_tbl["loong.nvim"]
-      and lock_tbl["im-switch.nvim"]
-      and lock_tbl["mini.icons"]
-      and lock_tbl["mini.pick"]
-      and lock_tbl["nvim-tree.lua"]
-      and lock_tbl["gitsigns.nvim"]
-      and lock_tbl["agent-buffer.nvim"]
-      and lock_tbl["agent-powers.nvim"]
-      and lock_tbl["plugin-creator.nvim"],
-    "lazy-lock.json pins all 10 bundled core plugins"
-  )
+  assert_true(gitignore:find("lazy-lock.json", 1, true) ~= nil, ".gitignore ignores local lazy-lock.json")
 
   -- Reverse README <leader> keymap check: every literal <leader>... shortcut cited in README.md
   -- and README.zh-CN.md must correspond to an actually registered Action Registry entry or keymap
@@ -481,24 +524,25 @@ local ok_test, test_err = pcall(function()
     end
   end
   local doc_leader_allowlist = {
-    ["<leader>am"] = true, -- group prefix expanded inline as (`f`/`l`/`v`/`c`/`d`/`m`)
-    ["<leader>p"] = true,  -- group prefix expanded inline as (`s`/`S` · `a`/`A` · `w`/`W`)
-    ["<leader>u"] = true,  -- group prefix expanded inline as (`C`/`l`/`e`/`n`/`w`/`d`)
-    ["<leader>S"] = true,  -- group prefix expanded inline as (`S`/`p`/`c`/`m`/`u`/`U`/`h`)
+    ["<leader>l"] = true,  -- group prefix expanded inline as (`c`/`a`/`w`)
+    ["<leader>f"] = true,  -- group prefix expanded inline as (`f`/`e`/`r`/`b`)
+    ["<leader>s"] = true,  -- group prefix expanded inline as (`g`/`s`/`R`)
+    ["<leader>w"] = true,  -- group prefix expanded inline as (`s`/`a`/`w` · `l`)
+    ["<leader>p"] = true,  -- group prefix (Pane)
+    ["<leader>S"] = true,  -- Settings Center
     ["<leader>a"] = true,  -- group prefix
     ["<leader>g"] = true,  -- group prefix
-    ["<leader>t"] = true,  -- group prefix
     ["<leader>d"] = true,  -- group prefix
-    ["<leader>gz"] = true, -- buffer-local Pane Group zoom key
-    ["<leader>tx"] = true, -- buffer-local uat.md checkbox toggle
+    ["<leader>q"] = true,  -- group prefix expanded inline as (`q`/`h`/`r`/`l`/`d`)
     ["<leader>tn"] = true, -- opt-in extras.test
+    ["<leader>tf"] = true, -- opt-in extras.test
+    ["<leader>tS"] = true, -- opt-in extras.test
+    ["<leader>to"] = true, -- opt-in extras.test
     ["<leader>db"] = true, -- opt-in extras.debug
+    ["<leader>du"] = true, -- opt-in extras.debug
+    ["<leader>dA"] = true, -- opt-in extras.debug
+    ["<leader>a<space>"] = true,
     ["<leader><space>"] = true,
-    ["<leader><tab><tab>"] = true,
-    ["<leader><tab>d"] = true,
-    ["<leader><tab>]"] = true,
-    ["<leader><tab>["] = true,
-    ["<leader><tab>o"] = true,
   }
   for label, doc_txt in pairs({ ["README.md"] = readme_en, ["README.zh-CN.md"] = readme_zh }) do
     local normalized = doc_txt:gsub("\\|", "|")
@@ -517,7 +561,7 @@ local ok_test, test_err = pcall(function()
 
   -- Schema & semantic drift check: top-level keys, special options, module toggles, and extras
   -- must stay synchronized across README.md, README.zh-CN.md, and doc/avim.txt
-  for _, cfg_key in ipairs({ "options", "modules", "extras", "lazy", "agent_powers", "plugin_creator", "core_plugin_opts" }) do
+  for _, cfg_key in ipairs({ "options", "modules", "extras", "lazy", "agent_powers", "core_plugin_opts" }) do
     assert_true(readme_en:find(cfg_key, 1, true) ~= nil, "README.md documents config key " .. cfg_key)
     assert_true(readme_zh:find(cfg_key, 1, true) ~= nil, "README.zh-CN.md documents config key " .. cfg_key)
     assert_true(help_doc:find(cfg_key, 1, true) ~= nil, "doc/avim.txt documents config key " .. cfg_key)
@@ -527,7 +571,7 @@ local ok_test, test_err = pcall(function()
     assert_true(readme_zh:find(opt_key, 1, true) ~= nil, "README.zh-CN.md documents options." .. opt_key)
     assert_true(help_doc:find("`" .. opt_key .. "`", 1, true) ~= nil, "doc/avim.txt documents options." .. opt_key)
   end
-  local all_mod_names = { "gitsigns", "im_switch", "plugin_creator" }
+  local all_mod_names = { "gitsigns" }
   for _, spec in ipairs(avim.MODULE_SPECS) do
     all_mod_names[#all_mod_names + 1] = spec.name
   end
@@ -549,7 +593,7 @@ local ok_test, test_err = pcall(function()
     assert_true(setup_doc:find(rel_asset, 1, true) ~= nil, "avim-setup.md references " .. rel_asset)
     assert_eq(vim.fn.filereadable(avim_root .. "/" .. rel_asset), 1, "Setup Kit asset exists: " .. rel_asset)
   end
-  for _, token in ipairs({ ":AVimCustomize", ":AVimCustomizeVerify", "<leader>?", "<leader>Su", '["which-key"]' }) do
+  for _, token in ipairs({ ":AVimCustomize", ":AVimCustomizeVerify", "<leader>?", "<leader>S", '["which-key"]' }) do
     assert_true(setup_doc:find(token, 1, true) ~= nil, "avim-setup.md documents " .. token)
   end
   assert_eq(vim.fn.exists(":AVimCustomizeVerify"), 2, ":AVimCustomizeVerify referenced in avim-setup.md is registered")
@@ -578,6 +622,18 @@ local ok_test, test_err = pcall(function()
       "aVim module must use agent-buffer public API instead of private agent-buffer.* submodule: " .. lua_file
     )
     assert_true(
+      src:find('require%s*%(?%s*["\']agent%-powers%.') == nil and src:find('package%.loaded%[%s*["\']agent%-powers%.') == nil,
+      "aVim module must use agent-powers public API instead of private agent-powers.* submodule: " .. lua_file
+    )
+    assert_true(
+      src:find("%.agent_powers_role") == nil,
+      "aVim module must use ap.is_watcher() instead of internal vim.b.agent_powers_role: " .. lua_file
+    )
+    assert_true(
+      src:find('require%s*%(?%s*["\']loong%.') == nil and src:find('package%.loaded%[%s*["\']loong%.') == nil,
+      "aVim module must use top-level loong facade instead of private loong.* submodule: " .. lua_file
+    )
+    assert_true(
       src:find("%.agent_buffer") == nil,
       "aVim module must use ab.status() instead of internal vim.b.agent_buffer: " .. lua_file
     )
@@ -601,6 +657,74 @@ local ok_test, test_err = pcall(function()
   assert_eq(#cjk_spans, 2, "build_row emits 2 highlight spans")
   assert_eq(cjk_line:sub(cjk_spans[1].start_col + 1, cjk_spans[1].end_col), "中文标签    ", "CJK label byte span matches exact UTF-8 bytes")
   assert_eq(cjk_line:sub(cjk_spans[2].start_col + 1, cjk_spans[2].end_col), "说明", "trailing CJK desc byte span matches exact UTF-8 bytes")
+
+  -- 10. Loong appearance preferences persist cleanly and yield to explicit core_plugin_opts.loong
+  theme.clear_loong_prefs()
+  assert_eq(next(theme.saved_loong_prefs()), nil, "saved_loong_prefs starts empty after clear")
+  assert_eq(theme.save_loong_pref("transparent", true), true, "save_loong_pref writes transparent=true")
+  assert_eq(theme.save_loong_pref("border", "lattice"), true, "save_loong_pref writes border=lattice")
+  local lp = theme.saved_loong_prefs()
+  assert_eq(lp.transparent, true, "saved_loong_prefs reads back transparent")
+  assert_eq(lp.border, "lattice", "saved_loong_prefs reads back border")
+  local seen_patch = nil
+  local prev_loong = package.loaded["loong"]
+  local prev_popts = vim.g.avim_plugin_opts
+  package.loaded["loong"] = setmetatable({
+    configure = function(p)
+      seen_patch = p
+    end,
+  }, { __index = prev_loong or {} })
+  vim.g.avim_plugin_opts = { loong = { border = "ice" } }
+  theme.setup({ colorscheme = "habamax" })
+  package.loaded["loong"] = prev_loong
+  vim.g.avim_plugin_opts = prev_popts
+  assert_true(type(seen_patch) == "table" and seen_patch.transparent == true, "theme.setup restores persisted loong prefs")
+  assert_eq(seen_patch.border, nil, "explicit core_plugin_opts.loong wins over persisted loong.json")
+  theme.clear_loong_prefs()
+  assert_eq(next(theme.saved_loong_prefs()), nil, "clear_loong_prefs deletes loong.json")
+
+  -- AVim* semantic highlights derived via loong's public on_highlights hook track sub-theme switches
+  if require("avim.core.platform").sibling_dir("loong.nvim") then
+    local loong_mod = require("loong")
+    loong_mod.setup({ theme = "只此青綠", variant = "default" })
+    local song_title = vim.api.nvim_get_hl(0, { name = "AVimFloatTitle", link = false })
+    assert_eq(song_title.fg, 0x66D9CE, "AVimFloatTitle tracks 只此青綠 ui_primary via loong on_highlights")
+    loong_mod.setup({ theme = "封狼居胥", variant = "default" })
+    local han_title = vim.api.nvim_get_hl(0, { name = "AVimFloatTitle", link = false })
+    assert_eq(han_title.fg, 0xF0C239, "AVimFloatTitle tracks 封狼居胥 ui_primary via loong on_highlights")
+    loong_mod.setup({ theme = "只此青綠", variant = "default" })
+  end
+
+  -- modules.dialogs = false disables snacks.input and snacks.picker.ui_select so stock vim.ui stays active
+  avim._reset_for_test()
+  avim.setup({ modules = { dialogs = false } })
+  assert_eq(vim.g.avim_disabled_plugins.dialogs, true, "modules.dialogs=false records dialogs in avim_disabled_plugins")
+  local snacks_spec = require("avim.plugins.snacks")[1]
+  local snacks_opts = snacks_spec.opts(snacks_spec, {})
+  assert_eq(snacks_opts.input.enabled, false, "modules.dialogs=false disables snacks.input")
+  assert_eq(snacks_opts.picker.ui_select, false, "modules.dialogs=false disables snacks.picker.ui_select")
+  avim._reset_for_test()
+  avim.setup()
+
+  -- theme.pick({ on_done }) fires callback on both selection and cancel (used by Settings -> Colorscheme return)
+  local orig_ui_select = vim.ui.select
+  local done_val = "unset"
+  vim.ui.select = function(_, _, on_choice)
+    on_choice(nil)
+  end
+  theme.pick({
+    on_done = function(ch)
+      done_val = ch
+    end,
+  })
+  vim.wait(100, function() return done_val ~= "unset" end, 10)
+  vim.ui.select = orig_ui_select
+  assert_eq(done_val, nil, "theme.pick invokes on_done(nil) on cancel so Settings can reopen")
+
+  -- palette.lua stays decoupled from loong's internal palette and submodules
+  local pal_src = table.concat(vim.fn.readfile(avim_root .. "/lua/avim/ui/palette.lua"), "\n")
+  assert_true(pal_src:find("active_palette", 1, true) == nil, "palette.lua does not read loong.active_palette()")
+  assert_true(pal_src:find('require%s*%(?%s*["\']loong%.') == nil, "palette.lua uses only top-level loong facade")
 end)
 
 vim.fn.delete(tmp_state, "rf")

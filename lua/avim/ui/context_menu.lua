@@ -11,28 +11,7 @@ local M = {}
 
 local active_state = nil
 
-local function truncate_display(text, max_w)
-  local s = tostring(text or "")
-  if vim.fn.strdisplaywidth(s) <= max_w then
-    return s
-  end
-  if max_w <= 1 then
-    return "…"
-  end
-  local out = ""
-  local w = 0
-  local n = vim.fn.strchars(s)
-  for i = 0, n - 1 do
-    local ch = vim.fn.strcharpart(s, i, 1)
-    local cw = vim.fn.strdisplaywidth(ch)
-    if w + cw + 1 > max_w then
-      break
-    end
-    out = out .. ch
-    w = w + cw
-  end
-  return out .. "…"
-end
+local truncate_display = board.truncate_display
 
 local function exec_cmd(cmd)
   if type(cmd) == "function" then
@@ -68,12 +47,12 @@ local function compact_hint(key)
   -- Drop alternate key suffixes like " / <M-a>" so hints stay tight
   s = s:gsub("%s*/.*$", "")
   s = s:gsub("<leader>", "␣")
-  s = s:gsub("<tab>", "⇥")
-  return vim.trim(s)
+  return vim.trim(board.format_key(s))
 end
 
 local function short_desc(act)
-  local d = tostring(act.desc or act.label or act.key or "")
+  local use_label = type(act.key) == "string" and act.key:match("^<leader>w[saw].") ~= nil and type(act.label) == "string" and act.label ~= ""
+  local d = tostring((use_label and act.label) or act.desc or act.label or act.key or "")
   d = d:gsub("^Review:%s*", "")
   d = d:gsub("^Project:%s*", "")
   d = d:gsub("%s*%b()$", "")
@@ -139,7 +118,7 @@ function M.build_root_items(opts)
       icon = icons.get("file"),
       hl = "AVimBrandGreen",
       label = "Copy",
-      hint = "^C",
+      hint = "⌃c",
       run = function()
         pcall(vim.fn.setreg, "+", sel)
         pcall(vim.fn.setreg, '"', sel)
@@ -150,7 +129,7 @@ function M.build_root_items(opts)
       icon = icons.get("diff_del"),
       hl = "AVimBadgeGate",
       label = "Cut",
-      hint = "^X",
+      hint = "⌃x",
       run = function()
         pcall(vim.fn.setreg, "+", sel)
         pcall(vim.fn.setreg, '"', sel)
@@ -162,19 +141,9 @@ function M.build_root_items(opts)
       icon = icons.get("agent"),
       hl = "AVimBrandCyan",
       label = "Send to Agent",
-      hint = "␣amv",
+      hint = "␣am␣",
       run = function()
-        require("avim.agent").send_or_open(payload, { submit = false })
-      end,
-    }
-    items[#items + 1] = {
-      hotkey = "m",
-      icon = icons.get("agent"),
-      hl = "AVimBrandTeal",
-      label = "Ask Agent",
-      hint = "␣amm",
-      run = function()
-        require("avim.agent").message_agent({ selection = payload })
+        require("avim.agent").send_or_open(payload, { submit = false, focus = true })
       end,
     }
     items[#items + 1] = { sep = true }
@@ -182,12 +151,11 @@ function M.build_root_items(opts)
 
   -- Direct top-level actions matching `<leader>` which-key descriptions
   local quick_specs = {
-    { key = "<leader>c", hotkey = "c", icon = icons.get("explorer"), hl = "AVimBrandCyan", label = "Coding" },
-    { key = "<leader>A", hotkey = "A", icon = icons.get("agent"), hl = "AVimBrandGreen", label = "Agent" },
-    { key = "<leader>W", hotkey = "W", icon = icons.get("workflow"), hl = "AVimBrandTeal", label = "Workflow" },
-    { key = "<leader>h", hotkey = "h", icon = icons.get("project"), hl = "AVimSection", label = "Dashboard" },
+    { key = "<leader><space>", hotkey = "r", icon = icons.get("agent"), hl = "AVimBrandGreen", label = "Running Agents" },
+    { key = "<leader>qh", hotkey = "h", icon = icons.get("project"), hl = "AVimSection", label = "Dashboard" },
+    { key = "<leader>S", hotkey = "S", icon = icons.get("settings"), hl = "AVimSection", label = "Settings" },
     { key = "<leader>?", hotkey = "?", icon = icons.get("menu"), hl = "AVimSection", label = "Help" },
-    { key = "<leader>ft", hotkey = "/", icon = icons.get("continue"), hl = "AVimMuted", label = "Terminal", hint = "^/" },
+    { key = "<leader>ft", hotkey = "/", icon = icons.get("continue"), hl = "AVimMuted", label = "Terminal", hint = "⌃/" },
   }
   local added_quick = 0
   for _, qs in ipairs(quick_specs) do
@@ -212,6 +180,13 @@ function M.build_root_items(opts)
   -- Expandable Leader groups matching `which-key` `<leader>` prefixes (command-only entries live in aVim Menu)
   local group_defs = {
     {
+      hotkey = "l",
+      icon = icons.get("explorer"),
+      hl = "AVimBrandCyan",
+      title = "Layout",
+      match = function(it) return is_leader_action(it) and it.key:find("<leader>l", 1, true) == 1 end,
+    },
+    {
       hotkey = "a",
       icon = icons.get("agent"),
       hl = "AVimBrandGreen",
@@ -219,11 +194,11 @@ function M.build_root_items(opts)
       match = function(it) return is_leader_action(it) and it.key:find("<leader>a", 1, true) == 1 end,
     },
     {
-      hotkey = "p",
+      hotkey = "w",
       icon = icons.get("workflow"),
       hl = "AVimBrandTeal",
       title = "Workflow",
-      match = function(it) return is_leader_action(it) and it.key:find("<leader>p", 1, true) == 1 end,
+      match = function(it) return is_leader_action(it) and it.key:find("<leader>w", 1, true) == 1 end,
     },
     {
       hotkey = "f",
@@ -244,42 +219,21 @@ function M.build_root_items(opts)
       match = function(it) return is_leader_action(it) and it.key:find("<leader>g", 1, true) == 1 end,
     },
     {
-      hotkey = "t",
-      icon = icons.get("uat"),
-      hl = "AVimBrandCyan",
-      title = "Test",
-      match = function(it) return is_leader_action(it) and it.key:find("<leader>t", 1, true) == 1 end,
-    },
-    {
       hotkey = "d",
       icon = icons.get("warn"),
       hl = "AVimBadgeGate",
-      title = "Debug",
+      title = "Diagnostics",
       match = function(it) return is_leader_action(it) and it.key:find("<leader>d", 1, true) == 1 end,
     },
     {
       hotkey = "b",
       icon = icons.get("file"),
       hl = "AVimSection",
-      title = "Buffers & Win",
+      title = "Buffers & Pane",
       match = function(it)
         return is_leader_action(it)
-          and (it.key:find("<leader>b", 1, true) == 1 or it.key:find("<leader>w", 1, true) == 1 or it.key:find("<leader><tab>", 1, true) == 1)
+          and (it.key:find("<leader>b", 1, true) == 1 or it.key:find("<leader>p", 1, true) == 1)
       end,
-    },
-    {
-      hotkey = "u",
-      icon = "󰏘",
-      hl = "AVimBrandTeal",
-      title = "UI",
-      match = function(it) return is_leader_action(it) and it.key:find("<leader>u", 1, true) == 1 end,
-    },
-    {
-      hotkey = "S",
-      icon = icons.get("settings"),
-      hl = "AVimMuted",
-      title = "Settings",
-      match = function(it) return is_leader_action(it) and it.key:find("<leader>S", 1, true) == 1 end,
     },
   }
 
@@ -305,11 +259,11 @@ function M.build_root_items(opts)
   end
 
   items[#items + 1] = {
-    hotkey = "q",
+    hotkey = "Q",
     icon = icons.get("quit"),
     hl = "AVimMuted",
     label = "Quit",
-    hint = "qq",
+    hint = "␣qq",
     run = function()
       require("avim.core.keymaps").quit_avim()
     end,
@@ -434,7 +388,7 @@ function M.open(opts)
         icon = "←",
         hl = "AVimMuted",
         label = "Back",
-        hint = "BS",
+        hint = "←",
       },
       { sep = true },
     }
@@ -465,11 +419,11 @@ function M.open(opts)
     clear_hotkeys()
 
     local view_items = level == "group" and build_group_items(group_entry) or st.root_items
-    local max_w = math.max(30, math.min(42, vim.o.columns - 6))
-    local max_h = math.max(8, math.min(#view_items, vim.o.lines - 6))
-    local inner_w = max_w - 4
+    local max_w = math.max(32, math.min(44, vim.o.columns - 6))
+    local max_h = math.max(10, math.min(#view_items + 2, vim.o.lines - 6))
+    local inner_w = max_w - 6
 
-    local lines = {}
+    local lines = { "" }
     local spans_by_row = {}
     local row_items = {}
     local first_action_row = nil
@@ -477,7 +431,7 @@ function M.open(opts)
     for _, item in ipairs(view_items) do
       if item.sep then
         local l, sp = board.build_row({
-          { "  " },
+          { "   " },
           { string.rep("─", inner_w), "AVimCardBorder" },
         })
         lines[#lines + 1] = l
@@ -486,14 +440,14 @@ function M.open(opts)
         local hk_txt = item.hotkey or " "
         local hint_txt = truncate_display(item.hint or "", 12)
         local hint_w = vim.fn.strdisplaywidth(hint_txt)
-        local prefix_w = 2 + 2 + 1 + 2 + 1 -- "  " + hk(2) + " " + icon(2) + " "
-        local label_budget = math.max(10, max_w - 2 - prefix_w - (hint_w > 0 and (hint_w + 2) or 0))
+        local prefix_w = 3 + 2 + 1 + 2 + 1 -- "   " + hk(2) + " " + icon(2) + " "
+        local label_budget = math.max(10, max_w - 3 - prefix_w - (hint_w > 0 and (hint_w + 2) or 0))
         local label_txt = truncate_display(item.label, label_budget)
         local used_w = prefix_w + vim.fn.strdisplaywidth(label_txt) + hint_w
-        local gap = math.max(1, max_w - 2 - used_w)
+        local gap = math.max(1, max_w - 3 - used_w)
         local label_hl = item.children and "AVimSection" or (item.back and "AVimMuted" or "AVimLabel")
         local l, sp = board.build_row({
-          { "  " },
+          { "   " },
           { hk_txt, "AVimKey", 2 },
           { " " },
           { item.icon or " ", item.hl or "AVimBrandGreen", 2 },
@@ -517,6 +471,7 @@ function M.open(opts)
         end
       end
     end
+    lines[#lines + 1] = ""
 
     st.row_items = row_items
     board.render(buf, ns, lines, spans_by_row)
@@ -538,6 +493,7 @@ function M.open(opts)
         title_pos = "left",
       })
     else
+      local border = board.float_border()
       st.win = vim.api.nvim_open_win(buf, true, {
         relative = "editor",
         row = row,
@@ -545,18 +501,24 @@ function M.open(opts)
         width = max_w,
         height = win_h,
         style = "minimal",
-        border = "single",
+        border = border,
         title = title,
         title_pos = "left",
         zindex = 90,
       })
       vim.wo[st.win].cursorline = true
       vim.wo[st.win].wrap = false
-      vim.wo[st.win].winhighlight = "Normal:NormalFloat,FloatBorder:AVimBorder,FloatTitle:AVimTitle,CursorLine:Visual"
+      vim.wo[st.win].winhighlight = "Normal:NormalFloat,FloatBorder:AVimFloatBorder,FloatTitle:AVimFloatTitle,CursorLine:Visual"
     end
 
     if first_action_row and st.win and vim.api.nvim_win_is_valid(st.win) then
-      pcall(vim.api.nvim_win_set_cursor, st.win, { first_action_row, 2 })
+      pcall(vim.api.nvim_win_set_cursor, st.win, { first_action_row, 3 })
+    end
+    if level == "group" then
+      pcall(vim.keymap.set, "n", "h", function()
+        render_level("root", nil)
+      end, { buffer = buf, silent = true, nowait = true })
+      st.bound_hotkeys[#st.bound_hotkeys + 1] = "h"
     end
   end
 
@@ -587,9 +549,7 @@ function M.open(opts)
   vim.keymap.set("n", "<2-LeftMouse>", function() end, bopts)
   vim.keymap.set("n", "<RightMouse>", go_back_or_close, bopts)
   vim.keymap.set("n", "<BS>", go_back_or_close, bopts)
-  vim.keymap.set("n", "h", go_back_or_close, bopts)
-  vim.keymap.set("n", "<Esc>", M.close, bopts)
-  vim.keymap.set("n", "q", M.close, bopts)
+  board.bind_modal_keys(buf, M.close, { esc_fn = go_back_or_close })
 
   st.augroup = vim.api.nvim_create_augroup("avim_context_menu_" .. buf, { clear = true })
   vim.api.nvim_create_autocmd({ "WinLeave", "BufLeave" }, {

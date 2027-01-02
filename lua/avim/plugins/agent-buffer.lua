@@ -1,5 +1,3 @@
-local platform = require("avim.core.platform")
-
 local function wire_keymaps()
   local actions = require("avim.core.actions")
   local map = require("avim.core.keymaps").map_default
@@ -13,9 +11,9 @@ local function wire_keymaps()
     actions.map("n", lhs, rhs, opts)
   end
 
-  -- Quick double-tap: open/toggle default Agent in right vertical split (+ <M-a> from terminal)
-  amap("<leader>aa", agent.toggle_agent, {
-    key = "<leader>aa / <M-a>",
+  -- Quick default trigger (<leader>a<space> / <M-a>): open/toggle default Agent in right vertical split
+  amap("<leader>a<space>", agent.toggle_agent, {
+    key = "<leader>a<space> / <M-a>",
     desc = "Default",
     label = "Open / toggle default Agent in right vertical split",
   })
@@ -37,7 +35,7 @@ local function wire_keymaps()
     replace_builtin_desc = ":previous",
   })
 
-  -- Streamlined per-Agent submenus using standard split keys: v (vertical) / s (horizontal) / t (tab) / f (chat with file)
+  -- Streamlined per-Agent submenus: v (vertical) / s (horizontal) / f (send file) / m (send visual)
   local AGENT_KEYS = {
     { key = "c", profile = "claude", label = "Claude Code" },
     { key = "x", profile = "codex", label = "Codex" },
@@ -50,38 +48,49 @@ local function wire_keymaps()
   for _, pname in ipairs(agent.profiles()) do
     configured[pname] = true
   end
+  local function open_mode_for_tab()
+    local m = vim.t[vim.api.nvim_get_current_tabpage()].avim_mode
+    if m == "workflow" then
+      return "workflow"
+    elseif m == "agent" then
+      return "agent"
+    end
+    return "code"
+  end
   local OPEN_MODES = {
     {
       key = "v",
       label = "Vertical split Agent",
       default_desc = "Default",
-      open = function(prof) require("agent-buffer").open(prof, { smods = { vertical = true } }) end,
+      open = function(prof) agent.open_for_mode(prof, { mode = open_mode_for_tab(), smods = { vertical = true } }) end,
     },
     {
       key = "s",
       label = "Horizontal split Agent",
       default_desc = "Default",
-      open = function(prof) require("agent-buffer").open(prof, { smods = { horizontal = true } }) end,
-    },
-    {
-      key = "t",
-      label = "New tab Agent",
-      default_desc = "Default",
-      open = function(prof) require("agent-buffer").open(prof, { smods = { tab = 0 } }) end,
+      open = function(prof) agent.open_for_mode(prof, { mode = open_mode_for_tab(), smods = { horizontal = true } }) end,
     },
     {
       key = "f",
-      label = "Chat with current file",
+      label = "Send current file to Agent",
       default_desc = "Default",
-      open = function(prof) require("agent-buffer").open_current_file({ profile = prof }) end,
+      open = function(prof) agent.send_current_file({ profile = prof, submit = false }) end,
+    },
+    {
+      key = "m",
+      modes = { "n", "x" },
+      label = "Send visual selection to Agent",
+      default_desc = "Default",
+      open = function(prof) agent.send_visual({ profile = prof, submit = false }) end,
     },
   }
   for _, om in ipairs(OPEN_MODES) do
     local prefix = "<leader>a" .. om.key
-    map("n", prefix .. om.key, function() om.open(nil) end, { desc = om.default_desc })
+    local map_modes = om.modes or "n"
+    map(map_modes, prefix .. "<space>", function() om.open(nil) end, { desc = om.default_desc })
     for _, ak in ipairs(AGENT_KEYS) do
       if configured[ak.profile] then
-        map("n", prefix .. ak.key, function() om.open(ak.profile) end, { desc = ak.label })
+        map(map_modes, prefix .. ak.key, function() om.open(ak.profile) end, { desc = ak.label })
       end
     end
     actions.register({
@@ -93,46 +102,23 @@ local function wire_keymaps()
     })
   end
 
-  -- Send / Message to Agent submenu (<leader>am*)
-  amap("<leader>amf", function() agent.send_current_file({ submit = false }) end, {
-    desc = "File",
-    label = "Send current file to Agent",
-  })
-  amap("<leader>aml", function() agent.send_location({ submit = false }) end, {
-    desc = "Line",
-    label = "Send current file:line to Agent",
-  })
-  map("x", "<leader>amv", function() agent.send_visual({ submit = false }) end, { desc = "Selection" })
-  actions.register({
-    group = "Agent",
-    key = "<leader>amv",
-    label = "Send visual selection to Agent",
-    cmd = function() agent.send_visual({ submit = false }) end,
-    when = has_ab,
-  })
-  amap("<leader>amm", function() agent.message_agent() end, {
-    desc = "Message",
-    label = "Send custom message to Agent",
-  })
-  map("x", "<leader>amm", function()
-    local mode = vim.fn.mode()
-    local region = vim.fn.getregion(vim.fn.getpos("v"), vim.fn.getpos("."), { type = mode })
-    local esc = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
-    vim.api.nvim_feedkeys(esc, "nx", false)
-    agent.message_agent({ selection = table.concat(region, "\n") })
-  end, { desc = "Message" })
-
   -- Keep advanced Agent lifecycle actions searchable in aVim Menu without cluttering <leader>a
   actions.register_many({
-    { group = "Agent", key = ":AgentBufferRestart", label = "Restart current Agent", cmd = function() require("agent-buffer").restart() end, when = has_ab },
+    {
+      group = "Agent",
+      key = ":AgentBufferRestart",
+      label = "Restart current Agent",
+      cmd = function()
+        require("avim.agent").restart_buf(vim.api.nvim_get_current_buf())
+      end,
+      when = has_ab,
+    },
     { group = "Agent", key = ":AgentBufferKill", label = "Kill current Agent", cmd = function() require("agent-buffer").kill() end, when = has_ab },
-    { group = "Agent", key = ":AVimAgentDock", label = "Toggle CLI Agent Dock", cmd = "AVimAgentDock", when = has_ab },
   })
 end
 
-local local_dir = platform.sibling_dir("agent-buffer.nvim")
-
-local spec = {
+return {
+  "dusk1644/agent-buffer.nvim",
   name = "agent-buffer.nvim",
   lazy = false,
   opts = {
@@ -143,20 +129,17 @@ local spec = {
     normal_scroll_keys = true,
   },
   config = function(_, opts)
-    local merged = require("avim.core.lazy").merge_plugin_opts("agent-buffer", nil, opts)
+    local disabled = vim.g.avim_disabled_plugins
+    local base_opts = vim.tbl_extend("force", {
+      normal_hint = type(disabled) == "table" and disabled.winbar == true,
+    }, opts or {})
+    local merged = require("avim.core.lazy").merge_plugin_opts("agent-buffer", nil, base_opts)
     local ab = require("agent-buffer")
-    if merged.default_profile == nil and ab.resolve_cmd("agy") then
-      merged.default_profile = "agy"
-    end
     ab.setup(merged)
+    -- Route :AgentBufferRestart through aVim so PaneGroup membership and workflow/origin metadata survive restart
+    vim.api.nvim_create_user_command("AgentBufferRestart", function()
+      require("avim.agent").restart_buf(vim.api.nvim_get_current_buf())
+    end, { force = true, desc = "Restart the current Agent buffer while preserving aVim layout & PaneGroup state" })
     wire_keymaps()
   end,
 }
-
-if local_dir then
-  spec.dir = local_dir
-else
-  spec[1] = "dusk1644/agent-buffer.nvim"
-end
-
-return spec

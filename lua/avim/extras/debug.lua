@@ -19,7 +19,7 @@ return {
       { "<F12>", function() require("dap").step_out() end, desc = "DAP: step out" },
       { "<leader>db", function() require("dap").toggle_breakpoint() end, desc = "DAP: toggle breakpoint" },
       { "<leader>du", function() require("dapui").toggle() end, desc = "DAP: toggle UI" },
-      { "<leader>dA", function() require("avim.debug").send_dap_context() end, desc = "DAP: send breakpoint stack to Agent" },
+      { "<leader>dA", function() require("avim.review.diagnostics").send_dap_context() end, desc = "DAP: send breakpoint stack to Agent" },
     },
     config = function()
       local dap = require("dap")

@@ -1,43 +1,98 @@
--- LazyVim `:Lazy`-inspired floating Settings Center for aVim (:AVimSettings / <leader>SS / Dashboard `s`).
--- Clean upright typography, generous horizontal/vertical whitespace, 2-column summary grid,
--- right-aligned live values, instant in-place Loong/UI toggles, and unmistakable `q / <Esc>` exit.
+-- Compact 2-pane floating Settings Center for aVim (:AVimSettings / <leader>S / Dashboard `s`).
+-- Architecture:
+--   Left Pane  (NormalFloat) : 4-category Navigation Rail (Appearance, Editor, Agents, System)
+--                              — moving j/k live-switches the right pane.
+--   Right Pane (NormalFloat) : Interactive Controls — switches (`──● On` / `○── Off`),
+--                              inline segments (`‹ Value ›`), and system actions.
+--   Controls                 : `<Space>` or `<CR>` activates/toggles; `h`/`l` cycles segments or switches panes;
+--                              `1-4` jumps categories; `Tab` swaps panes; `q` / `<Esc>` closes cleanly.
+
+local board = require("avim.ui.board")
+local icons = require("avim.ui.icons")
+local platform = require("avim.core.platform")
 
 local M = {}
 
-local TABS = {
-  { id = "overview", key = "O", num = "1", label = "Overview" },
-  { id = "loong",    key = "L", num = "2", label = "Loong & UI" },
-  { id = "agents",   key = "A", num = "3", label = "Agents" },
-  { id = "system",   key = "S", num = "4", label = "System" },
+local CATEGORIES = {
+  { id = "appearance", num = "1", icon = "󰏘", icon_uni = "◈", label = "Appearance" },
+  { id = "editor",     num = "2", icon = "󰌌", icon_uni = "⌨", label = "Editor" },
+  { id = "agents",     num = "3", icon = "󰚩", icon_uni = "◆", label = "Agents" },
+  { id = "system",     num = "4", icon = "󰒓", icon_uni = "⚙", label = "System" },
 }
 
-local active_win = nil
-local active_buf = nil
+local TAB_ALIASES = {
+  overview = "appearance",
+  loong = "appearance",
+  theme = "appearance",
+  ui = "editor",
+  agent = "agents",
+  workflows = "agents",
+  workflow = "agents",
+  roles = "agents",
+  presets = "agents",
+  plugin = "system",
+  plugins = "system",
+  lazy = "system",
+  updates = "system",
+  update = "system",
+  health = "system",
+  customize = "system",
+  user = "system",
+}
+
+local active_session = nil
+
+local function cat_icon(cat)
+  return icons.use_nerd() and cat.icon or cat.icon_uni
+end
 
 local function loong_cfg()
-  local ok, cfg = pcall(require, "loong.config")
-  if ok and type(cfg) == "table" and type(cfg.get) == "function" then
-    return cfg.get()
+  local ok, loong = pcall(require, "loong")
+  if ok and type(loong) == "table" and type(loong.opts) == "function" then
+    return loong.opts()
   end
   return nil
 end
 
-local function loong_cmd(subcmd)
+local function loong_cmd(subcmd, pref_key, pref_val)
   if vim.fn.exists(":Loong") == 2 then
     pcall(vim.cmd, "Loong " .. subcmd)
+    if type(pref_key) == "string" and pref_key ~= "" then
+      local val = pref_val
+      if val == nil then
+        local lc = loong_cfg()
+        if type(lc) == "table" then
+          val = lc[pref_key]
+        end
+      end
+      if val ~= nil then
+        local ok_t, theme = pcall(require, "avim.ui.theme")
+        if ok_t and type(theme) == "table" and type(theme.save_loong_pref) == "function" then
+          pcall(theme.save_loong_pref, pref_key, val)
+        end
+      end
+    end
     return true
   end
   vim.notify("aVim: loong.nvim is not active", vim.log.levels.WARN)
   return false
 end
 
-local function cycle_value(list, cur)
-  for i, v in ipairs(list) do
-    if v == cur then
-      return list[(i % #list) + 1]
+local function step_option(options, cur, delta)
+  local n = #options
+  if n == 0 then
+    return nil
+  end
+  delta = delta or 1
+  for i, opt in ipairs(options) do
+    local val = type(opt) == "table" and opt.id or opt
+    if val == cur then
+      local nxt = options[((i - 1 + delta) % n) + 1]
+      return type(nxt) == "table" and nxt.id or nxt
     end
   end
-  return list[1]
+  local first = options[1]
+  return type(first) == "table" and first.id or first
 end
 
 local function current_input_mode()
@@ -62,343 +117,615 @@ local function nvim_version_str()
 end
 
 local function loong_themes_list()
-  local ok, th = pcall(require, "loong.themes")
-  if ok and type(th) == "table" and type(th.ORDER) == "table" and #th.ORDER > 0 then
-    return th.ORDER
+  local ok, loong = pcall(require, "loong")
+  if ok and type(loong) == "table" and type(loong.themes) == "function" then
+    local list = loong.themes()
+    if type(list) == "table" and #list > 0 then
+      return list
+    end
   end
   return { "封狼居胥", "只此青綠", "昭昭日月" }
 end
 
-local function truncate_display(text, max_w)
-  local s = tostring(text or "")
-  if vim.fn.strdisplaywidth(s) <= max_w then
-    return s
-  end
-  if max_w <= 1 then
-    return "…"
-  end
-  local out = ""
-  local w = 0
-  local n = vim.fn.strchars(s)
-  for i = 0, n - 1 do
-    local ch = vim.fn.strcharpart(s, i, 1)
-    local cw = vim.fn.strdisplaywidth(ch)
-    if w + cw + 1 > max_w then
-      break
+local truncate_display = board.truncate_display
+
+local function apply_editor_win_opt(name, value)
+  vim.go[name] = value
+  for _, tp in ipairs(vim.api.nvim_list_tabpages()) do
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tp)) do
+      if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
+        local b = vim.api.nvim_win_get_buf(w)
+        local ft = vim.api.nvim_buf_is_valid(b) and vim.bo[b].filetype or ""
+        if vim.bo[b].buftype == "" and ft ~= "avim-dashboard" and ft ~= "avim-review-files" and not board.is_sidebar_ft(ft) then
+          pcall(vim.api.nvim_set_option_value, name, value, { scope = "local", win = w })
+        end
+      end
     end
-    out = out .. ch
-    w = w + cw
   end
-  return out .. "…"
 end
 
-local function build_tab_rows(tab_id, close_and_run, rerender)
-  local agent = require("avim.agent")
-  local roles = require("avim.agent.roles")
+local function build_category_rows(cat_id, ctx)
+  local close_and_run = ctx.close_and_run
+  local rerender = ctx.rerender
   local lc = loong_cfg()
-  local snap = roles.snapshot()
-  local runnable = agent.runnable_profiles()
 
-  if tab_id == "overview" then
-    local theme_val = vim.g.colors_name or "default"
-    if lc and theme_val:match("^loong") then
-      theme_val = ("%s · %s"):format(tostring(lc.theme or "loong"), tostring(lc.variant or "default"))
-    end
-    local border_val = lc and ("%s / %s"):format(tostring(lc.border or "meander"), tostring(lc.frame_corner or "square")) or "double"
-    local mode_val = current_input_mode() == "mouse" and "Mouse" or "Vim"
-    local cli_val = ("%d ready (%s)"):format(#runnable, tostring(snap.main or "auto"))
-    local wf_val = ("%s · %s"):format(tostring(snap.default_workflow or "sdd"):upper(), tostring(snap.mode or "preset"))
-
-    return {
-      { section = "Environment" },
+  if cat_id == "appearance" then
+    local rows = {
+      { section = "Theme & Colorscheme" },
       {
-        pair = {
-          { label = "Version",  value = ("aVim %s · Nvim %s"):format(avim_version(), nvim_version_str()) },
-          { label = "Theme",    value = theme_val },
-        },
-      },
-      {
-        pair = {
-          { label = "Borders",  value = border_val },
-          { label = "Input",    value = mode_val .. " Mode" },
-        },
-      },
-      {
-        pair = {
-          { label = "Agents",   value = cli_val },
-          { label = "Workflow", value = wf_val },
-        },
-      },
-      { blank = true },
-      { section = "Quick Actions" },
-      {
-        hotkey = "t",
+        kind = "action",
         label = "Colorscheme",
         value = vim.g.colors_name or "default",
-        run = function() close_and_run("AVimTheme") end,
-      },
-      {
-        hotkey = "m",
-        label = "Input Mode",
-        value = mode_val .. " Mode",
-        value_hl = "AVimSettingsValueAccent",
-        run = function()
-          local next_m = current_input_mode() == "mouse" and "vim" or "mouse"
-          require("avim.core.mode").apply(next_m, { persist = true })
-          rerender()
-        end,
-      },
-      {
-        hotkey = "w",
-        label = "Workflow Mode",
-        value = snap.mode == "simple" and "Simple (Solo)" or "Preset (Team)",
-        value_hl = "AVimSettingsValueAccent",
-        run = function()
-          roles.toggle_mode()
-          rerender()
-        end,
-      },
-      {
-        hotkey = "c",
-        label = "CLI Agent Configs",
-        value = ":AVimAgentConfig",
-        run = function() close_and_run("AVimAgentConfig") end,
-      },
-      {
-        hotkey = "p",
-        label = "Role & Mode Presets",
-        value = wf_val,
-        run = function()
-          close_and_run(function() require("avim.workflow").presets() end)
-        end,
-      },
-      {
-        hotkey = "P",
-        label = "Plugin Manager",
-        value = ":Lazy",
         run = function()
           close_and_run(function()
-            if package.loaded["lazy"] then
-              vim.cmd("Lazy")
-            else
-              vim.notify("aVim: lazy.nvim is not loaded", vim.log.levels.WARN)
-            end
+            require("avim.ui.theme").pick({
+              on_done = function()
+                M.open({ tab = "appearance" })
+              end,
+            })
           end)
         end,
-      },
-      {
-        hotkey = "h",
-        label = "Health Check",
-        value = ":checkhealth avim",
-        run = function() close_and_run("checkhealth avim") end,
-      },
-    }
-  end
-
-  if tab_id == "loong" then
-    local rows = {
-      { section = "Theme & Loong" },
-      {
-        hotkey = "t",
-        label = "Colorscheme Picker",
-        value = vim.g.colors_name or "default",
-        run = function() close_and_run("AVimTheme") end,
       },
     }
 
     if lc then
-      local variants = { "default", "blade", "paper" }
-      local variant_names = { default = "玄墨 default", blade = "霜刃 blade", paper = "宣紙 paper" }
-      local borders = { "meander", "lattice", "ice", "gap", "none" }
-      local border_names = { meander = "║═ 回紋", lattice = "┃━ 格柵", ice = "│─ 冰裂", gap = "留白", none = "無" }
-      local corners = { "square", "round", "meander" }
-      local corner_names = { square = "┌┐ 方角", round = "╭╮ 圓角", meander = "╔╗ 回紋角" }
-      local anims = { "flash", "always", "off" }
-      local anim_names = { flash = "閃現 flash", always = "常駐 always", off = "關閉 off" }
-      local modes_list = { "theme", "colorscheme", "components" }
-      local accents = { "shichen", "cinnabar" }
-
+      local theme_opts = {}
+      for _, name in ipairs(loong_themes_list()) do
+        theme_opts[#theme_opts + 1] = { id = name, label = name }
+      end
       rows[#rows + 1] = {
-        hotkey = "T",
-        label = "Sub-theme (子主題)",
+        kind = "segment",
+        label = "Sub-theme",
         value = tostring(lc.theme or "只此青綠"),
-        value_hl = "AVimSettingsValueAccent",
-        run = function()
-          local nxt = cycle_value(loong_themes_list(), lc.theme)
-          loong_cmd("theme " .. nxt)
+        options = theme_opts,
+        on_change = function(v)
+          loong_cmd("theme " .. v, "theme", v)
           rerender()
         end,
       }
       rows[#rows + 1] = {
-        hotkey = "v",
-        label = "Variant (明暗)",
-        value = variant_names[lc.variant] or tostring(lc.variant),
-        run = function()
-          loong_cmd("variant " .. cycle_value(variants, lc.variant))
+        kind = "segment",
+        label = "Variant",
+        value = tostring(lc.variant or "default"),
+        options = {
+          { id = "default", label = "玄墨" },
+          { id = "blade", label = "霜刃" },
+          { id = "paper", label = "宣紙" },
+        },
+        on_change = function(v)
+          loong_cmd("variant " .. v, "variant", v)
+          local cs_name = v == "default" and "loong" or ("loong-" .. v)
+          local ok_t, theme_mod = pcall(require, "avim.ui.theme")
+          if ok_t and type(theme_mod) == "table" and type(theme_mod.save_theme) == "function" then
+            theme_mod.save_theme(cs_name)
+          end
           rerender()
         end,
       }
       rows[#rows + 1] = {
-        hotkey = "w",
-        label = "Pane Border (邊線)",
-        value = border_names[lc.border] or tostring(lc.border),
-        run = function()
-          loong_cmd("border " .. cycle_value(borders, lc.border))
+        kind = "segment",
+        label = "Accent",
+        value = tostring(lc.accent or "shichen"),
+        options = {
+          { id = "shichen", label = "時辰" },
+          { id = "cinnabar", label = "朱砂" },
+        },
+        on_change = function(v)
+          loong_cmd("accent " .. v, "accent", v)
           rerender()
         end,
       }
       rows[#rows + 1] = {
-        hotkey = "b",
-        label = "Frame Corner (邊框)",
-        value = corner_names[lc.frame_corner] or tostring(lc.frame_corner),
-        run = function()
-          loong_cmd("frame_corner " .. cycle_value(corners, lc.frame_corner))
-          rerender()
-        end,
-      }
-      rows[#rows + 1] = {
-        hotkey = "f",
-        label = "Focus Frame (動畫)",
-        value = anim_names[lc.pane_frame_mode] or tostring(lc.pane_frame_mode),
-        run = function()
-          loong_cmd("pane_frame_mode " .. cycle_value(anims, lc.pane_frame_mode))
-          rerender()
-        end,
-      }
-      rows[#rows + 1] = {
-        hotkey = "a",
-        label = "Accent (配色)",
-        value = lc.accent == "cinnabar" and "朱砂 cinnabar" or "時辰 shichen",
-        run = function()
-          loong_cmd("accent " .. cycle_value(accents, lc.accent))
-          rerender()
-        end,
-      }
-      rows[#rows + 1] = {
-        hotkey = "o",
-        label = "Loong Mode (模式)",
+        kind = "segment",
+        label = "Loong Mode",
         value = tostring(lc.mode or "theme"),
-        run = function()
-          loong_cmd("mode " .. cycle_value(modes_list, lc.mode))
+        options = {
+          { id = "theme", label = "Theme" },
+          { id = "colorscheme", label = "Color" },
+          { id = "components", label = "UI Only" },
+        },
+        on_change = function(v)
+          loong_cmd("mode " .. v, "mode", v)
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = { blank = true }
+      rows[#rows + 1] = { section = "Borders & Chrome" }
+      rows[#rows + 1] = {
+        kind = "segment",
+        label = "Pane Border",
+        value = tostring(lc.border or "meander"),
+        options = {
+          { id = "meander", label = "回紋" },
+          { id = "lattice", label = "格柵" },
+          { id = "ice", label = "冰裂" },
+          { id = "gap", label = "留白" },
+          { id = "none", label = "無" },
+        },
+        on_change = function(v)
+          loong_cmd("border " .. v, "border", v)
           rerender()
         end,
       }
       rows[#rows + 1] = {
-        hotkey = "c",
+        kind = "segment",
+        label = "Frame Corner",
+        value = tostring(lc.frame_corner or "round"),
+        options = {
+          { id = "round", label = "圓角" },
+          { id = "square", label = "方角" },
+          { id = "meander", label = "回紋" },
+        },
+        on_change = function(v)
+          local wb_map = { square = "single", round = "rounded", meander = "double" }
+          loong_cmd("frame_corner " .. v, "frame_corner", v)
+          if wb_map[v] then
+            loong_cmd("winborder " .. wb_map[v], "winborder", wb_map[v])
+          end
+          board.sync_float_borders()
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = {
+        kind = "segment",
+        label = "Focus Frame",
+        value = tostring(lc.pane_frame_mode or "flash"),
+        options = {
+          { id = "flash", label = "閃現" },
+          { id = "always", label = "常駐" },
+          { id = "off", label = "關閉" },
+        },
+        on_change = function(v)
+          loong_cmd("pane_frame_mode " .. v, "pane_frame_mode", v)
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = {
+        kind = "segment",
+        label = "Statusline Flag",
+        value = tostring(lc.flag or "arrow"),
+        options = {
+          { id = "arrow", label = "箭頭" },
+          { id = "round", label = "圓弧" },
+          { id = "slant", label = "斜切" },
+          { id = "none", label = "無" },
+        },
+        on_change = function(v)
+          loong_cmd("flag " .. v, "flag", v)
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = { blank = true }
+      rows[#rows + 1] = { section = "Visual Switches" }
+      rows[#rows + 1] = {
+        kind = "switch",
         label = "Transparent Background",
-        value = lc.transparent and "On" or "Off",
-        value_hl = lc.transparent and "AVimSettingsValueAccent" or "AVimMuted",
-        run = function()
-          loong_cmd("transparent")
+        value = lc.transparent == true,
+        toggle = function()
+          loong_cmd("transparent", "transparent")
           rerender()
         end,
       }
       rows[#rows + 1] = {
-        hotkey = "R",
+        kind = "switch",
+        label = "Dim Inactive Panes",
+        value = lc.dim_inactive ~= false,
+        toggle = function()
+          loong_cmd("dim_inactive", "dim_inactive")
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = {
+        kind = "switch",
+        label = "Sidebar Card Frame",
+        value = lc.card_frame ~= false,
+        toggle = function()
+          loong_cmd("card_frame", "card_frame")
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = {
+        kind = "switch",
+        label = "Mode Seal (印章)",
+        value = lc.seal ~= false,
+        toggle = function()
+          loong_cmd("seal", "seal")
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = {
+        kind = "switch",
+        label = "Chinese Hour Clock (時辰)",
+        value = lc.clock ~= false,
+        toggle = function()
+          loong_cmd("clock", "clock")
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = {
+        kind = "switch",
+        label = "Italic Comments",
+        value = lc.italic_comments ~= false,
+        toggle = function()
+          loong_cmd("italic_comments", "italic_comments")
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = {
+        kind = "switch",
+        label = "Bold Keywords",
+        value = lc.bold_keywords == true,
+        toggle = function()
+          loong_cmd("bold_keywords", "bold_keywords")
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = { blank = true }
+      rows[#rows + 1] = {
+        kind = "action",
         label = "Reset Loong Defaults",
         value = "reset",
         run = function()
-          local ok_c, lcfg = pcall(require, "loong.config")
-          if ok_c and type(lcfg.reset) == "function" then
-            lcfg.reset()
-            pcall(vim.cmd.colorscheme, "loong")
-            vim.notify("loong: 已恢復預設", vim.log.levels.INFO)
+          local ok_t, theme = pcall(require, "avim.ui.theme")
+          if ok_t and type(theme) == "table" and type(theme.clear_loong_prefs) == "function" then
+            pcall(theme.clear_loong_prefs)
           end
+          local ok_l, loong = pcall(require, "loong")
+          if ok_l and type(loong) == "table" and type(loong.reset) == "function" then
+            local ok_sp, lspec = pcall(require, "avim.plugins.loong")
+            local defaults = (ok_sp and type(lspec) == "table" and type(lspec.opts) == "function")
+                and lspec.opts(lspec, {})
+              or nil
+            loong.reset(defaults)
+            if ok_t and type(theme) == "table" and type(theme.save_theme) == "function" then
+              pcall(theme.save_theme, "loong")
+            end
+            vim.notify("aVim: Loong theme defaults restored", vim.log.levels.INFO)
+          end
+          rerender()
+        end,
+      }
+    end
+    return rows
+  end
+
+  if cat_id == "editor" then
+    local line_num_mode = not vim.go.number and "off" or (vim.go.relativenumber and "relative" or "absolute")
+    local rows = {
+      { section = "Input & Editing" },
+      {
+        kind = "segment",
+        label = "Input Mode",
+        value = current_input_mode(),
+        options = {
+          { id = "vim", label = "Vim" },
+          { id = "mouse", label = "Mouse" },
+        },
+        on_change = function(v)
+          require("avim.core.mode").apply(v, { persist = true })
+          rerender()
+        end,
+      },
+      {
+        kind = "segment",
+        label = "Line Numbers",
+        value = line_num_mode,
+        options = {
+          { id = "relative", label = "Relative" },
+          { id = "absolute", label = "Absolute" },
+          { id = "off", label = "Off" },
+        },
+        on_change = function(v)
+          if v == "relative" then
+            apply_editor_win_opt("number", true)
+            apply_editor_win_opt("relativenumber", true)
+          elseif v == "absolute" then
+            apply_editor_win_opt("number", true)
+            apply_editor_win_opt("relativenumber", false)
+          else
+            apply_editor_win_opt("number", false)
+            apply_editor_win_opt("relativenumber", false)
+          end
+          rerender()
+        end,
+      },
+      {
+        kind = "switch",
+        label = "Word Wrap",
+        value = vim.go.wrap == true,
+        toggle = function()
+          apply_editor_win_opt("wrap", not vim.go.wrap)
+          rerender()
+        end,
+      },
+      {
+        kind = "switch",
+        label = "Cursor Line Highlight",
+        value = vim.go.cursorline == true,
+        toggle = function()
+          apply_editor_win_opt("cursorline", not vim.go.cursorline)
+          rerender()
+        end,
+      },
+      {
+        kind = "switch",
+        label = "System Clipboard Sync",
+        value = tostring(vim.o.clipboard or ""):find("unnamed", 1, true) ~= nil,
+        toggle = function()
+          if tostring(vim.o.clipboard or ""):find("unnamed", 1, true) then
+            vim.o.clipboard = ""
+          else
+            vim.o.clipboard = "unnamedplus"
+          end
+          rerender()
+        end,
+      },
+      { blank = true },
+      { section = "Workspace Surfaces" },
+      {
+        kind = "switch",
+        label = "Top Buffer Cards (bufferline)",
+        value = vim.g.avim_tabline_override == true or (vim.g.avim_tabline_override == nil and vim.o.showtabline == 2),
+        toggle = function()
+          local cur_on = vim.g.avim_tabline_override == true or (vim.g.avim_tabline_override == nil and vim.o.showtabline == 2)
+          local next_on = not cur_on
+          vim.g.avim_tabline_override = next_on
+          vim.o.showtabline = next_on and 2 or 0
+          rerender()
+        end,
+      },
+      {
+        kind = "switch",
+        label = "Diagnostics Display",
+        value = vim.diagnostic.is_enabled(),
+        toggle = function()
+          vim.diagnostic.enable(not vim.diagnostic.is_enabled())
+          rerender()
+        end,
+      },
+    }
+
+    if vim.fn.exists(":Noice") == 2 then
+      local ok_nc, ncfg = pcall(require, "noice.config")
+      local noice_on = ok_nc and type(ncfg) == "table" and ncfg._running == true
+      rows[#rows + 1] = {
+        kind = "switch",
+        label = "Floating Cmdline (noice)",
+        value = noice_on,
+        toggle = function()
+          pcall(vim.cmd, noice_on and "Noice disable" or "Noice enable")
+          rerender()
+        end,
+      }
+    end
+
+    local md_mod = package.loaded["avim.markdown"]
+    if type(md_mod) == "table" and type(md_mod.is_enabled) == "function" then
+      rows[#rows + 1] = {
+        kind = "switch",
+        label = "Markdown Reading Render",
+        value = md_mod.is_enabled(),
+        toggle = function()
+          md_mod.toggle()
+          rerender()
+        end,
+      }
+    end
+
+    return rows
+  end
+
+  if cat_id == "agents" then
+    local agent = require("avim.agent")
+    local custom_agents = require("avim.agent.custom")
+    local roles = require("avim.agent.roles")
+    local snap = roles.snapshot()
+    local runnable = agent.runnable_profiles()
+    local cli_names = #runnable > 0 and table.concat(runnable, ", ") or "none detected"
+
+    local rows = {
+      { section = "Installed CLIs" },
+      { info = true, label = "Detected", value = ("%d ready  ·  %s"):format(#runnable, cli_names) },
+      {
+        kind = "action",
+        label = "Rescan Installed CLIs (PATH)",
+        value = "rescan",
+        run = function()
+          local found = agent.rescan()
+          vim.notify(("aVim: detected %d CLI Agent(s) on PATH"):format(#found), vim.log.levels.INFO)
+          rerender()
+        end,
+      },
+      {
+        kind = "action",
+        label = "Add Custom CLI Agent",
+        value = "+ import",
+        run = function()
+          close_and_run(function()
+            custom_agents.prompt_add(function()
+              vim.schedule(function()
+                M.open({ tab = "agents" })
+              end)
+            end)
+          end)
+        end,
+      },
+    }
+
+    if #runnable > 0 then
+      local cli_opts = {}
+      local role_opts = { { id = "", label = "Auto" } }
+      for _, name in ipairs(runnable) do
+        cli_opts[#cli_opts + 1] = { id = name, label = name }
+        role_opts[#role_opts + 1] = { id = name, label = name }
+      end
+      rows[#rows + 1] = { blank = true }
+      rows[#rows + 1] = { section = "Team Roles" }
+      rows[#rows + 1] = {
+        kind = "segment",
+        label = "Main (Plan & lead)",
+        value = tostring(snap.main or runnable[1]),
+        options = cli_opts,
+        on_change = function(v)
+          roles.set_main(v)
+          rerender()
+        end,
+      }
+      for _, rdef in ipairs({
+        { key = "worker", label = "Worker (Execute & code)" },
+        { key = "helper", label = "Helper (Search & assist)" },
+        { key = "auditor", label = "Auditor (Review & guard)" },
+        { key = "wiki", label = "Wiki (Vault & sync)" },
+      }) do
+        local cur_val = type(snap.roles[rdef.key]) == "string" and snap.roles[rdef.key] or ""
+        rows[#rows + 1] = {
+          kind = "segment",
+          label = rdef.label,
+          value = cur_val,
+          options = role_opts,
+          on_change = function(v)
+            roles.set_role(rdef.key, v ~= "" and v or nil)
+            rerender()
+          end,
+        }
+      end
+
+      local w_snap = type(snap.watch) == "table" and snap.watch or {}
+      local watch_cli_opts = { { id = "", label = "Auto" } }
+      for _, name in ipairs(runnable) do
+        watch_cli_opts[#watch_cli_opts + 1] = { id = name, label = name }
+      end
+      rows[#rows + 1] = { blank = true }
+      rows[#rows + 1] = { section = "Dialog Watch (1-to-1)" }
+      rows[#rows + 1] = {
+        kind = "segment",
+        label = "Watcher CLI",
+        value = type(w_snap.watcher) == "string" and w_snap.watcher or "",
+        options = watch_cli_opts,
+        on_change = function(v)
+          roles.set_watch("watcher", v ~= "" and v or nil)
+          rerender()
+        end,
+      }
+      rows[#rows + 1] = {
+        kind = "segment",
+        label = "Default Policy",
+        value = tostring(w_snap.policy or "auto"),
+        options = {
+          { id = "auto", label = "Auto" },
+          { id = "allow_all", label = "Allow All" },
+        },
+        on_change = function(v)
+          roles.set_watch("policy", v)
           rerender()
         end,
       }
     end
 
     rows[#rows + 1] = { blank = true }
-    rows[#rows + 1] = { section = "Editor UI" }
+    rows[#rows + 1] = { section = "Workflow Defaults" }
+
+    local wf_opts = {}
+    local ok_ap_wf, ap_wf = pcall(require, "agent-powers")
+    if ok_ap_wf and type(ap_wf) == "table" and type(ap_wf.workflows) == "function" then
+      local builtin_rank = { sdd = 1, audit = 2, wiki = 3 }
+      local wfs = ap_wf.workflows()
+      table.sort(wfs, function(a, b)
+        local ab, bb = a.builtin ~= false, b.builtin ~= false
+        if ab ~= bb then return ab end
+        local ra, rb = builtin_rank[a.name] or 99, builtin_rank[b.name] or 99
+        if ra ~= rb then return ra < rb end
+        return a.name < b.name
+      end)
+      for _, wf in ipairs(wfs) do
+        wf_opts[#wf_opts + 1] = { id = wf.name, label = wf.label or wf.name }
+      end
+    end
+    if #wf_opts == 0 then
+      wf_opts = {
+        { id = "sdd", label = "SDD" },
+        { id = "audit", label = "Audit" },
+        { id = "wiki", label = "Wiki" },
+      }
+    end
     rows[#rows + 1] = {
-      hotkey = "m",
-      label = "Input Mode",
-      value = current_input_mode() == "mouse" and "Mouse Mode" or "Vim Mode",
-      value_hl = "AVimSettingsValueAccent",
-      run = function()
-        local next_m = current_input_mode() == "mouse" and "vim" or "mouse"
-        require("avim.core.mode").apply(next_m, { persist = true })
+      kind = "segment",
+      label = "Default Workflow",
+      value = tostring(snap.default_workflow or "sdd"),
+      options = wf_opts,
+      on_change = function(v)
+        roles.set_default_workflow(v)
         rerender()
       end,
     }
-    local diag_on = vim.diagnostic.is_enabled()
     rows[#rows + 1] = {
-      hotkey = "d",
-      label = "Diagnostics Display",
-      value = diag_on and "On" or "Off",
-      value_hl = diag_on and "AVimSettingsValueAccent" or "AVimMuted",
-      run = function()
-        vim.diagnostic.enable(not diag_on)
+      kind = "segment",
+      label = "Workflow Mode",
+      value = tostring(snap.mode or "preset"),
+      options = {
+        { id = "preset", label = "Preset (Team)" },
+        { id = "simple", label = "Simple (Solo)" },
+      },
+      on_change = function(v)
+        roles.set_mode(v)
         rerender()
       end,
     }
+
+    local ok_ap, ap = pcall(require, "agent-powers")
+    if ok_ap and type(ap) == "table" and type(ap.configure) == "function" then
+      local ap_cfg = ap.configure()
+      rows[#rows + 1] = {
+        kind = "segment",
+        label = "Audit Storage",
+        value = tostring(ap_cfg.audit_storage or "state"),
+        options = {
+          { id = "state", label = "State (Isolated)" },
+          { id = "project", label = "Project" },
+        },
+        on_change = function(v)
+          roles.set_audit_storage(v)
+          rerender()
+        end,
+      }
+    end
+
+    rows[#rows + 1] = { blank = true }
+    rows[#rows + 1] = { section = "Configuration & Skills" }
+    rows[#rows + 1] = {
+      kind = "action",
+      label = "Edit CLI Agent Configs",
+      value = ":AVimAgentConfig",
+      run = function() close_and_run("AVimAgentConfig") end,
+    }
+    if vim.fn.exists(":AgentPowersLinkSkills") == 2 then
+      rows[#rows + 1] = {
+        kind = "action",
+        label = "Link Global Skills (All CLIs)",
+        value = ":AgentPowersLinkSkills",
+        run = function() close_and_run("AgentPowersLinkSkills") end,
+      }
+    end
     return rows
   end
 
-  if tab_id == "agents" then
-    local cli_names = #runnable > 0 and table.concat(runnable, ", ") or "none found"
-    return {
-      { section = "Runtime" },
-      {
-        pair = {
-          { label = "Main Agent", value = tostring(snap.main or "auto") },
-          { label = "Workflow",   value = ("%s · %s"):format(tostring(snap.default_workflow or "sdd"):upper(), tostring(snap.mode or "preset")) },
-        },
-      },
-      { info = true, label = "Installed CLIs", value = ("%d ready  ·  %s"):format(#runnable, cli_names) },
-      { blank = true },
-      { section = "Configure" },
-      {
-        hotkey = "m",
-        label = "Toggle Workflow Mode (Preset / Simple)",
-        value = snap.mode == "simple" and "Simple (Solo)" or "Preset (Team)",
-        value_hl = "AVimSettingsValueAccent",
-        run = function()
-          roles.toggle_mode()
-          rerender()
-        end,
-      },
-      {
-        hotkey = "c",
-        label = "Edit CLI Agent Config Files",
-        value = ":AVimAgentConfig",
-        run = function() close_and_run("AVimAgentConfig") end,
-      },
-      {
-        hotkey = "p",
-        label = "Workflow Role & Mode Presets",
-        value = "SDD / Audit / Wiki",
-        run = function()
-          close_and_run(function() require("avim.workflow").presets() end)
-        end,
-      },
-      {
-        hotkey = "a",
-        label = "Open Agent Workspace",
-        value = "<leader>A",
-        run = function()
-          close_and_run(function() require("avim.ui.modes").open_agent() end)
-        end,
-      },
-      {
-        hotkey = "w",
-        label = "Open Workflow Workspace",
-        value = "<leader>W",
-        run = function()
-          close_and_run(function() require("avim.ui.modes").open_workflow() end)
-        end,
-      },
-    }
-  end
+  -- System tab (Plugins, Updates, Health & Personal Customization)
+  local lazy_ready = package.loaded["lazy"] ~= nil
+  local git_ok = platform.resolve_executable("git") ~= nil
+  local lg_ok = platform.resolve_executable("lazygit") ~= nil
+  local appname = vim.env.NVIM_APPNAME or "nvim"
+  local udir = platform.user_dir()
 
-  -- System tab
-  local rows = {
-    { section = "Plugins & Health" },
+  return {
+    { section = "Environment" },
+    { info = true, label = "aVim / Neovim", value = ("aVim %s  ·  Neovim %s"):format(avim_version(), nvim_version_str()) },
+    { info = true, label = "App / Tools", value = ("%s  ·  git %s  ·  lazygit %s"):format(appname, git_ok and "✓" or "✕", lg_ok and "✓" or "✕") },
+    { blank = true },
+    { section = "Plugins & Maintenance" },
     {
-      hotkey = "P",
+      kind = "action",
       label = "Plugin Manager",
-      value = ":Lazy",
+      value = lazy_ready and "<leader>L / :Lazy" or "offline fallback",
       run = function()
         close_and_run(function()
           if package.loaded["lazy"] then
@@ -410,129 +737,205 @@ local function build_tab_rows(tab_id, close_and_run, rerender)
       end,
     },
     {
-      hotkey = "h",
-      label = "aVim Health Check",
+      kind = "action",
+      label = "Update aVim & Sync Plugins",
+      value = ":AVimUpdate",
+      run = function() close_and_run("AVimUpdate") end,
+    },
+    {
+      kind = "action",
+      label = "Run Health Check",
       value = ":checkhealth avim",
       run = function() close_and_run("checkhealth avim") end,
     },
+    { blank = true },
+    { section = "Personal Layer (lua/user/)" },
+    {
+      kind = "action",
+      label = "Customize aVim with AI Agent",
+      value = ":AVimCustomize",
+      run = function() close_and_run("AVimCustomize") end,
+    },
+    {
+      kind = "action",
+      label = "Edit Declarative Config",
+      value = "lua/user/config.lua",
+      run = function()
+        close_and_run(function()
+          vim.fn.mkdir(udir, "p")
+          require("avim.core.fs").open_file(udir .. "/config.lua")
+        end)
+      end,
+    },
+    {
+      kind = "action",
+      label = "Edit Imperative Entry",
+      value = "lua/user/init.lua",
+      run = function() close_and_run("AVimCustomizeEdit") end,
+    },
+    {
+      kind = "action",
+      label = "Verify lua/user/ Startup",
+      value = ":AVimCustomizeVerify",
+      run = function() close_and_run("AVimCustomizeVerify") end,
+    },
+    {
+      kind = "action",
+      label = "Rollback Previous Backup",
+      value = ":AVimCustomizeRollback",
+      run = function() close_and_run("AVimCustomizeRollback") end,
+    },
   }
-  if package.loaded["agent-powers"] then
-    rows[#rows + 1] = {
-      hotkey = "H",
-      label = "agent-powers Health Check",
-      value = ":checkhealth agent-powers",
-      run = function() close_and_run("checkhealth agent-powers") end,
-    }
-  end
-  rows[#rows + 1] = { blank = true }
-  rows[#rows + 1] = { section = "Customization & Updates" }
-  rows[#rows + 1] = {
-    hotkey = "u",
-    label = "Customize aVim with AI",
-    value = ":AVimCustomize",
-    run = function() close_and_run("AVimCustomize") end,
-  }
-  rows[#rows + 1] = {
-    hotkey = "e",
-    label = "Edit lua/user/init.lua",
-    value = ":AVimCustomizeEdit",
-    run = function() close_and_run("AVimCustomizeEdit") end,
-  }
-  rows[#rows + 1] = {
-    hotkey = "v",
-    label = "Verify lua/user/ Config",
-    value = ":AVimCustomizeVerify",
-    run = function() close_and_run("AVimCustomizeVerify") end,
-  }
-  rows[#rows + 1] = {
-    hotkey = "r",
-    label = "Rollback lua/user/ Backup",
-    value = ":AVimCustomizeRollback",
-    run = function() close_and_run("AVimCustomizeRollback") end,
-  }
-  rows[#rows + 1] = {
-    hotkey = "U",
-    label = "Update aVim & Plugins",
-    value = ":AVimUpdate",
-    run = function() close_and_run("AVimUpdate") end,
-  }
-  return rows
 end
 
----Close the Settings Center floating window if open.
+---Close the Settings Center floating windows if open.
 function M.close()
-  if active_win and vim.api.nvim_win_is_valid(active_win) then
-    pcall(vim.api.nvim_win_close, active_win, true)
+  local s = active_session
+  if not s then
+    return
   end
-  active_win = nil
-  active_buf = nil
+  active_session = nil
+  s.closing = true
+  if s.augroup then
+    pcall(vim.api.nvim_del_augroup_by_id, s.augroup)
+  end
+  local cur_win = vim.api.nvim_get_current_win()
+  local was_inside = (cur_win == s.wins.right or cur_win == s.wins.left or cur_win == s.wins.footer)
+  for _, w in ipairs({ s.wins.right, s.wins.left, s.wins.footer }) do
+    if w and vim.api.nvim_win_is_valid(w) then
+      pcall(vim.api.nvim_win_close, w, true)
+    end
+  end
+  if was_inside and s.prev_win and vim.api.nvim_win_is_valid(s.prev_win) then
+    pcall(vim.api.nvim_set_current_win, s.prev_win)
+  end
 end
 
----Open the LazyVim-inspired floating Settings Center.
----@param opts? { tab?: "overview"|"loong"|"agents"|"system" }
----@return integer|nil win, integer|nil buf
+---Open the macOS / iPhone-style 2-pane floating Settings Center.
+---@param opts? { tab?: string }
+---@return integer|nil right_win, integer|nil right_buf
 function M.open(opts)
   opts = opts or {}
   M.close()
 
-  local board = require("avim.ui.board")
   local prev_win = vim.api.nvim_get_current_win()
-  local buf = board.create_scratch("avim-settings")
-  local ns = vim.api.nvim_create_namespace("avim_settings")
-
-  local tab_idx = 1
-  if type(opts.tab) == "string" then
-    for i, t in ipairs(TABS) do
-      if t.id == opts.tab then
-        tab_idx = i
+  if vim.api.nvim_win_is_valid(prev_win) and vim.api.nvim_win_get_config(prev_win).relative ~= "" then
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      if vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_config(w).relative == "" then
+        prev_win = w
         break
       end
     end
   end
 
-  local width = math.min(88, math.max(68, vim.o.columns - 12))
-  local height = math.min(28, math.max(20, vim.o.lines - 8))
-  local row = math.max(1, math.floor((vim.o.lines - height) / 2) - 1)
-  local col = math.max(1, math.floor((vim.o.columns - width) / 2))
-
-  local win = vim.api.nvim_open_win(buf, true, {
-    relative = "editor",
-    width = width,
-    height = height,
-    row = row,
-    col = col,
-    style = "minimal",
-    border = "single",
-    title = " aVim Settings ",
-    title_pos = "center",
-    footer = " Tab switch · j/k move · ↵ apply · q / Esc close ",
-    footer_pos = "center",
-    zindex = 75,
-  })
-  vim.wo[win].cursorline = true
-  vim.wo[win].wrap = false
-  vim.wo[win].winhighlight = "Normal:NormalFloat,FloatBorder:AVimBorder,FloatTitle:AVimTitle,FloatFooter:AVimMuted"
-
-  active_win = win
-  active_buf = buf
-
-  local state = {
-    row_actions = {},
-    nav_rows = {},
-    tab_ranges = {},
-    bound_hotkeys = {},
-    sel_nav_idx = 1,
-  }
-
-  local function close_modal()
-    M.close()
-    if prev_win and vim.api.nvim_win_is_valid(prev_win) then
-      pcall(vim.api.nvim_set_current_win, prev_win)
+  local cat_idx = 1
+  if type(opts.tab) == "string" and opts.tab ~= "" then
+    local target = TAB_ALIASES[opts.tab:lower()] or opts.tab:lower()
+    for i, c in ipairs(CATEGORIES) do
+      if c.id == target then
+        cat_idx = i
+        break
+      end
     end
   end
 
+  local function compute_layout()
+    local cols = vim.o.columns
+    local rows = vim.o.lines
+    local gap = 1
+    local max_span = math.max(36, cols - 4)
+    local left_w = math.min(22, math.max(14, math.floor(max_span * 0.28)))
+    local target_span = math.min(98, math.max(48, cols - 10))
+    local clamped_span = math.min(max_span, target_span)
+    local right_w = math.max(20, clamped_span - left_w - gap - 4) -- subtract borders (2 each)
+    local full_span = (left_w + 2) + gap + (right_w + 2)
+    local max_panel_h = math.max(10, rows - 6)
+    local panel_h = math.min(34, max_panel_h)
+    local origin_col = math.max(0, math.floor((cols - full_span) / 2))
+    local origin_row = math.max(0, math.floor((rows - (panel_h + 3)) / 2))
+    return {
+      gap = gap,
+      left_w = left_w,
+      right_w = right_w,
+      full_span = full_span,
+      panel_h = panel_h,
+      origin_col = origin_col,
+      origin_row = origin_row,
+    }
+  end
+
+  local geo = compute_layout()
+  local left_buf = board.create_scratch("avim-settings-nav")
+  local right_buf = board.create_scratch("avim-settings")
+  local footer_buf = board.create_scratch("avim-settings-footer")
+  local ns_left = vim.api.nvim_create_namespace("avim_settings_left")
+  local ns_right = vim.api.nvim_create_namespace("avim_settings_right")
+  local ns_foot = vim.api.nvim_create_namespace("avim_settings_foot")
+
+  local card_border = board.float_border()
+
+  local left_win = vim.api.nvim_open_win(left_buf, false, {
+    relative = "editor",
+    row = geo.origin_row,
+    col = geo.origin_col,
+    width = geo.left_w,
+    height = geo.panel_h,
+    style = "minimal",
+    border = card_border,
+    title = " Settings ",
+    title_pos = "center",
+    zindex = 75,
+  })
+  vim.wo[left_win].cursorline = false
+  vim.wo[left_win].wrap = false
+
+  local right_win = vim.api.nvim_open_win(right_buf, true, {
+    relative = "editor",
+    row = geo.origin_row,
+    col = geo.origin_col + geo.left_w + 2 + geo.gap,
+    width = geo.right_w,
+    height = geo.panel_h,
+    style = "minimal",
+    border = card_border,
+    title = " " .. CATEGORIES[cat_idx].label .. " ",
+    title_pos = "left",
+    zindex = 76,
+  })
+  vim.wo[right_win].cursorline = true
+  vim.wo[right_win].wrap = false
+  vim.wo[right_win].scrolloff = 3
+
+  local footer_win = vim.api.nvim_open_win(footer_buf, false, {
+    relative = "editor",
+    row = geo.origin_row + geo.panel_h + 2,
+    col = geo.origin_col,
+    width = geo.full_span,
+    height = 1,
+    style = "minimal",
+    border = "none",
+    focusable = false,
+    zindex = 75,
+  })
+  vim.wo[footer_win].cursorline = false
+  vim.wo[footer_win].wrap = false
+  vim.wo[footer_win].winhighlight = "Normal:AVimStatusBar,NormalFloat:AVimStatusBar"
+
+  local session = {
+    prev_win = prev_win,
+    wins = { left = left_win, right = right_win, footer = footer_win },
+    bufs = { left = left_buf, right = right_buf, footer = footer_buf },
+    cat_idx = cat_idx,
+    focus = "right", -- "left" | "right"
+    sel_nav_idx = 1,
+    left_row_to_cat = {},
+    right_row_entries = {},
+    right_nav_rows = {},
+    closing = false,
+  }
+  active_session = session
+
   local function close_and_run(cmd)
-    close_modal()
+    M.close()
     vim.schedule(function()
       if type(cmd) == "function" then
         cmd()
@@ -542,29 +945,94 @@ function M.open(opts)
     end)
   end
 
-  local function clear_row_hotkeys()
-    for _, hk in ipairs(state.bound_hotkeys) do
-      pcall(vim.keymap.del, "n", hk, { buffer = buf })
+  local function update_pane_chrome()
+    local cur = vim.api.nvim_get_current_win()
+    if cur == left_win then
+      session.focus = "left"
+    elseif cur == right_win then
+      session.focus = "right"
     end
-    state.bound_hotkeys = {}
+    local l_border = session.focus == "left" and "AVimFloatBorderActive" or "AVimFloatBorder"
+    local r_border = session.focus == "right" and "AVimFloatBorderActive" or "AVimFloatBorder"
+    local cur_border = board.float_border()
+    if vim.api.nvim_win_is_valid(left_win) then
+      local l_title = session.focus == "left" and "AVimFloatTitle" or "AVimFloatFooter"
+      pcall(vim.api.nvim_win_set_config, left_win, { border = cur_border })
+      vim.wo[left_win].winhighlight = ("Normal:NormalFloat,NormalFloat:NormalFloat,FloatBorder:%s,FloatTitle:%s"):format(l_border, l_title)
+    end
+    if vim.api.nvim_win_is_valid(right_win) then
+      local r_title = session.focus == "right" and "AVimFloatTitle" or "AVimFloatFooter"
+      pcall(vim.api.nvim_win_set_config, right_win, { border = cur_border })
+      vim.wo[right_win].winhighlight = ("Normal:NormalFloat,FloatBorder:%s,FloatTitle:%s,CursorLine:AVimSelectBg"):format(r_border, r_title)
+    end
   end
 
-  local render
-  render = function()
-    if not (vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_win_is_valid(win)) then
+  local function render_left()
+    if not (vim.api.nvim_buf_is_valid(left_buf) and vim.api.nvim_win_is_valid(left_win)) then
       return
     end
-    clear_row_hotkeys()
-
-    local win_w = math.max(58, vim.api.nvim_win_get_width(win))
-    local margin = "    " -- generous 4-cell horizontal breathing room
-    local margin_w = 4
-    local inner_w = win_w - margin_w * 2
-    local lines = {}
+    local lw = vim.api.nvim_win_get_width(left_win)
+    local lines = { "" }
     local spans_by_row = {}
-    local row_actions = {}
+    local row_map = {}
+
+    local hdr, hdr_sp = board.build_row({ { "  " }, { "SYSTEM", "AVimSettingsNavMuted" } })
+    lines[#lines + 1] = hdr
+    spans_by_row[#lines] = hdr_sp
+    lines[#lines + 1] = ""
+
+    for i, cat in ipairs(CATEGORIES) do
+      local active = (i == session.cat_idx)
+      local ptr = active and "▸" or " "
+      local ic = cat_icon(cat)
+      local prefix = (" %s %s  "):format(ptr, ic)
+      local lbl = truncate_display(cat.label, math.max(8, lw - vim.fn.strdisplaywidth(prefix) - 4))
+      local used = vim.fn.strdisplaywidth(prefix) + vim.fn.strdisplaywidth(lbl)
+      local pad_r = math.max(1, lw - used - 2)
+      local row_hl = active and "AVimSettingsNavSel" or "AVimSettingsNavItem"
+      local num_hl = active and "AVimSettingsNavSel" or "AVimSettingsNavMuted"
+      local l, sp = board.build_row({
+        { prefix, row_hl },
+        { lbl, row_hl },
+        { string.rep(" ", pad_r), row_hl },
+        { cat.num .. " ", num_hl },
+      })
+      lines[#lines + 1] = l
+      spans_by_row[#lines] = sp
+      row_map[#lines] = i
+      lines[#lines + 1] = ""
+    end
+
+    session.left_row_to_cat = row_map
+    board.render(left_buf, ns_left, lines, spans_by_row)
+    for r, idx in pairs(row_map) do
+      if idx == session.cat_idx then
+        pcall(vim.api.nvim_win_set_cursor, left_win, { r, 2 })
+        break
+      end
+    end
+  end
+
+  local render_all
+
+  local function render_right()
+    if not (vim.api.nvim_buf_is_valid(right_buf) and vim.api.nvim_win_is_valid(right_win)) then
+      return
+    end
+    local cat = CATEGORIES[session.cat_idx]
+    pcall(vim.api.nvim_win_set_config, right_win, {
+      title = (" %s %s "):format(cat_icon(cat), cat.label),
+      title_pos = "left",
+    })
+
+    local rw = math.max(20, vim.api.nvim_win_get_width(right_win))
+    local margin = "   "
+    local margin_w = 3
+    local inner_w = rw - margin_w * 2
+    local lines = { "" }
+    local spans_by_row = {}
+    local row_entries = {}
     local nav_rows = {}
-    local tab_ranges = {}
 
     local function push(segs)
       local l, sp = board.build_row(segs)
@@ -575,58 +1043,20 @@ function M.open(opts)
       return #lines
     end
 
-    -- Top breathing margin
-    lines[#lines + 1] = ""
+    local entries = build_category_rows(cat.id, {
+      close_and_run = close_and_run,
+      rerender = function() render_all() end,
+    })
 
-    -- Clean pill tab bar (key prefix + label, no noisy parentheses) + right-aligned [q] Close
-    local tab_segs = { { margin } }
-    local used_w = margin_w
-    for i, t in ipairs(TABS) do
-      local active = (i == tab_idx)
-      local pill_txt = " " .. t.num .. " " .. t.label .. " "
-      local pill_w = vim.fn.strdisplaywidth(pill_txt)
-      local start_col = used_w + 1
-      if active then
-        tab_segs[#tab_segs + 1] = { pill_txt, "AVimSettingsTabActive" }
-      else
-        tab_segs[#tab_segs + 1] = { " " .. t.num .. " ", "AVimSettingsTabKey" }
-        tab_segs[#tab_segs + 1] = { t.label .. " ", "AVimSettingsTab" }
-      end
-      tab_ranges[i] = { start_col = start_col, end_col = start_col + pill_w - 1 }
-      used_w = used_w + pill_w
-      if i < #TABS then
-        tab_segs[#tab_segs + 1] = { "  " }
-        used_w = used_w + 2
+    local function push_blank_once()
+      if lines[#lines] ~= "" then
+        lines[#lines + 1] = ""
       end
     end
 
-    local close_badge = "[q] Close"
-    local close_w = vim.fn.strdisplaywidth(close_badge)
-    local right_gap = math.max(1, win_w - margin_w - used_w - close_w)
-    tab_segs[#tab_segs + 1] = { string.rep(" ", right_gap) }
-    tab_segs[#tab_segs + 1] = { close_badge, "AVimMuted" }
-    local tab_row = push(tab_segs)
-    state.tab_row = tab_row
-    state.close_range = { start_col = used_w + right_gap + 1, end_col = used_w + right_gap + close_w }
-
-    -- Hairline + generous vertical gap before content
-    push({ { margin }, { string.rep("─", inner_w), "AVimCardBorder" } })
-    lines[#lines + 1] = ""
-
-    local cur_tab = TABS[tab_idx]
-    local entries = build_tab_rows(cur_tab.id, close_and_run, render)
-
-    local reserved = {
-      q = true, j = true, k = true, h = true, l = true,
-      O = true, L = true, A = true, S = true,
-      ["1"] = true, ["2"] = true, ["3"] = true, ["4"] = true,
-    }
-
-    local half_w = math.floor((inner_w - 4) / 2)
-
     for _, entry in ipairs(entries) do
       if entry.blank then
-        lines[#lines + 1] = ""
+        push_blank_once()
       elseif entry.section then
         local title_txt = entry.section
         local rule_len = math.max(4, inner_w - vim.fn.strdisplaywidth(title_txt) - 2)
@@ -637,26 +1067,8 @@ function M.open(opts)
           { string.rep("─", rule_len), "AVimSubtle" },
         })
         lines[#lines + 1] = ""
-      elseif entry.pair then
-        -- 2-column scannable key-value summary row
-        local p1, p2 = entry.pair[1], entry.pair[2]
-        local k_w = 10
-        local v_w = math.max(8, half_w - k_w - 1)
-        local segs = { { margin } }
-        if p1 then
-          segs[#segs + 1] = { truncate_display(p1.label, k_w), "AVimMuted", k_w }
-          segs[#segs + 1] = { " " }
-          segs[#segs + 1] = { truncate_display(p1.value, v_w), "AVimLabel", v_w }
-        end
-        if p2 then
-          segs[#segs + 1] = { "    " }
-          segs[#segs + 1] = { truncate_display(p2.label, k_w), "AVimMuted", k_w }
-          segs[#segs + 1] = { " " }
-          segs[#segs + 1] = { truncate_display(p2.value, v_w), "AVimLabel" }
-        end
-        push(segs)
       elseif entry.info then
-        local k_w = 16
+        local k_w = 14
         local v_w = math.max(12, inner_w - k_w - 2)
         push({
           { margin },
@@ -664,148 +1076,350 @@ function M.open(opts)
           { "  " },
           { truncate_display(entry.value or "", v_w), "AVimLabel" },
         })
-      else
-        -- Clean 3-column action row: quiet teal hotkey | crisp white label | right-aligned value
-        local key_txt = entry.hotkey or "·"
-        local val_raw = tostring(entry.value or "")
-        local val_max = math.min(28, math.floor(inner_w * 0.40))
-        local val_txt = truncate_display(val_raw, val_max)
-        local val_w = vim.fn.strdisplaywidth(val_txt)
-        local lbl_budget = math.max(14, inner_w - 4 - val_w - 2)
+      elseif entry.kind == "switch" then
+        local is_on = entry.value == true
+        local pill_txt = is_on and "──●  On " or "○──  Off"
+        local pill_w = vim.fn.strdisplaywidth(pill_txt)
+        local lbl_budget = math.max(14, inner_w - pill_w - 4)
         local lbl_txt = truncate_display(entry.label, lbl_budget)
-        local gap = math.max(2, inner_w - 4 - vim.fn.strdisplaywidth(lbl_txt) - val_w)
-
+        local gap = math.max(2, inner_w - vim.fn.strdisplaywidth(lbl_txt) - pill_w)
         local r = push({
           { margin },
-          { key_txt, "AVimKey", 2 },
-          { "  " },
+          { lbl_txt, "AVimLabel" },
+          { string.rep(" ", gap) },
+          { pill_txt, is_on and "AVimSettingsSwitchOn" or "AVimSettingsSwitchOff" },
+        })
+        row_entries[r] = entry
+        nav_rows[#nav_rows + 1] = r
+      elseif entry.kind == "segment" then
+        local active_label = tostring(entry.value or "")
+        for _, opt in ipairs(entry.options or {}) do
+          if opt.id == entry.value then
+            active_label = opt.label
+            break
+          end
+        end
+        local seg_w = 2 + vim.fn.strdisplaywidth(active_label) + 2 -- "‹ " + label + " ›"
+        local lbl_budget = math.max(14, inner_w - seg_w - 2)
+        local lbl_txt = truncate_display(entry.label, lbl_budget)
+        local gap = math.max(2, inner_w - vim.fn.strdisplaywidth(lbl_txt) - seg_w)
+        local r = push({
+          { margin },
+          { lbl_txt, "AVimLabel" },
+          { string.rep(" ", gap) },
+          { "‹ ", "AVimMuted" },
+          { active_label, "AVimSettingsTabActive" },
+          { " ›", "AVimMuted" },
+        })
+        row_entries[r] = entry
+        nav_rows[#nav_rows + 1] = r
+      else
+        -- Action row with right-aligned value + macOS chevron `›`
+        local val_raw = tostring(entry.value or "")
+        local val_max = math.min(24, math.floor(inner_w * 0.38))
+        local val_txt = val_raw ~= "" and (truncate_display(val_raw, val_max) .. "  ›") or "›"
+        local val_w = vim.fn.strdisplaywidth(val_txt)
+        local lbl_budget = math.max(14, inner_w - val_w - 2)
+        local lbl_txt = truncate_display(entry.label, lbl_budget)
+        local gap = math.max(2, inner_w - vim.fn.strdisplaywidth(lbl_txt) - val_w)
+        local r = push({
+          { margin },
           { lbl_txt, "AVimLabel" },
           { string.rep(" ", gap) },
           { val_txt, entry.value_hl or "AVimSettingsValue" },
         })
-        row_actions[r] = entry
+        row_entries[r] = entry
         nav_rows[#nav_rows + 1] = r
-
-        if entry.hotkey and not reserved[entry.hotkey] and type(entry.run) == "function" then
-          local fn = entry.run
-          vim.keymap.set("n", entry.hotkey, fn, { buffer = buf, silent = true, nowait = true })
-          state.bound_hotkeys[#state.bound_hotkeys + 1] = entry.hotkey
-        end
       end
     end
 
-    lines[#lines + 1] = ""
-    state.row_actions = row_actions
-    state.nav_rows = nav_rows
-    state.tab_ranges = tab_ranges
-    board.render(buf, ns, lines, spans_by_row)
+    push_blank_once()
+    session.right_row_entries = row_entries
+    session.right_nav_rows = nav_rows
+    board.render(right_buf, ns_right, lines, spans_by_row)
 
     if #nav_rows > 0 then
-      state.sel_nav_idx = math.max(1, math.min(#nav_rows, state.sel_nav_idx))
-      pcall(vim.api.nvim_win_set_cursor, win, { nav_rows[state.sel_nav_idx], margin_w })
+      session.sel_nav_idx = math.max(1, math.min(#nav_rows, session.sel_nav_idx))
+      pcall(vim.api.nvim_win_set_cursor, right_win, { nav_rows[session.sel_nav_idx], margin_w })
     end
   end
 
-  local function switch_tab(next_idx)
-    tab_idx = ((next_idx - 1) % #TABS) + 1
-    state.sel_nav_idx = 1
-    render()
+  local function render_footer()
+    if not vim.api.nvim_buf_is_valid(footer_buf) then
+      return
+    end
+    local segs = session.focus == "left"
+        and {
+          { "  " },
+          { "j/k", "AVimKey" }, { " category   ", "AVimMuted" },
+          { "␣ / ↵ / l", "AVimKey" }, { " enter pane   ", "AVimMuted" },
+          { "1-4", "AVimKey" }, { " jump   ", "AVimMuted" },
+          { "q / ⎋", "AVimKey" }, { " close", "AVimMuted" },
+        }
+      or {
+          { "  " },
+          { "j/k", "AVimKey" }, { " move   ", "AVimMuted" },
+          { "␣ / ↵", "AVimKey" }, { " toggle / run   ", "AVimMuted" },
+          { "h/l", "AVimKey" }, { " prev/next or pane   ", "AVimMuted" },
+          { "⇥", "AVimKey" }, { " switch pane   ", "AVimMuted" },
+          { "q / ⎋", "AVimKey" }, { " close", "AVimMuted" },
+        }
+    local l, sp = board.build_row(segs)
+    board.render(footer_buf, ns_foot, { l }, { [1] = sp })
   end
 
-  local function move_nav(delta)
-    local total = #state.nav_rows
+  render_all = function()
+    if session.closing then
+      return
+    end
+    update_pane_chrome()
+    render_left()
+    render_right()
+    render_footer()
+  end
+
+  local function select_category(next_idx, focus_right)
+    session.cat_idx = ((next_idx - 1) % #CATEGORIES) + 1
+    session.sel_nav_idx = 1
+    if focus_right and vim.api.nvim_win_is_valid(right_win) then
+      vim.api.nvim_set_current_win(right_win)
+    end
+    render_all()
+  end
+
+  local function focus_pane(which)
+    local target = which == "left" and left_win or right_win
+    if target and vim.api.nvim_win_is_valid(target) then
+      vim.api.nvim_set_current_win(target)
+      render_all()
+    end
+  end
+
+  local function move_right(delta)
+    local total = #session.right_nav_rows
     if total == 0 then
       return
     end
-    state.sel_nav_idx = ((state.sel_nav_idx - 1 + delta) % total) + 1
-    pcall(vim.api.nvim_win_set_cursor, win, { state.nav_rows[state.sel_nav_idx], 4 })
+    session.sel_nav_idx = ((session.sel_nav_idx - 1 + delta) % total) + 1
+    pcall(vim.api.nvim_win_set_cursor, right_win, { session.right_nav_rows[session.sel_nav_idx], 3 })
   end
 
-  local function run_cursor()
-    if not vim.api.nvim_win_is_valid(win) then
+  local function activate_right(delta)
+    if not vim.api.nvim_win_is_valid(right_win) then
       return
     end
-    local r = vim.api.nvim_win_get_cursor(win)[1]
-    local item = state.row_actions[r]
-    if item and type(item.run) == "function" then
-      item.run()
+    local r = vim.api.nvim_win_get_cursor(right_win)[1]
+    local entry = session.right_row_entries[r]
+    if not entry then
+      return
+    end
+    if entry.kind == "switch" and type(entry.toggle) == "function" then
+      entry.toggle()
+    elseif entry.kind == "segment" and type(entry.on_change) == "function" then
+      local nxt = step_option(entry.options, entry.value, delta or 1)
+      if nxt ~= nil then
+        entry.on_change(nxt)
+      end
+    elseif type(entry.run) == "function" then
+      entry.run()
     end
   end
 
-  render()
+  render_all()
 
-  local bopts = { buffer = buf, silent = true, nowait = true }
-  vim.keymap.set("n", "q", close_modal, bopts)
-  vim.keymap.set("n", "<Esc>", close_modal, bopts)
-  vim.keymap.set("n", "<C-c>", close_modal, bopts)
-
-  for i, t in ipairs(TABS) do
-    vim.keymap.set("n", t.key, function() switch_tab(i) end, bopts)
-    vim.keymap.set("n", t.num, function() switch_tab(i) end, bopts)
+  -- Shared bindings for both panes (`nowait = true` so `<Space>` activates immediately without which-key delay)
+  local function bind_common(buf)
+    board.bind_modal_keys(buf, M.close, { trap_nav = false })
+    local bopts = { buffer = buf, silent = true, nowait = true }
+    for i = 1, #CATEGORIES do
+      vim.keymap.set("n", tostring(i), function()
+        select_category(i, true)
+      end, bopts)
+    end
+    vim.keymap.set("n", "<Tab>", function()
+      focus_pane(session.focus == "left" and "right" or "left")
+    end, bopts)
+    vim.keymap.set("n", "<S-Tab>", function()
+      focus_pane(session.focus == "left" and "right" or "left")
+    end, bopts)
   end
-  vim.keymap.set("n", "<Tab>", function() switch_tab(tab_idx + 1) end, bopts)
-  vim.keymap.set("n", "<S-Tab>", function() switch_tab(tab_idx - 1) end, bopts)
-  vim.keymap.set("n", "l", function() switch_tab(tab_idx + 1) end, bopts)
-  vim.keymap.set("n", "h", function() switch_tab(tab_idx - 1) end, bopts)
-  vim.keymap.set("n", "<Right>", function() switch_tab(tab_idx + 1) end, bopts)
-  vim.keymap.set("n", "<Left>", function() switch_tab(tab_idx - 1) end, bopts)
 
-  vim.keymap.set("n", "j", function() move_nav(1) end, bopts)
-  vim.keymap.set("n", "<Down>", function() move_nav(1) end, bopts)
-  vim.keymap.set("n", "k", function() move_nav(-1) end, bopts)
-  vim.keymap.set("n", "<Up>", function() move_nav(-1) end, bopts)
-  vim.keymap.set("n", "<CR>", run_cursor, bopts)
+  bind_common(left_buf)
+  bind_common(right_buf)
 
-  vim.keymap.set("n", "<LeftMouse>", function()
+  -- Left Rail bindings: j/k live-switches categories, Space/Enter/l/<C-l> enters the right pane;
+  -- trap <C-h/j/k/l> so global window-navigation mappings never escape the modal to the background.
+  local lopts = { buffer = left_buf, silent = true, nowait = true }
+  vim.keymap.set("n", "j", function() select_category(session.cat_idx + 1, false) end, lopts)
+  vim.keymap.set("n", "<Down>", function() select_category(session.cat_idx + 1, false) end, lopts)
+  vim.keymap.set("n", "<C-j>", function() select_category(session.cat_idx + 1, false) end, lopts)
+  vim.keymap.set("n", "k", function() select_category(session.cat_idx - 1, false) end, lopts)
+  vim.keymap.set("n", "<Up>", function() select_category(session.cat_idx - 1, false) end, lopts)
+  vim.keymap.set("n", "<C-k>", function() select_category(session.cat_idx - 1, false) end, lopts)
+  vim.keymap.set("n", "<Space>", function() focus_pane("right") end, lopts)
+  vim.keymap.set("n", "<CR>", function() focus_pane("right") end, lopts)
+  vim.keymap.set("n", "l", function() focus_pane("right") end, lopts)
+  vim.keymap.set("n", "<Right>", function() focus_pane("right") end, lopts)
+  vim.keymap.set("n", "<C-l>", function() focus_pane("right") end, lopts)
+  vim.keymap.set("n", "<C-h>", function() end, lopts)
+  local function handle_mouse(is_double)
     local mp = vim.fn.getmousepos()
-    if not (mp and mp.winid == win) then
+    if not mp or not mp.winid then
       return
     end
-    if mp.line == state.tab_row then
-      if state.close_range and mp.column >= state.close_range.start_col and mp.column <= state.close_range.end_col then
-        close_modal()
+    if mp.winid == left_win then
+      if vim.api.nvim_get_current_win() ~= left_win then
+        focus_pane("left")
+      end
+      if session.left_row_to_cat[mp.line] then
+        select_category(session.left_row_to_cat[mp.line], is_double)
+      end
+    elseif mp.winid == right_win then
+      if vim.api.nvim_get_current_win() ~= right_win then
+        focus_pane("right")
+      end
+      if session.right_row_entries[mp.line] then
+        for i, nr in ipairs(session.right_nav_rows) do
+          if nr == mp.line then
+            session.sel_nav_idx = i
+            break
+          end
+        end
+        pcall(vim.api.nvim_win_set_cursor, right_win, { mp.line, 3 })
+        local entry = session.right_row_entries[mp.line]
+        local is_toggle = entry and (entry.kind == "switch" or entry.kind == "segment")
+        if (not is_double and is_toggle) or (is_double and entry and not is_toggle) then
+          activate_right(1)
+        end
+      end
+    else
+      local target_w = mp.winid
+      M.close()
+      if target_w ~= 0 and vim.api.nvim_win_is_valid(target_w) then
+        pcall(vim.api.nvim_set_current_win, target_w)
+      end
+    end
+  end
+
+  vim.keymap.set("n", "<LeftMouse>", function() handle_mouse(false) end, lopts)
+  vim.keymap.set("n", "<2-LeftMouse>", function() handle_mouse(true) end, lopts)
+
+  -- Right Pane bindings: Space/Enter toggles or triggers, h/l cycles segments (or h/<C-h> returns to left rail);
+  -- trap <C-h/j/k/l> so global window-navigation mappings stay cleanly inside the modal.
+  local ropts = { buffer = right_buf, silent = true, nowait = true }
+  vim.keymap.set("n", "j", function() move_right(1) end, ropts)
+  vim.keymap.set("n", "<Down>", function() move_right(1) end, ropts)
+  vim.keymap.set("n", "<C-j>", function() move_right(1) end, ropts)
+  vim.keymap.set("n", "k", function() move_right(-1) end, ropts)
+  vim.keymap.set("n", "<Up>", function() move_right(-1) end, ropts)
+  vim.keymap.set("n", "<C-k>", function() move_right(-1) end, ropts)
+  vim.keymap.set("n", "<C-h>", function() focus_pane("left") end, ropts)
+  vim.keymap.set("n", "<C-l>", function() end, ropts)
+  vim.keymap.set("n", "<Space>", function() activate_right(1) end, ropts)
+  vim.keymap.set("n", "<CR>", function() activate_right(1) end, ropts)
+  vim.keymap.set("n", "l", function()
+    local r = vim.api.nvim_win_get_cursor(right_win)[1]
+    local entry = session.right_row_entries[r]
+    if entry and (entry.kind == "segment" or entry.kind == "switch") then
+      activate_right(1)
+    end
+  end, ropts)
+  vim.keymap.set("n", "<Right>", function()
+    local r = vim.api.nvim_win_get_cursor(right_win)[1]
+    local entry = session.right_row_entries[r]
+    if entry and (entry.kind == "segment" or entry.kind == "switch") then
+      activate_right(1)
+    end
+  end, ropts)
+  vim.keymap.set("n", "h", function()
+    local r = vim.api.nvim_win_get_cursor(right_win)[1]
+    local entry = session.right_row_entries[r]
+    if entry and entry.kind == "segment" then
+      activate_right(-1)
+    else
+      focus_pane("left")
+    end
+  end, ropts)
+  vim.keymap.set("n", "<Left>", function()
+    local r = vim.api.nvim_win_get_cursor(right_win)[1]
+    local entry = session.right_row_entries[r]
+    if entry and entry.kind == "segment" then
+      activate_right(-1)
+    else
+      focus_pane("left")
+    end
+  end, ropts)
+  vim.keymap.set("n", "<BS>", function() focus_pane("left") end, ropts)
+  vim.keymap.set("n", "<LeftMouse>", function() handle_mouse(false) end, ropts)
+  vim.keymap.set("n", "<2-LeftMouse>", function() handle_mouse(true) end, ropts)
+
+  session.augroup = vim.api.nvim_create_augroup("avim_settings_" .. right_buf, { clear = true })
+  vim.api.nvim_create_autocmd("WinEnter", {
+    group = session.augroup,
+    callback = function()
+      if session.closing then
         return
       end
-      for i, rng in ipairs(state.tab_ranges) do
-        if mp.column >= rng.start_col and mp.column <= rng.end_col then
-          switch_tab(i)
-          return
-        end
-      end
-      return
-    end
-    if state.row_actions[mp.line] then
-      for i, r in ipairs(state.nav_rows) do
-        if r == mp.line then
-          state.sel_nav_idx = i
-          break
-        end
-      end
-      pcall(vim.api.nvim_win_set_cursor, win, { mp.line, 4 })
-    end
-  end, bopts)
-  vim.keymap.set("n", "<2-LeftMouse>", function()
-    local mp = vim.fn.getmousepos()
-    if mp and mp.winid == win and state.row_actions[mp.line] then
-      local item = state.row_actions[mp.line]
-      if type(item.run) == "function" then
-        item.run()
-      end
-    end
-  end, bopts)
-
-  vim.api.nvim_create_autocmd("BufWipeout", {
-    buffer = buf,
-    once = true,
-    callback = function()
-      if active_buf == buf then
-        active_buf = nil
-        active_win = nil
+      local cur = vim.api.nvim_get_current_win()
+      if cur == left_win or cur == right_win then
+        update_pane_chrome()
+        render_footer()
+      else
+        vim.schedule(M.close)
       end
     end,
   })
+  vim.api.nvim_create_autocmd("WinClosed", {
+    group = session.augroup,
+    callback = function(ev)
+      if session.closing then
+        return
+      end
+      local cw = tonumber(ev.match)
+      if cw == left_win or cw == right_win then
+        vim.schedule(M.close)
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd("VimResized", {
+    group = session.augroup,
+    callback = function()
+      if session.closing then
+        return
+      end
+      local g = compute_layout()
+      if vim.api.nvim_win_is_valid(left_win) then
+        pcall(vim.api.nvim_win_set_config, left_win, {
+          relative = "editor",
+          row = g.origin_row,
+          col = g.origin_col,
+          width = g.left_w,
+          height = g.panel_h,
+        })
+      end
+      if vim.api.nvim_win_is_valid(right_win) then
+        pcall(vim.api.nvim_win_set_config, right_win, {
+          relative = "editor",
+          row = g.origin_row,
+          col = g.origin_col + g.left_w + 2 + g.gap,
+          width = g.right_w,
+          height = g.panel_h,
+        })
+      end
+      if vim.api.nvim_win_is_valid(footer_win) then
+        pcall(vim.api.nvim_win_set_config, footer_win, {
+          relative = "editor",
+          row = g.origin_row + g.panel_h + 2,
+          col = g.origin_col,
+          width = g.full_span,
+          height = 1,
+        })
+      end
+      render_all()
+    end,
+  })
 
-  return win, buf
+  return right_win, right_buf
 end
 
 function M.setup()
@@ -815,19 +1429,19 @@ function M.setup()
   end, {
     nargs = "?",
     complete = function()
-      return { "overview", "loong", "agents", "system" }
+      return { "appearance", "editor", "agents", "system" }
     end,
-    desc = "Open the floating aVim Settings Center",
+    desc = "Open the compact 2-pane aVim Settings Center",
   })
 
   local actions = require("avim.core.actions")
-  actions.map("n", "<leader>SS", "<cmd>AVimSettings<cr>", {
+  actions.map("n", "<leader>S", "<cmd>AVimSettings<cr>", {
     group = "Settings",
-    desc = "Center",
-    label = "Open floating Settings Center (:AVimSettings)",
+    desc = "Settings",
+    label = "Open unified Settings Center (:AVimSettings)",
     cmd = "AVimSettings",
   })
-  actions.map("n", "<leader>Sp", function()
+  actions.map("n", "<leader>L", function()
     if package.loaded["lazy"] then
       vim.cmd("Lazy")
     else
@@ -835,7 +1449,7 @@ function M.setup()
     end
   end, {
     group = "Settings",
-    desc = "Plugins",
+    desc = "Lazy plugins",
     label = "Open plugin manager (:Lazy)",
   })
 end

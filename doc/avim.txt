@@ -13,8 +13,7 @@ CONTENTS                                                       *avim-contents*
 
 aVim is a Neovim 0.13+ Agentic Development Environment (ADE) built around
 native CLI coding Agents (via `agent-buffer.nvim`), Spec & Audit workflows
-(`agent-powers.nvim`), and AI-assisted local plugin authoring
-(`plugin-creator.nvim`).
+(`agent-powers.nvim`), and the curated classical Chinese theme `loong.nvim`.
 
 Run `:checkhealth avim` to inspect your environment, detected CLI Agents,
 LSP servers, and user configuration status.
@@ -27,65 +26,65 @@ user mappings and never overwrite explicit user keymaps; opt-in `extras`
 register their declared `lazy.nvim` keys when enabled (override via
 `lua/user/plugins/`).
 
-  <leader>h        Exit active layout and return to Dashboard (`:AVimDashboard`)
   <leader>?        Open searchable Help / Action Menu (`:AVimHelp`)
-  <leader>c / <leader>A / <leader>W
-                   Enter Coding (`:AVimCode`) / Agent (`:AVimAgentMode`) / Workflow (`:AVimWorkflowMode`) mode
+  <leader>lc / <leader>la / <leader>lw
+                   Enter Coding (`:AVimCode`) / Agent (`:AVimAgentMode`) / Workflow (`:AVimWorkflowMode`) layout
+  <leader>e        Toggle active layout left sidebar (`:AVimSidebar`: File Tree / Agent List / Workflow List)
   <C-/> / <leader>ft
                    Toggle persistent bottom shell terminal (`<Esc><Esc>` normal, `q` hide)
-  <leader><space>  Find files (`:AVimFiles`)
+  <leader><space>  Floating Running Agents monitor & Smart Switcher (:AVimAgents, 1-9 jump / w watch / x kill / R restart / K inspect)
   <S-h> / <S-l> / [b / ]b / <leader>bb
                    Prev / next / switch to other buffer
-  <leader>bn / bw / bd / bo
-                   New / save / close / close other file buffers
-  <C-h/j/k/l> / <C-Arrow> / <leader>- / <leader>| / <leader>w-/w|/wd/wo/w=/wm
-                   Focus / resize / split / close / equalize / maximize windows
-  <leader><tab><tab> / <leader><tab>d / <leader><tab>] / <leader><tab>[ / <leader><tab>o
-                   Tabs (new / close / next / prev / only)
-  <leader>ql / <leader>qc / <leader>qq
-                   Exit layout (`:AVimModeExit`) / close pane or buffer / quit aVim
-  <leader>ff/fr/fn/fb/fp
-                   Find files / recent / new / buffers / project
-  <leader>sg/sw/sb/sh/sk/sd
-                   Search grep / word / lines / help / keymaps / diagnostics
+  <leader>bw / bd / bo
+                   Save / close / close other file buffers
+  <C-h/j/k/l> / <C-Arrow> / <leader>- / <leader>| / <leader>pd/po/p=/pm/pz
+                   Focus / resize / split / smart close / close others / equalize / maximize / expand group panes
+  <leader>qq / qh  Quit aVim (confirmation) / Home (exit layout to Dashboard)
+  <leader>qr / ql / qd
+                   Restore project session (`:AVimSessionRestore`) / last session (`:AVimSessionLast`) / skip save on exit (`:AVimSessionStop`)
+  <leader>ff/fe/fr/fn/fb/fp
+                   Find files / file tree / recent / new / buffers / project
+  <leader>sg/sw/sb/ss/sR/sh/sk/sd
+                   Search grep / word / lines / symbols / resume / help / keymaps / diagnostics
 
-  <leader>aa / <M-a>
+  <leader>a<space> / <M-a>
                    Open default Agent in right vertical split (toggle hide/show)
-  <leader>al       Toggle CLI Agent List sidebar (:AVimAgentDock)
-  <leader>av/as/at/af
-                   Open chosen Agent (c/x/o/a/g/p or repeat for default)
-                   in vertical split / horizontal split / new tab / chat with file
+  <leader>al       Toggle CLI Agent list sidebar (:AVimAgentDock)
+  <leader>aw       Toggle 1-to-1 Dialog Watch on current or sole visible Agent (:AgentPowersWatch)
+  <leader>av/as/af/am
+                   Open chosen Agent (<space> for default, or c/x/o/a/g/p)
+                   in vertical split / horizontal split / send file / send visual selection
   ]a / [a          Cycle next / prev running Agent
-  <leader>amf/aml/amv/amm/amc/amd
-                   Send file / line / selection / message / review comment / diagnostics
 
-  <leader>pp / <leader>pl
-                   Open 3-pane Workflow Role Presets (SDD, Audit & Wiki) / toggle Workflow List (:AVimWorkflowDock)
-  <leader>ps / pS  SDD Preset / Fast (Agent Pane Group + Live Docs Preview)
-  <leader>pa / pA  Audit Preset / Fast (fresh-context isolated Agent Group)
-  <leader>pw / pW  Wiki Bot (Tree + Agent) / Wiki Init (raw/wiki/INDEX.md+git)
-  ]g / [g / z      Cycle members / expand-collapse inside a Pane Group
+  <leader>wl       Toggle Workflow List (:AVimWorkflowDock; `p` opens Role Settings)
+  <leader>wst / <leader>wss
+                   SDD Team / Solo (Agent Pane Group + Live Docs Preview)
+  <leader>wat / <leader>was
+                   Audit Team / Solo (fresh-context isolated Agent Group)
+  <leader>wwc / <leader>wwi
+                   Wiki Chat (Tree + Agent) / Wiki Init (raw/wiki/INDEX.md+git)
+  <S-h> / <S-l> / <M-[> / <M-]> / ]g / [g / <leader>pz
+                   Cycle pills / expand-collapse inside a Pane Group
 
+  <leader>gg / gG  Open floating LazyGit in project root / current file directory
   <leader>gr       Open side-by-side Git Diff Review
   <leader>gs/gu/gx Stage / unstage / revert diff hunk under cursor
   <leader>gb       Toggle inline Git blame (buffer-local in Git files)
+  ]h / [h          Jump to next / previous Git hunk (buffer-local via `gitsigns.nvim`)
 
-  <leader>dd       Show line diagnostic float (`]d` / `[d` jump diagnostics)
+  <leader>. / <M-n>
+                   Toggle persistent Scratchpad (:AVimScratch, snacks.scratch)
+  gO / ]] / [[     Native Markdown Outline / next-prev heading (buffer-local)
+
+  <leader>dd / dl  Show line diagnostic details / list buffer diagnostics (`]d` / `[d` jump)
+  <leader>da / df  Send line diagnostics (`:AVimSendDiagnostics`) / file diagnostics (`:AVimSendDiagnostics!`) to Agent
+  <leader>dq       Send Quickfix list items (`:AVimSendQuickfix`) to Agent
   gd / gr / K      LSP definition / references / hover (when server attached)
-
-  <leader>tt / tl  Run project tests / re-run last test
-  <leader>ts / tq  Send last test failure / Quickfix items to Agent
-  <leader>tu       Open `uat.md` + Tester Agent
-  <leader>tx       Toggle `- [ ]` checkbox (buffer-local in `uat.md`)
+  <leader>db/du/dA Toggle DAP breakpoint / UI / send stack frame (`extras.debug`)
   <leader>tn/tf/tS/to
                    Neotest nearest / file / summary / output (`extras.test`)
-
-  <leader>dr/ds/dl Run debug repro / send repro bundle / send log tail
-  <leader>db/du/dA Toggle DAP breakpoint / UI / send stack frame (`extras.debug`)
-  <leader>SS/Sp/Sc/Sm/Su/SU/Sh
-                   Settings Center / Plugins / CLI configs / Input mode / AI customize / update / health
-  <leader>uC/ul*/ue/un/uw/ud
-                   Theme / Loong submenu / File tree / Line numbers / Word wrap / Diagnostics
+  <leader>S        Open compact 4-tab Settings Center (:AVimSettings — Appearance, Editor, Agents, System)
+  <leader>L        Open Lazy plugin manager (:Lazy)
 
 ==============================================================================
 3. COMMANDS                                                    *avim-commands*
@@ -93,9 +92,17 @@ register their declared `lazy.nvim` keys when enabled (override via
   :AVimDashboard                  Exit active layout and open minimalist Dashboard
   :AVimCode / :AVimAgentMode / :AVimWorkflowMode
                                   Enter Code / Agent / Workflow mode layout
+  :AVimSidebar                    Toggle active layout left sidebar (Explorer / Agents / Workflows)
   :AVimModeExit                   Exit active mode layout and return to Dashboard
-  :AVimSettings [tab]             Open floating Settings Center
+  :AVimSessionRestore / :AVimSessionLast / :AVimSessionStop
+                                  Restore project / last native session, or skip save on exit
+  :AVimSettings [tab]             Open unified floating Settings Center
+  :AVimScratch [toggle|select]    Toggle or select persistent Scratchpad (snacks.scratch)
+  :AVimMarkdownOutline / :AVimMarkdownToggle
+                                  Open Markdown Outline / toggle render-markdown.nvim
+  :AVimLazyGit[!]                 Open floating LazyGit via snacks.lazygit (! = file dir)
   :AVimAgentDock                  Toggle CLI Agent Launcher panel
+  :AVimAgents                     Toggle floating Running Agents monitor & switcher
   :AVimWorkflowDock               Toggle Workflow List panel
   :AVimHelp [query]               Open searchable aVim Menu
   :AVimTheme [name]               Switch and persist colorscheme theme
@@ -104,8 +111,8 @@ register their declared `lazy.nvim` keys when enabled (override via
   :AVimProject                    Switch project workspace
   :AVimExplorer[!]                Toggle sidebar file tree (`!` reveals file)
   :AVimFiles / :AVimRecent / :AVimConfigFiles / :AVimBuffers
-  :AVimGrep / :AVimGrepWord / :AVimBufferLines / :AVimHelpTags
-  :AVimKeymaps / :AVimCommands / :AVimCommandHistory
+  :AVimGrep / :AVimGrepWord / :AVimBufferLines / :AVimSymbols / :AVimResume
+  :AVimHelpTags / :AVimKeymaps / :AVimCommands / :AVimCommandHistory
   :AVimDiagnostics[!] / :AVimHighlights
                                   Fuzzy file, grep, buffer, and symbol pickers
   :AVimSpec / :AVimSpecAgent      Edit `spec.md` (with optional Agent split)
@@ -118,11 +125,7 @@ register their declared `lazy.nvim` keys when enabled (override via
   :AVimReviewComment[!] [msg]     Send selection + review comment to Agent
   :AVimReviewFileComment[!] [msg] Send file-level architecture/style comment to Agent (sidebar: c)
   :AVimSendDiagnostics[!]         Send line (! = whole buffer) diagnostics to Agent
-  :AVimTest / :AVimTestLast / :AVimTestStop / :AVimTestSend[!]
-  :AVimTestQuickfixSend / :AVimUAT[!]
-                                  Async test runner, cancel, handoff, and UAT
-  :AVimDebugRun[!] / :AVimDebugStop / :AVimDebugSend / :AVimDebugLog
-                                  Debug repro capture, cancel, and Agent handoff
+  :AVimSendQuickfix               Send current Quickfix list items to Agent
   :AVimAgentConfig                Discover and edit CLI Agent config files
                                   (JSON/JSONC pre-write check; `:w!` forces write)
   :AVimCustomize [request]        Customize `lua/user/` with an AI Agent
@@ -130,15 +133,11 @@ register their declared `lazy.nvim` keys when enabled (override via
   :AVimCustomizeRollback[!]       Restore previous `lua/user/` snapshot (`!` undoes)
   :AVimCustomizeRestore!          Explicitly restore core files via git
   :AVimCustomizeEdit              Open `lua/user/init.lua`
-  :AgentPowersPresets / :AgentPowersLaunch
+  :AgentPowersPresets / :AgentPowersLaunch / :AgentPowersWatch
   :AgentPowersLinkSkills[!] / :AgentPowersSyncSkills[!]
                                   Native CLI Skill workflows (`sdd`, `audit`,
-                                  `wiki`) and bundled skill sync
-                                  (`agent-powers.nvim`)
-  :PluginCreate[!] / :PluginList / :PluginVerify / :PluginReload
-  :PluginExport[!]                AI-assisted local Neovim plugin authoring,
-                                  headless testing, hot-reload, and export
-                                  (`plugin-creator.nvim`)
+                                  `wiki` + User Workflows), 1-to-1 Watch, and
+                                  global skill sync (`agent-powers.nvim`)
 
 ==============================================================================
 4. CONFIGURATION                                                 *avim-config*
@@ -147,13 +146,14 @@ All personal customizations live under `lua/user/` (ignored by git):
 
   `lua/user/config.lua`     Declarative table loaded BEFORE `avim.setup()`:
                             `options`, `modules`, `extras`, `lazy`,
-                            `agent_powers`, `plugin_creator`, `core_plugin_opts`
+                            `agent_powers`, `core_plugin_opts`
   `lua/user/init.lua`       Imperative Lua loaded AFTER `avim.setup()`
   `lua/user/plugins/*.lua`  Additional community `lazy.nvim` plugin specs
                             (isolated `:AVimCustomizeVerify` validates spec
                             structure; uninstalled remote `config()` runs once
                             installed by `lazy.nvim`)
-  `lua/user/local/*`        Standalone AI-authored local plugins (`:PluginCreate`)
+  `lua/user/workflows/*`    Declarative User Workflows (`workflow.json` +
+                            `SKILL.md`, authored via `/workflow`)
 
 Declarative keys in `lua/user/config.lua`:
 
@@ -164,16 +164,17 @@ Declarative keys in `lua/user/config.lua`:
                             plus any standard `vim.opt` key.
   `modules`                 Toggle product modules (`true` / `false` / table):
                             `theme`, `dialogs`, `updater`, `workspace`, `explorer`,
-                            `picker`, `gitsigns`, `im_switch`, `plugin_creator`, `workflow`,
-                            `spec`, `review`, `diagnostics` (`{ lsp = false }`), `test`,
-                            `debug`, `agent_config`, `customize`, `help`,
+                            `picker`, `gitsigns`, `workflow`,
+                            `spec`, `review`, `diagnostics` (`{ lsp = false }`),
+                            `agent_config`, `customize`, `help`,
+                            `scratch`, `markdown`, `tabline`, `cmdline`,
                             `winbar`, `statusline`, `dashboard`.
   `extras`                  Extras (`which-key` enabled by default; `test` and
                             `debug` opt-in `false` by default):
                             `test` (`neotest`), `debug` (`nvim-dap`),
                             `which-key` (`which-key.nvim`).
   `lazy`                    Optional table merged into `lazy.setup(spec, opts)`.
-  `agent_powers` / `plugin_creator` / `core_plugin_opts`
+  `agent_powers` / `core_plugin_opts`
                             Passed directly to bundled core plugin specs.
 
 vim:tw=78:ts=8:ft=help:norl:

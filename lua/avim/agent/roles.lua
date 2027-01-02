@@ -1,4 +1,4 @@
--- Global CLI Agent Role Context for aVim (`main`, `worker`, `helper`, `auditor`, `none`).
+-- Global CLI Agent Role Context for aVim (`main`, `worker`, `helper`, `auditor`, `wiki`, `none`).
 -- Declarative `lua/user/config.lua` (`agent_powers`) is always the baseline; `roles.json`
 -- under `stdpath("state")/avim/roles.json` stores ONLY explicit UI overrides so startup
 -- never clobbers declarative user config. Exports standardized `AVIM_ROLES_FILE` and
@@ -105,6 +105,17 @@ local function baseline_ap_opts()
       end
     end
   end
+  local base_w = { watcher = nil, policy = "auto" }
+  for _, src in ipairs({ live.watch, decl.watch }) do
+    if type(src) == "table" then
+      if type(src.watcher) == "string" and src.watcher ~= "" then
+        base_w.watcher = src.watcher
+      end
+      if src.policy == "auto" or src.policy == "allow_all" then
+        base_w.policy = src.policy
+      end
+    end
+  end
   return {
     default_workflow = type(pick("default_workflow", "sdd")) == "string" and pick("default_workflow", "sdd") or "sdd",
     mode = pick("mode", "preset") == "simple" and "simple" or "preset",
@@ -112,6 +123,7 @@ local function baseline_ap_opts()
     workflow_modes = base_wm,
     role_notes = base_notes,
     roles = type(decl.roles) == "table" and decl.roles or {},
+    watch = base_w,
   }
 end
 
@@ -123,8 +135,10 @@ local function load_persisted()
     default_workflow = nil,
     mode = nil,
     profile = nil,
+    audit_storage = nil,
     workflow_modes = {},
     role_notes = {},
+    watch = { watcher = nil, policy = nil },
   }
   local path = roles_file_readonly()
   if vim.fn.filereadable(path) ~= 1 then
@@ -153,6 +167,9 @@ local function load_persisted()
     if type(ep.profile) == "string" and ep.profile ~= "" then
       cached_explicit_prefs.profile = ep.profile
     end
+    if ep.audit_storage == "state" or ep.audit_storage == "project" then
+      cached_explicit_prefs.audit_storage = ep.audit_storage
+    end
     if type(ep.workflow_modes) == "table" then
       for k, v in pairs(ep.workflow_modes) do
         if v == "simple" or v == "preset" then
@@ -165,6 +182,12 @@ local function load_persisted()
         if k ~= "main" and type(v) == "string" and vim.trim(v) ~= "" then
           cached_explicit_prefs.role_notes[k] = vim.trim(v)
         end
+      end
+    end
+    if type(ep.watch) == "table" then
+      cached_explicit_prefs.watch.watcher = sanitize_explicit(ep.watch.watcher)
+      if ep.watch.policy == "auto" or ep.watch.policy == "allow_all" then
+        cached_explicit_prefs.watch.policy = ep.watch.policy
       end
     end
   end
@@ -202,8 +225,6 @@ function M.snapshot()
   if not main or (#runnable > 0 and not list_contains(runnable, main)) then
     if default_prof and list_contains(runnable, default_prof) then
       main = default_prof
-    elseif list_contains(runnable, "agy") then
-      main = "agy"
     elseif list_contains(runnable, "claude") then
       main = "claude"
     elseif #runnable > 0 then
@@ -280,6 +301,26 @@ function M.snapshot()
     end
   end
 
+  local ep_w = type(ep.watch) == "table" and ep.watch or {}
+  local base_w = type(base.watch) == "table" and base.watch or { policy = "auto" }
+  local function resolve_watch_cli()
+    local v = ep_w.watcher
+    if v == false then
+      return nil
+    end
+    if v == nil and type(base_w.watcher) == "string" and base_w.watcher ~= "" then
+      v = base_w.watcher
+    end
+    if type(v) == "string" and v ~= "" and (#runnable == 0 or list_contains(runnable, v)) then
+      return v
+    end
+    return nil
+  end
+  local effective_watch = {
+    watcher = resolve_watch_cli(),
+    policy = ep_w.policy or base_w.policy or "auto",
+  }
+
   return {
     version = 1,
     main = main,
@@ -290,6 +331,7 @@ function M.snapshot()
     workflow_modes = effective_wm,
     role_notes = effective_notes,
     roles = roles_map,
+    watch = effective_watch,
     explicit_roles = vim.deepcopy(stored),
     explicit_prefs = vim.deepcopy(ep),
     agents = agents,
@@ -351,7 +393,10 @@ function M.sync_runtime(opts)
     end
   end
 
+  local w_cfg = type(snap.watch) == "table" and snap.watch or {}
   local env = {
+    AVIM_ROOT = platform.config_root(),
+    AVIM_USER_WORKFLOWS_DIR = platform.user_dir() .. "/workflows",
     AVIM_ROLES_FILE = path,
     AVIM_WORKFLOW_MODE = snap.mode,
     AVIM_PROFILE = snap.profile,
@@ -389,19 +434,38 @@ function M.sync_runtime(opts)
       end
       if ep.mode ~= nil then
         patch.mode = ep.mode
-        patch.workflow_modes = {
+        local wm_patch = {
           sdd = (ep.workflow_modes and ep.workflow_modes.sdd) or vim.NIL,
           audit = (ep.workflow_modes and ep.workflow_modes.audit) or vim.NIL,
         }
+        if type(ap.workflows) == "function" then
+          local ok_wfs, wfs = pcall(ap.workflows)
+          if ok_wfs and type(wfs) == "table" then
+            for _, wf_def in ipairs(wfs) do
+              local wf_name = type(wf_def) == "table" and wf_def.name or nil
+              if type(wf_name) == "string" and wf_name ~= "" and wf_def.supports_mode ~= false then
+                wm_patch[wf_name] = (ep.workflow_modes and ep.workflow_modes[wf_name]) or vim.NIL
+              end
+            end
+          end
+        end
+        patch.workflow_modes = wm_patch
       elseif type(ep.workflow_modes) == "table" and next(ep.workflow_modes) ~= nil then
         patch.workflow_modes = vim.deepcopy(ep.workflow_modes)
       end
       if ep.profile ~= nil then
         patch.profile = ep.profile
       end
+      if ep.audit_storage ~= nil then
+        patch.audit_storage = ep.audit_storage
+      end
       if type(ep.role_notes) == "table" and next(ep.role_notes) ~= nil then
         patch.role_notes = vim.deepcopy(ep.role_notes)
       end
+      patch.watch = {
+        watcher = w_cfg.watcher or vim.NIL,
+        policy = w_cfg.policy or "auto",
+      }
       pcall(ap.configure, patch)
     end
   end
@@ -416,6 +480,67 @@ function M.sync_runtime(opts)
   end
 
   return snap
+end
+
+---Set and persist a dialog Watch setting (`watcher` | `policy`).
+---Pass `nil` or `""` for `watcher` to fall back to `roles.helper` / alternate runnable CLI.
+---@param key "watcher"|"policy"
+---@param val string|nil
+---@return table snapshot
+function M.set_watch(key, val)
+  load_persisted()
+  cached_explicit_prefs.watch = cached_explicit_prefs.watch or { watcher = nil, policy = nil }
+  if key == "policy" then
+    if val == "auto" or val == "allow_all" then
+      cached_explicit_prefs.watch.policy = val
+    end
+  elseif key == "watcher" then
+    cached_explicit_prefs.watch.watcher = (type(val) == "string" and val ~= "") and val or false
+  end
+  return M.sync_runtime({ persist = true })
+end
+
+---Set and persist `audit_storage` (`"state"` | `"project"`).
+---@param storage "state"|"project"
+---@return table snapshot
+function M.set_audit_storage(storage)
+  load_persisted()
+  if storage == "state" or storage == "project" then
+    cached_explicit_prefs.audit_storage = storage
+  end
+  return M.sync_runtime({ persist = true })
+end
+
+---Set default workflow id (e.g. `"sdd"` | `"audit"` | `"wiki"` or a User Workflow name).
+---@param wf string
+---@return table snapshot
+function M.set_default_workflow(wf)
+  load_persisted()
+  if type(wf) == "string" and wf ~= "" then
+    cached_explicit_prefs.default_workflow = wf
+  end
+  return M.sync_runtime({ persist = true })
+end
+
+---Set or clear (`nil` / `""` -> Auto) a specific team role (`main` | `worker` | `helper` | `auditor` | `wiki`).
+---@param role_key string
+---@param cli_id string|nil
+---@return table snapshot
+function M.set_role(role_key, cli_id)
+  if role_key == "main" then
+    if type(cli_id) == "string" and cli_id ~= "" then
+      return M.set_main(cli_id)
+    end
+    local stored = load_persisted()
+    stored.main = nil
+    return M.sync_runtime({ persist = true })
+  end
+  if role_key == "worker" or role_key == "helper" or role_key == "auditor" or role_key == "wiki" then
+    local stored = load_persisted()
+    stored[role_key] = (type(cli_id) == "string" and cli_id ~= "") and cli_id or false
+    return M.sync_runtime({ persist = true })
+  end
+  return M.sync_runtime({ persist = false })
 end
 
 ---Set default workflow execution mode (`"simple"` | `"preset"`).

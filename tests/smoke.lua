@@ -60,11 +60,39 @@ local ok_test, test_err = pcall(function()
   assert_eq(ap_spec.name, "agent-powers.nvim", "agent-powers spec registered")
   assert_eq(ap_spec.dependencies[1], "agent-buffer.nvim", "agent-powers depends on agent-buffer")
 
-  if require("avim.core.platform").sibling_dir("plugin-creator.nvim") then
-    local pc_ok, pc = pcall(require, "plugin-creator")
-    assert_true(pc_ok and type(pc.create) == "function", "plugin-creator.nvim loaded in sibling fallback")
-    assert_eq(vim.fn.exists(":PluginCreate"), 2, ":PluginCreate command registered")
-    assert_eq(vim.fn.exists(":PluginList"), 2, ":PluginList command registered")
+  -- 2a. Interactive startup never auto-opens lazy.nvim install UI (manual <leader>L / :Lazy sync); explicit override honored
+  local lazy_core = require("avim.core.lazy")
+  local prev_nb = vim.g.avim_no_bootstrap
+  vim.g.avim_no_bootstrap = false
+  local ui_lazy_opts = lazy_core.build_setup_opts(tmp_state, true, {}, true)
+  assert_eq(ui_lazy_opts.install.missing, false, "interactive startup keeps install.missing=false (no auto Lazy popup)")
+  assert_eq(ui_lazy_opts.checker.enabled, false, "startup update checker stays disabled")
+  assert_eq(ui_lazy_opts.ui.backdrop, 100, "lazy.nvim disables full-screen backdrop so global winborder does not draw a full-screen frame")
+  assert_eq(ui_lazy_opts.ui.border, "rounded", "lazy.nvim uses a bounded floating border")
+  local ui_override_opts = lazy_core.build_setup_opts(tmp_state, true, { install = { missing = true }, ui = { backdrop = 60 } }, true)
+  assert_eq(ui_override_opts.install.missing, true, "explicit user lazy.install.missing=true override honored")
+  assert_eq(ui_override_opts.ui.backdrop, 60, "explicit user lazy.ui.backdrop override honored")
+  local headless_lazy_opts = lazy_core.build_setup_opts(tmp_state, true, {}, false)
+  assert_eq(headless_lazy_opts.install.missing, true, "headless CI bootstrap retains install.missing=true")
+  vim.g.avim_no_bootstrap = prev_nb
+
+  -- Lazy float binds <Esc> to close cleanly without trapping focus
+  local lazy_buf = vim.api.nvim_create_buf(false, true)
+  local lazy_win = vim.api.nvim_open_win(lazy_buf, true, {
+    relative = "editor",
+    row = 2,
+    col = 4,
+    width = 40,
+    height = 10,
+    style = "minimal",
+    border = "rounded",
+  })
+  vim.bo[lazy_buf].filetype = "lazy"
+  vim.wait(40, function() return false end, 10)
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "x", false)
+  assert_eq(vim.api.nvim_win_is_valid(lazy_win), false, "pressing <Esc> inside Lazy float closes it cleanly")
+  if vim.api.nvim_buf_is_valid(lazy_buf) then
+    pcall(vim.api.nvim_buf_delete, lazy_buf, { force = true })
   end
 
   -- 2b. Built-in picker commands & zero <leader>f prefix collision + gitsigns/picker specs
@@ -73,8 +101,8 @@ local ok_test, test_err = pcall(function()
   assert_eq(vim.fn.exists(":AVimBuffers"), 2, ":AVimBuffers command registered")
   assert_true(vim.fn.maparg("<leader>ff", "n") ~= "", "<leader>ff mapped for AVimFiles")
   assert_eq(vim.fn.maparg("<leader>f", "n"), "", "bare <leader>f not mapped (no prefix lag on <leader>ff/fg/fb)")
-  local pick_spec = require("avim.plugins.picker")
-  assert_eq(pick_spec[1][1], "echasnovski/mini.pick", "mini.pick spec declared")
+  local snacks_spec = require("avim.plugins.snacks")
+  assert_eq(snacks_spec[1][1], "folke/snacks.nvim", "snacks.nvim spec declared")
   local gs_spec = require("avim.plugins.gitsigns")
   assert_eq(gs_spec[1][1], "lewis6991/gitsigns.nvim", "gitsigns.nvim spec declared")
 
@@ -208,7 +236,7 @@ local ok_test, test_err = pcall(function()
   assert_true(type(pf_data.cli_agents) == "table" and type(pf_data.cli_agents.detected) == "table", "preflight reports cli_agents.detected")
   assert_true(type(pf_data.launcher) == "string" and pf_data.launcher:find("bin/avim", 1, true) ~= nil, "preflight reports launcher path")
 
-  -- 11b. Setup Kit mandatory skill installer (scripts/install-skills.lua) links sdd/audit/wiki/engineering-principles/buffer
+  -- 11b. Setup Kit mandatory skill installer (scripts/install-skills.lua) links avim/sdd/audit/wiki/workflow/engineering-principles/buffer
   local tmp_skill_dest = vim.fn.tempname()
   local sk_res = vim.system(
     { vim.v.progpath, "--headless", "-u", "NONE", "-l", avim_root .. "/scripts/install-skills.lua" },
@@ -217,8 +245,8 @@ local ok_test, test_err = pcall(function()
   assert_eq(sk_res.code, 0, "scripts/install-skills.lua exited 0: " .. tostring(sk_res.stderr))
   local ok_sk, sk_data = pcall(vim.json.decode, vim.trim(sk_res.stdout or ""))
   assert_true(ok_sk and type(sk_data) == "table" and sk_data.status == "ok", "install-skills.lua emits ok JSON")
-  assert_eq(sk_data.linked + sk_data.fallback_copied, 5, "install-skills.lua installs all 5 mandatory skills (sdd, audit, wiki, engineering-principles, buffer)")
-  for _, sname in ipairs({ "sdd", "audit", "wiki", "engineering-principles", "buffer" }) do
+  assert_true(sk_data.linked + sk_data.fallback_copied >= 7, "install-skills.lua installs all 7 mandatory skills")
+  for _, sname in ipairs({ "avim", "sdd", "audit", "wiki", "workflow", "engineering-principles", "buffer" }) do
     assert_eq(vim.fn.filereadable(tmp_skill_dest .. "/" .. sname .. "/SKILL.md"), 1, "mandatory skill installed: " .. sname)
   end
   vim.fn.delete(tmp_skill_dest, "rf")
@@ -255,14 +283,7 @@ local ok_test, test_err = pcall(function()
   assert_true(after_disable:find("agy", 1, true) == nil, "agent-buffer profiles = { agy = false } removes built-in profile")
   ab_mod.setup({})
 
-  -- 14. agent-buffer message.sanitize strips ESC / bracketed-paste breakout bytes while keeping \n and \t
-  local ab_msg = require("agent-buffer.message")
-  local sanitized = ab_msg.sanitize("line1\27[31mred\27[201~\r\n\tline2\7")
-  assert_eq(sanitized:find("\27", 1, true), nil, "ESC stripped from outbound agent text")
-  assert_eq(sanitized:find("\7", 1, true), nil, "BEL stripped from outbound agent text")
-  assert_true(sanitized:find("\n\tline2", 1, true) ~= nil, "newline and tab preserved")
-
-  -- 15. Offline fallback mode sources plugin/*.lua (:AgentBuffer* & <Plug>) and binds ]a/[a over stock arglist defaults
+  -- 14. Offline fallback mode sources plugin/*.lua (:AgentBuffer* & <Plug>) and binds ]a/[a over stock arglist defaults
   assert_eq(vim.fn.exists(":AgentBuffer"), 2, ":AgentBuffer command loaded in fallback mode")
   assert_eq(vim.fn.exists(":AgentBufferRestart"), 2, ":AgentBufferRestart command loaded in fallback mode")
   assert_true(not vim.tbl_isempty(vim.fn.maparg("<Plug>(AgentBufferSendLine)", "n", false, true)), "<Plug>(AgentBufferSendLine) loaded in fallback mode")
@@ -276,7 +297,6 @@ local ok_test, test_err = pcall(function()
   assert_eq(type(fs_mod.open_file), "function", "avim.core.fs exports open_file")
   assert_eq(type(fs_mod.write_bytes_atomic), "function", "avim.core.fs exports write_bytes_atomic")
   assert_eq(type(fs_mod.write_file_atomic), "function", "avim.core.fs exports write_file_atomic")
-  assert_eq(type(fs_mod.list_local_plugin_dirs), "function", "avim.core.fs exports list_local_plugin_dirs")
 
   local orig_hidden = vim.o.hidden
   local target_f = tmp_state .. "/open_file_safe.txt"

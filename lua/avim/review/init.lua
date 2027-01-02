@@ -6,7 +6,6 @@
 local comment = require("avim.review.comment")
 local git_ops = require("avim.review.git_ops")
 local hunk = require("avim.review.hunk")
-local keymaps = require("avim.core.keymaps")
 local panes = require("avim.review.panes")
 local platform = require("avim.core.platform")
 local project = require("avim.core.project")
@@ -20,7 +19,6 @@ local left_win = nil
 local right_win = nil
 local current_root = nil
 local current_entries = {}
-local rendered_count = 0
 local sidebar_row_map = {}
 local show_all_entries = false
 local current_index = nil
@@ -89,7 +87,7 @@ end
 function M.send_selection(opts)
   opts = opts or {}
   local bufnr = opts.bufnr or vim.api.nvim_get_current_buf()
-  -- In the Changed Files sidebar, `<leader>ac` sends a clean file-level comment instead of leaking UI chrome
+  -- In the Changed Files sidebar, send a clean file-level comment instead of leaking UI chrome
   if files_buf and bufnr == files_buf and not opts.lines then
     return M.send_file_comment(opts)
   end
@@ -119,8 +117,8 @@ local function render_file_list()
   if files_win and vim.api.nvim_win_is_valid(files_win) then
     saved_cursor = vim.api.nvim_win_get_cursor(files_win)
   end
-  rendered_count, sidebar_row_map = panes.render_file_list(files_buf, current_entries, show_all_entries, current_index)
-  sidebar_row_map = sidebar_row_map or {}
+  local _, row_map = panes.render_file_list(files_buf, current_entries, show_all_entries, current_index)
+  sidebar_row_map = row_map or {}
   if saved_cursor and files_win and vim.api.nvim_win_is_valid(files_win) and files_buf and vim.api.nvim_buf_is_valid(files_buf) then
     local max_line = vim.api.nvim_buf_line_count(files_buf)
     pcall(vim.api.nvim_win_set_cursor, files_win, { math.min(saved_cursor[1], max_line), saved_cursor[2] })
@@ -262,12 +260,14 @@ function M.revert_hunk(opts)
     return execute()
   end
 
-  vim.ui.select({
-    { id = "cancel", label = "Cancel" },
-    { id = "confirm", label = ("Revert hunk at %s:L%d"):format(rel_path, lnum) },
-  }, {
-    prompt = "Confirm hunk revert:",
-    format_item = function(item) return item.label end,
+  require("avim.ui.dialogs").confirm({
+    title = "Revert Hunk",
+    message = ("%s:L%d"):format(rel_path, lnum),
+    default_id = "cancel",
+    choices = {
+      { id = "confirm", label = "Revert", key = "y", hl = "AVimBadgeError" },
+      { id = "cancel", label = "Cancel", key = "n", hl = "AVimMuted" },
+    },
   }, function(choice)
     if choice and choice.id == "confirm" then
       execute()
@@ -337,7 +337,6 @@ local function reset_state()
   right_win = nil
   current_root = nil
   current_entries = {}
-  rendered_count = 0
   sidebar_row_map = {}
   show_all_entries = false
   current_index = nil
@@ -529,8 +528,67 @@ local function register_commands()
   end, { bang = true, nargs = "?", desc = "Send file-level architecture or style review comment to Agent" })
 end
 
+local function refresh_git_surfaces()
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) and vim.api.nvim_buf_is_loaded(b) and vim.bo[b].buftype == "" and not vim.bo[b].modified then
+      pcall(vim.api.nvim_buf_call, b, function()
+        vim.cmd("silent! checktime")
+      end)
+    end
+  end
+  local ok_gs, gs = pcall(require, "gitsigns")
+  if ok_gs and type(gs.refresh) == "function" then
+    pcall(gs.refresh)
+  end
+  refresh_if_open(nil)
+  pcall(vim.cmd.redrawstatus)
+end
+
+---Open floating LazyGit via `snacks.lazygit` in project root (or current file dir when `use_file_dir == true`).
+---@param use_file_dir? boolean
+function M.lazygit(use_file_dir)
+  if not platform.resolve_executable("lazygit") then
+    vim.notify(
+      "aVim: 'lazygit' not found on PATH. Install with:\n"
+        .. "  Windows: winget install JesseDuffield.lazygit  (or: scoop install lazygit)\n"
+        .. "  macOS:   brew install lazygit\n"
+        .. "  Linux:   https://github.com/jesseduffield/lazygit#installation",
+      vim.log.levels.WARN
+    )
+    return
+  end
+  local cwd = nil
+  if use_file_dir then
+    local buf_name = vim.api.nvim_buf_get_name(0)
+    cwd = (buf_name ~= "" and vim.bo.buftype == "") and vim.fs.dirname(buf_name) or vim.fn.getcwd()
+  else
+    cwd = project.root()
+  end
+  local ok_s, snacks = pcall(require, "snacks")
+  if ok_s and type(snacks) == "table" and type(snacks.lazygit) == "table" and type(snacks.lazygit.open) == "function" then
+    snacks.lazygit.open({
+      cwd = cwd,
+      win = {
+        position = "float",
+        border = require("avim.ui.board").float_border(),
+        on_close = function()
+          vim.schedule(refresh_git_surfaces)
+        end,
+      },
+    })
+    return
+  end
+  vim.notify("aVim: snacks.nvim is not installed yet (run :Lazy sync)", vim.log.levels.WARN)
+end
+
 local function register_actions()
+  vim.api.nvim_create_user_command("AVimLazyGit", function(cmd_opts)
+    M.lazygit(cmd_opts.bang)
+  end, { bang = true, desc = "Open floating LazyGit via snacks.lazygit (! = current file dir)" })
+
   local actions = require("avim.core.actions")
+  actions.map("n", "<leader>gg", function() M.lazygit(false) end, { group = "Review", module = "review", desc = "LazyGit (Root)", label = "Open LazyGit in project root (:AVimLazyGit)", cmd = "AVimLazyGit" })
+  actions.map("n", "<leader>gG", function() M.lazygit(true) end, { group = "Review", module = "review", desc = "LazyGit (cwd)", label = "Open LazyGit in current file dir (:AVimLazyGit!)", cmd = "AVimLazyGit!" })
   actions.map("n", "<leader>gr", "<cmd>AVimReview<cr>", { group = "Review", module = "review", desc = "Diff review", label = "Open Git Diff Review workbench (sidebar: c/s/X/R/q)", cmd = "AVimReview" })
   actions.register_many({
     { group = "Review", module = "review", key = ":AVimReviewFileComment", label = "Send file-level review comment to Agent (sidebar: c)", cmd = "AVimReviewFileComment" },
@@ -555,15 +613,34 @@ local function register_actions()
         end
       end,
     },
+    {
+      group = "Review",
+      module = "gitsigns",
+      key = "]h",
+      label = "Jump to next Git hunk (gitsigns.nvim)",
+      cmd = function()
+        local ok_gs, gs = pcall(require, "gitsigns")
+        if ok_gs and type(gs.nav_hunk) == "function" then
+          gs.nav_hunk("next")
+        end
+      end,
+    },
+    {
+      group = "Review",
+      module = "gitsigns",
+      key = "[h",
+      label = "Jump to previous Git hunk (gitsigns.nvim)",
+      cmd = function()
+        local ok_gs, gs = pcall(require, "gitsigns")
+        if ok_gs and type(gs.nav_hunk) == "function" then
+          gs.nav_hunk("prev")
+        end
+      end,
+    },
     { group = "Review", module = "review", key = ":AVimReviewRefresh", label = "Refresh Git Diff Review (sidebar: R)", cmd = "AVimReviewRefresh" },
     { group = "Review", module = "review", key = ":AVimReviewClose", label = "Close Git Diff Review tab (sidebar: q)", cmd = "AVimReviewClose" },
+    { group = "Review", module = "review", key = ":AVimReviewComment", label = "Send line/selection + comment to Agent (:AVimReviewComment)", cmd = "AVimReviewComment" },
   })
-  actions.map("n", "<leader>amc", function()
-    M.send_selection({ ask_comment = true })
-  end, { group = "Review", module = "review", desc = "Comment", label = "Send line/selection + comment to Agent (:AVimReviewComment)", cmd = "AVimReviewComment" })
-  keymaps.map_default("x", "<leader>amc", function()
-    comment.send_visual_with_prompt(function() return current_root end)
-  end, { desc = "Comment" })
 end
 
 local function wire_autocmds()

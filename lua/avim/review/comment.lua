@@ -122,6 +122,7 @@ function M.send_selection(opts, root)
     end
     return agent.send(payload, {
       bufnr = opts.target_bufnr,
+      root = root,
       submit = submit,
       prompt_multi = opts.prompt_multi,
       on_sent = function()
@@ -197,36 +198,15 @@ function M.send_file_comment(opts, root)
     end
     return agent.send(payload, {
       bufnr = opts.target_bufnr,
+      root = root,
       submit = submit,
       prompt_multi = opts.prompt_multi,
-      root = root,
       on_sent = function()
         vim.notify(("aVim review: sent file comment for %s to agent"):format(rel_path), vim.log.levels.INFO)
       end,
       on_done = opts.on_done,
     })
   end)
-end
-
----Capture visual selection, exit visual mode cleanly, and prompt for a review comment.
----@param root_getter fun(): string|nil
-function M.send_visual_with_prompt(root_getter)
-  local bufnr = vim.api.nvim_get_current_buf()
-  local mode = vim.fn.mode()
-  local p1 = vim.fn.getpos("v")
-  local p2 = vim.fn.getpos(".")
-  local start_line = math.min(p1[2], p2[2])
-  local end_line = math.max(p1[2], p2[2])
-  local region = vim.fn.getregion(p1, p2, { type = mode })
-  local esc = vim.api.nvim_replace_termcodes("<Esc>", true, false, true)
-  vim.api.nvim_feedkeys(esc, "nx", false)
-  M.send_selection({
-    bufnr = bufnr,
-    line1 = start_line,
-    line2 = end_line,
-    lines = region,
-    ask_comment = true,
-  }, root_getter and root_getter() or nil)
 end
 
 return M

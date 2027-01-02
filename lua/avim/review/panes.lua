@@ -218,14 +218,14 @@ function M.render_file_list(files_buf, entries, show_all, current_idx)
     row_map[#lines] = i
   end
   if #entries > shown then
-    lines[#lines + 1] = (" ... and %d more (<CR> to show all)"):format(#entries - shown)
+    lines[#lines + 1] = (" ... and %d more (↵ to show all)"):format(#entries - shown)
     spans_by_row[#lines] = { { hl = "AVimMuted", start_col = 0, end_col = -1 } }
     row_map[#lines] = "show_all"
   end
   lines[#lines + 1] = ""
   local f1_line, f1_spans = board.build_row({
     { " " },
-    { "[<CR>]", "AVimKey" },
+    { "[↵]", "AVimKey" },
     { " open  ", "AVimMuted" },
     { "[c]", "AVimKey" },
     { " comment  ", "AVimMuted" },
@@ -255,35 +255,48 @@ end
 ---@param cb { open_row: fun(focus_right: boolean), comment: fun(), stage: fun(), revert: fun(), refresh: fun(), close: fun() }
 ---@return { review_tab: integer, files_buf: integer, files_win: integer, left_win: integer, right_win: integer }
 function M.create_workbench_layout(cb)
-  vim.cmd("tabnew")
-  local review_tab = vim.api.nvim_get_current_tabpage()
-  local left_win = vim.api.nvim_get_current_win()
+  local prev_lr = vim.o.lazyredraw
+  vim.o.lazyredraw = true
+  local review_tab, left_win, right_win, files_win, files_buf
+  local ok, err = pcall(function()
+    vim.cmd("tabnew")
+    review_tab = vim.api.nvim_get_current_tabpage()
+    left_win = vim.api.nvim_get_current_win()
 
-  vim.cmd("rightbelow vsplit")
-  local right_win = vim.api.nvim_get_current_win()
+    vim.cmd("rightbelow vsplit")
+    right_win = vim.api.nvim_get_current_win()
 
-  vim.api.nvim_set_current_win(left_win)
-  local sidebar_w = math.max(28, math.min(42, math.floor(vim.o.columns * 0.24)))
-  vim.cmd("topleft " .. tostring(sidebar_w) .. "vsplit")
-  local files_win = vim.api.nvim_get_current_win()
+    vim.api.nvim_set_current_win(left_win)
+    local sidebar_w = math.max(28, math.min(42, math.floor(vim.o.columns * 0.24)))
+    vim.cmd("topleft " .. tostring(sidebar_w) .. "vsplit")
+    files_win = vim.api.nvim_get_current_win()
 
-  local files_buf = board.create_scratch("avim-review-files")
-  vim.api.nvim_win_set_buf(files_win, files_buf)
-  vim.wo[files_win].number = false
-  vim.wo[files_win].relativenumber = false
-  vim.wo[files_win].signcolumn = "no"
-  vim.wo[files_win].winfixwidth = true
-  vim.wo[files_win].cursorline = true
+    files_buf = board.create_scratch("avim-review-files")
+    vim.api.nvim_win_set_buf(files_win, files_buf)
+    pcall(vim.api.nvim_set_option_value, "number", false, { scope = "local", win = files_win })
+    pcall(vim.api.nvim_set_option_value, "relativenumber", false, { scope = "local", win = files_win })
+    pcall(vim.api.nvim_set_option_value, "signcolumn", "no", { scope = "local", win = files_win })
+    pcall(vim.api.nvim_set_option_value, "winfixwidth", true, { scope = "local", win = files_win })
+    pcall(vim.api.nvim_set_option_value, "cursorline", true, { scope = "local", win = files_win })
+    pcall(vim.api.nvim_set_option_value, "winhighlight", "Normal:AVimDockNormal,NormalNC:AVimDockNormalNC,EndOfBuffer:AVimDockEndOfBuffer,CursorLine:AVimSelectBg", { scope = "local", win = files_win })
 
-  local bopts = { buffer = files_buf, silent = true, nowait = true }
-  vim.keymap.set("n", "<CR>", function() cb.open_row(true) end, bopts)
-  vim.keymap.set("n", "<2-LeftMouse>", function() cb.open_row(true) end, bopts)
-  vim.keymap.set("n", "o", function() cb.open_row(false) end, bopts)
-  vim.keymap.set("n", "c", cb.comment, bopts)
-  vim.keymap.set("n", "s", cb.stage, bopts)
-  vim.keymap.set("n", "X", cb.revert, bopts)
-  vim.keymap.set("n", "R", cb.refresh, bopts)
-  vim.keymap.set("n", "q", cb.close, bopts)
+    local bopts = { buffer = files_buf, silent = true, nowait = true }
+    vim.keymap.set("n", "<CR>", function() cb.open_row(true) end, bopts)
+    vim.keymap.set("n", "<2-LeftMouse>", function() cb.open_row(true) end, bopts)
+    vim.keymap.set("n", "o", function() cb.open_row(false) end, bopts)
+    vim.keymap.set("n", "c", cb.comment, bopts)
+    vim.keymap.set("n", "s", cb.stage, bopts)
+    vim.keymap.set("n", "X", cb.revert, bopts)
+    vim.keymap.set("n", "R", cb.refresh, bopts)
+    vim.keymap.set("n", "q", cb.close, bopts)
+  end)
+  vim.o.lazyredraw = prev_lr
+  if #vim.api.nvim_list_uis() > 0 then
+    pcall(vim.cmd, "redraw")
+  end
+  if not ok then
+    error(err)
+  end
 
   return {
     review_tab = review_tab,

@@ -83,9 +83,65 @@ local ok_test, test_err = pcall(function()
   -- 6. Tri-state workspace switching (File-only <-> Split <-> Agent-only) + Multi-Agent coordination
   local av_agent = require("avim.agent")
   local km = require("avim.core.keymaps")
-  for _, lhs in ipairs({ "<leader>aa", "<M-a>", "<leader>A", "<leader>W", "]a", "[a", "<leader>amf", "<leader>amm" }) do
+  for _, lhs in ipairs({
+    "<leader>a<space>", "<M-a>", "<leader>la", "<leader>lc", "<leader>lw", "<leader>e", "<leader>fe",
+    "]a", "[a", "<leader>av<space>", "<leader>as<space>",
+    "<leader>af<space>", "<leader>am<space>", "<leader>amc",
+  }) do
     assert_eq(km.has_keymap("n", lhs), true, "workspace/multi-agent keymap registered: " .. lhs)
   end
+  for _, lhs in ipairs({ "<leader>am<space>", "<leader>amc", "<leader>amx" }) do
+    assert_eq(km.has_keymap("x", lhs), true, "visual send keymap registered: " .. lhs)
+  end
+  for _, removed_lhs in ipairs({ "<leader>aa", "<leader>A", "<leader>c", "<leader>W", "<leader>aff", "<leader>amm", "<leader>amf", "<leader>aml", "<leader>amv", "<leader>amd", "<leader>ue", "<leader>/", "<leader>,", "<leader>ar", "<leader>at<space>", "<leader><tab><tab>" }) do
+    assert_eq(km.has_keymap("n", removed_lhs), false, "removed keymap not bound: " .. removed_lhs)
+  end
+  assert_eq(vim.fn.maparg("<leader><space>", "n", false, true).desc, "Running Agents", "<leader><space> maps to Running Agents (:AVimAgents)")
+  assert_eq(vim.fn.exists(":AVimAgents"), 2, ":AVimAgents user command registered")
+  assert_eq(vim.fn.exists(":AVimQuickOpen"), 0, ":AVimQuickOpen removed cleanly")
+  assert_eq(vim.fn.maparg("<leader>al", "n", false, true).desc, "Agent list", "<leader>al desc is Agent list")
+  assert_eq(vim.fn.maparg("<leader>la", "n", false, true).desc, "Agent", "<leader>la desc is Agent")
+  assert_eq(vim.fn.maparg("<leader>lc", "n", false, true).desc, "Coding", "<leader>lc desc is Coding")
+  assert_eq(vim.fn.maparg("<leader>lw", "n", false, true).desc, "Workflow", "<leader>lw desc is Workflow")
+
+  -- Visual selection handoff works from both active Visual mode and Normal mode (last visual marks) with profile targeting
+  local vis_buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_buf_set_name(vis_buf, tmp_proj .. "/vis_sample.lua")
+  vim.api.nvim_buf_set_lines(vis_buf, 0, -1, false, { "local alpha = 1", "local beta = 2", "return alpha + beta" })
+  vim.api.nvim_set_current_buf(vis_buf)
+  local orig_list_vis, orig_send_vis, orig_status_vis = ab.list, ab.send, ab.status
+  local vis_ag_claude = vim.api.nvim_create_buf(false, true)
+  local vis_ag_codex = vim.api.nvim_create_buf(false, true)
+  ab.status = function(b)
+    if b == vis_ag_claude then return { bufnr = vis_ag_claude, profile = "claude", status = "running", running = true, cwd = tmp_proj } end
+    if b == vis_ag_codex then return { bufnr = vis_ag_codex, profile = "codex", status = "running", running = true, cwd = tmp_proj } end
+    return orig_status_vis(b)
+  end
+  ab.list = function()
+    return {
+      { bufnr = vis_ag_claude, profile = "claude", status = "running", cwd = tmp_proj, started_at = 100, focused_at = 50 },
+      { bufnr = vis_ag_codex, profile = "codex", status = "running", cwd = tmp_proj, started_at = 110, focused_at = 10 },
+    }
+  end
+  local vis_sent_buf, vis_sent_text = nil, nil
+  ab.send = function(txt, sopts)
+    vis_sent_text = txt
+    vis_sent_buf = sopts and sopts.bufnr
+    return true
+  end
+  assert_eq(av_agent.send_visual({ profile = "codex" }), false, "send_visual returns false when buffer has no prior visual selection")
+  -- Create a real visual selection on lines 1-2, exit to Normal, and send via Normal-mode fallback to codex
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.cmd("normal! Vj\27")
+  assert_eq(av_agent.send_visual({ profile = "codex" }), true, "send_visual sends last visual/mouse selection in Normal mode")
+  assert_eq(vis_sent_buf, vis_ag_codex, "send_visual respects explicit target profile (codex)")
+  assert_true(tostring(vis_sent_text):find("local alpha = 1\nlocal beta = 2", 1, true) ~= nil, "send_visual payload includes selected lines")
+  assert_true(tostring(vis_sent_text):find("vis_sample.lua:L1-L2", 1, true) ~= nil, "send_visual payload includes file:L1-L2")
+  ab.list, ab.send, ab.status = orig_list_vis, orig_send_vis, orig_status_vis
+  pcall(vim.cmd, "only")
+  pcall(vim.api.nvim_buf_delete, vis_buf, { force = true })
+  pcall(vim.api.nvim_buf_delete, vis_ag_claude, { force = true })
+  pcall(vim.api.nvim_buf_delete, vis_ag_codex, { force = true })
 
   -- Set up a clean tab with 1 Code buffer and 2 running mock Agent buffers
   vim.cmd("tabnew")
@@ -133,7 +189,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(vim.api.nvim_get_current_buf(), code_buf, "File-only shows Code buffer")
   assert_eq(vim.api.nvim_buf_is_valid(ag1), true, "hidden Agent buffer stays alive")
 
-  -- Multi-Agent cycling (]a / [a) & side-by-side Agent split (<leader>aS)
+  -- Multi-Agent cycling (]a / [a) & side-by-side Agent split (split_running)
   av_agent.toggle_agent()
   assert_eq(vim.api.nvim_get_current_buf(), ag1, "reopened ag1")
   assert_eq(av_agent.cycle_running(1), ag2, "]a cycles ag1 -> ag2")
@@ -144,7 +200,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(#vim.api.nvim_tabpage_list_wins(0), 3, "now showing Code + ag1 + ag2 side-by-side")
   assert_eq(vim.api.nvim_get_current_buf(), ag2, "new split focused on ag2")
 
-  -- Multi-Agent <leader>am (message_agent) prompts target selector when 2+ Agents are running
+  -- Multi-Agent message_agent prompts target selector when 2+ Agents are running
   local orig_input = vim.ui.input
   local orig_select = vim.ui.select
   local orig_send = ab.send
@@ -172,7 +228,7 @@ local ok_test, test_err = pcall(function()
   ab.status = orig_status2
   pcall(vim.cmd, "tabclose!")
 
-  -- 7. Default MAIN prefers agy when runnable, syncs agent-buffer default_profile & Agent Dock order, and supports dedicated wiki role
+  -- 7. Default MAIN stays neutral (follows agent-buffer default / claude fallback, never hardcoded personal CLI)
   local roles_mod = require("avim.agent.roles")
   local agent_dock = require("avim.ui.agent_dock")
   local workflow_dock = require("avim.ui.workflow_dock")
@@ -193,21 +249,29 @@ local ok_test, test_err = pcall(function()
 
   roles_mod._reset_for_test()
   local snap_def = roles_mod.sync_runtime({ persist = false })
-  assert_eq(snap_def.main, "agy", "default MAIN auto-resolves to agy when runnable")
-  assert_eq(synced_default, "agy", "sync_runtime syncs agent-buffer default_profile to MAIN (agy)")
+  assert_eq(snap_def.main, "claude", "default MAIN resolves neutrally to claude when no explicit default is configured")
+  assert_eq(synced_default, "claude", "sync_runtime syncs agent-buffer default_profile to MAIN (claude)")
 
-  roles_mod.apply_preset_change("role", "wiki", "claude")
+  roles_mod.apply_preset_change("role", "wiki", "codex")
   local snap_wiki = roles_mod.snapshot()
-  assert_eq(snap_wiki.roles.main, "agy", "setting wiki role preserves main=agy")
-  assert_eq(snap_wiki.roles.wiki, "claude", "wiki role persisted independently")
+  assert_eq(snap_wiki.roles.main, "claude", "setting wiki role preserves main=claude")
+  assert_eq(snap_wiki.roles.wiki, "codex", "wiki role persisted independently")
 
   local wf_entries = workflow_dock.entries()
-  assert_eq(#wf_entries, 3, "workflow_dock lists SDD, Audit, and Wiki")
-  assert_eq(wf_entries[1].id, "sdd", "workflow_dock item 1 is SDD")
-  assert_eq(wf_entries[1].cli, "agy", "workflow_dock SDD shows main=agy")
-  assert_eq(wf_entries[3].id, "wiki", "workflow_dock item 3 is Wiki")
-  assert_eq(wf_entries[3].mode, "simple", "workflow_dock Wiki shows simple mode")
-  assert_eq(wf_entries[3].cli, "claude", "workflow_dock Wiki reflects dedicated wiki agent")
+  assert_eq(#wf_entries, 5, "workflow_dock lists SDD Preset/Fast, Audit Preset/Fast, and Wiki")
+  assert_eq(wf_entries[1].id, "sdd_preset", "workflow_dock item 1 is SDD Preset")
+  assert_eq(wf_entries[1].workflow, "sdd", "workflow_dock item 1 workflow is sdd")
+  assert_eq(wf_entries[1].mode, "preset", "workflow_dock item 1 mode is preset")
+  assert_eq(wf_entries[1].cli, "claude", "workflow_dock SDD Preset shows main=claude")
+  assert_eq(wf_entries[2].id, "sdd_fast", "workflow_dock item 2 is SDD Fast")
+  assert_eq(wf_entries[2].mode, "simple", "workflow_dock item 2 mode is simple")
+  assert_eq(wf_entries[3].id, "audit_preset", "workflow_dock item 3 is Audit Preset")
+  assert_eq(wf_entries[3].mode, "preset", "workflow_dock item 3 mode is preset")
+  assert_eq(wf_entries[4].id, "audit_fast", "workflow_dock item 4 is Audit Fast")
+  assert_eq(wf_entries[4].mode, "simple", "workflow_dock item 4 mode is simple")
+  assert_eq(wf_entries[5].id, "wiki", "workflow_dock item 5 is Wiki")
+  assert_eq(wf_entries[5].mode, "simple", "workflow_dock Wiki shows simple mode")
+  assert_eq(wf_entries[5].cli, "codex", "workflow_dock Wiki reflects dedicated wiki agent")
 
   vim.cmd("tabnew")
   local orig_cols, orig_lines = vim.o.columns, vim.o.lines
@@ -221,8 +285,47 @@ local ok_test, test_err = pcall(function()
   assert_true(wd_win ~= nil and vim.api.nvim_win_is_valid(wd_win), "workflow_dock opens cleanly on left")
   local ad_win = agent_dock.open({ side = "left", focus = false, show_discover = true })
   assert_true(ad_win ~= nil and vim.api.nvim_win_is_valid(ad_win), "agent_dock opens cleanly on left")
+
+  -- Top <-> bottom wrap navigation via k / j in both Workflow Dock and Agent Dock
+  for _, pair in ipairs({ { name = "workflow_dock", win = wd_win }, { name = "agent_dock", win = ad_win } }) do
+    vim.api.nvim_set_current_win(pair.win)
+    local top_row = vim.api.nvim_win_get_cursor(pair.win)[1]
+    vim.api.nvim_feedkeys("k", "x", false)
+    local bottom_row = vim.api.nvim_win_get_cursor(pair.win)[1]
+    assert_true(bottom_row > top_row, pair.name .. " k at top wraps to bottom item")
+    vim.api.nvim_feedkeys("j", "x", false)
+    local back_top = vim.api.nvim_win_get_cursor(pair.win)[1]
+    assert_eq(back_top, top_row, pair.name .. " j at bottom wraps back to top item")
+  end
   local wd_text = table.concat(vim.api.nvim_buf_get_lines(wd_buf, 0, -1, false), "\n")
-  assert_true(wd_text:find("SDD", 1, true) ~= nil and wd_text:find("Audit", 1, true) ~= nil and wd_text:find("Wiki", 1, true) ~= nil, "workflow_dock renders SDD, Audit, and Wiki")
+  assert_true(
+    wd_text:find("SDD Preset", 1, true) ~= nil
+      and wd_text:find("SDD Fast", 1, true) ~= nil
+      and wd_text:find("Audit Preset", 1, true) ~= nil
+      and wd_text:find("Audit Fast", 1, true) ~= nil
+      and wd_text:find("Wiki", 1, true) ~= nil
+      and wd_text:find("Latchkey", 1, true) == nil,
+    "workflow_dock renders SDD Preset/Fast, Audit Preset/Fast, and Wiki without Latchkey"
+  )
+
+  -- Declarative User Workflow appears dynamically in workflow_dock under User Workflows
+  local tmp_uwf_dir = vim.fn.tempname()
+  vim.fn.mkdir(tmp_uwf_dir .. "/release-check", "p")
+  vim.fn.writefile({
+    '{"label":"Release Check","role":"main","fresh":false,"supports_mode":false,"layout":"agent"}',
+  }, tmp_uwf_dir .. "/release-check/workflow.json")
+  vim.fn.writefile({ "---", "name: release-check", "description: Release check", "---", "# Release Check" }, tmp_uwf_dir .. "/release-check/SKILL.md")
+  local orig_uwf_dir = ap.configure().user_workflows_dir
+  ap.configure({ user_workflows_dir = tmp_uwf_dir })
+  local entries_with_user = workflow_dock.entries()
+  assert_eq(#entries_with_user, 6, "workflow_dock dynamically appends User Workflow entry")
+  assert_eq(entries_with_user[6].workflow, "release-check", "user workflow id resolved")
+  assert_eq(entries_with_user[6].builtin, false, "user workflow marked builtin=false")
+  workflow_dock.refresh_all()
+  local wd_text_u = table.concat(vim.api.nvim_buf_get_lines(wd_buf, 0, -1, false), "\n")
+  assert_true(wd_text_u:find("CUSTOM", 1, true) ~= nil and wd_text_u:find("Release Check", 1, true) ~= nil, "workflow_dock renders CUSTOM section for User Workflows")
+  ap.configure({ user_workflows_dir = orig_uwf_dir or vim.NIL })
+  vim.fn.delete(tmp_uwf_dir, "rf")
   modes_mod.exit_layout()
   assert_eq(workflow_dock.find_win(), nil, "exit_layout closes workflow_dock cleanly")
   assert_eq(agent_dock.find_win(), nil, "exit_layout closes agent_dock cleanly")

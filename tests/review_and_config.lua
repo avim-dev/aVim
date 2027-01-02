@@ -216,7 +216,7 @@ local ok_test, test_err = pcall(function()
   assert_true(last_sent_text:find("(HEAD snapshot)", 1, true) ~= nil, "HEAD buffer payload notes HEAD snapshot")
   assert_true(last_sent_text:find("HEAD:", 1, true) == nil, "HEAD buffer payload does not leak bogus HEAD: prefix")
 
-  -- 5a. File-level comment formatting, direct delivery, and sidebar `<leader>ac` smart routing
+  -- 5a. File-level comment formatting, direct delivery, and sidebar `c` / `:AVimReviewFileComment` smart routing
   local file_payload = review.format_file_payload({
     path = "new_name.lua",
     old_path = "old_name.lua",
@@ -352,7 +352,10 @@ local ok_test, test_err = pcall(function()
   local default_dcfg = vim.diagnostic.config()
   assert_eq(default_dcfg.severity_sort, true, "stock Neovim 0.13 receives aVim severity_sort=true default")
   assert_true(type(default_dcfg.virtual_text) == "table" and default_dcfg.virtual_text.prefix == "●", "stock Neovim 0.13 receives aVim virtual_text default")
-  assert_true(type(default_dcfg.float) == "table" and default_dcfg.float.border == "single", "stock Neovim 0.13 receives square single float default")
+  local want_fb = (vim.fn.exists("+winborder") == 1 and type(vim.o.winborder) == "string" and vim.o.winborder ~= "")
+      and vim.o.winborder
+    or "solid"
+  assert_true(type(default_dcfg.float) == "table" and default_dcfg.float.border == want_fb, "stock Neovim 0.13 receives harmonized diagnostic float border default")
 
   -- Explicit opts.diagnostic = { false, false, false } is strictly respected
   local user_next_diag_called = false
